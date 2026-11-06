@@ -1,0 +1,39 @@
+name: Backend
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scaffold:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: capstone
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: capstone
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U capstone -d capstone"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      # Credentials below belong only to the disposable CI database.
+      CAPSTONE_DATABASE_URL: postgresql://capstone:ci-only@localhost:5432/capstone
+      CAPSTONE_APPROVAL_SECRET: disposable-ci-signing-key-not-for-production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - run: ruff check src tests migrations scripts
+      - run: ruff format --check src tests migrations scripts
+      - run: capstone migrate
+      - run: pytest -q
+      - run: capstone smoke --approve

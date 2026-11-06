@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "governed-deliberation"
+version = "0.1.0"
+description = "A domain-neutral, configurable governed agent workflow."
+requires-python = ">=3.13"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn>=0.34,<1",
+  "langgraph>=1,<2",
+  "langgraph-checkpoint-postgres>=3,<4",
+  "fastmcp>=3,<4",
+  "langchain-mcp-adapters>=0.2,<1",
+  "psycopg[binary,pool]>=3.2,<4",
+  "pydantic>=2.11,<3",
+  "httpx>=0.28,<1",
+  "prometheus-client>=0.22,<1",
+  "rank-bm25>=0.2.2,<1",
+  "pypdf>=6,<7",
+  "python-docx>=1.2,<2",
+  "alembic>=1.16,<2",
+  "sqlalchemy>=2,<3",
+  "python-dotenv>=1,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12,<1"]
+retrieval = ["sentence-transformers>=5,<6"]
+
+[project.scripts]
+capstone = "capstone.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/capstone"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]

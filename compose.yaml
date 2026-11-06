@@ -1,0 +1,81 @@
+x-runtime: &runtime
+  build: .
+  env_file: .env
+  environment: &environment
+    CAPSTONE_DATABASE_URL: postgresql://capstone:${CAPSTONE_DB_PASSWORD}@postgres:5432/capstone
+    CAPSTONE_CONFIG: configs/docker.toml
+  volumes:
+    - ./data:/app/data:ro
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+    interval: 5s
+    timeout: 3s
+    retries: 20
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: capstone
+      POSTGRES_PASSWORD: ${CAPSTONE_DB_PASSWORD:?Run python scripts/start.py}
+      POSTGRES_DB: capstone
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U capstone -d capstone"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build: .
+    env_file: .env
+    environment:
+      CAPSTONE_DATABASE_URL: postgresql://capstone:${CAPSTONE_DB_PASSWORD}@postgres:5432/capstone
+    command: ["capstone", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    <<: *runtime
+    environment:
+      <<: *environment
+      CAPSTONE_MCP_KNOWLEDGE_URL: http://knowledge:8000/mcp
+      CAPSTONE_MCP_RECORDS_URL: http://records:8000/mcp
+      CAPSTONE_MCP_POLICY_URL: http://policy:8000/mcp
+      CAPSTONE_MCP_DECISIONS_URL: http://decisions:8000/mcp
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      knowledge:
+        condition: service_healthy
+      records:
+        condition: service_healthy
+      policy:
+        condition: service_healthy
+      decisions:
+        condition: service_healthy
+
+  knowledge:
+    <<: *runtime
+    command: ["capstone", "mcp", "knowledge", "--transport", "http", "--host", "0.0.0.0"]
+  records:
+    <<: *runtime
+    command: ["capstone", "mcp", "records", "--transport", "http", "--host", "0.0.0.0"]
+  policy:
+    <<: *runtime
+    command: ["capstone", "mcp", "policy", "--transport", "http", "--host", "0.0.0.0"]
+  decisions:
+    <<: *runtime
+    command: ["capstone", "mcp", "decisions", "--transport", "http", "--host", "0.0.0.0"]
+
+volumes:
+  postgres-data:

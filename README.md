@@ -49,20 +49,26 @@ Edit `configs\default.toml`. Each node has a name, kind, and either a next node
 or named routes. Restart the API after a change.
 The runner builds LangGraph from this file.
 
+
+The engine has no built-in agent identities. Names, tasks, models, tool lists,
+group membership, selection, and output contracts are configuration.
+The sample names are examples, not reserved names.
+
 ```toml
 [[graph.nodes]]
 name = "extra_review"
 kind = "agent"
-role = "my_specialist"
+agent = "my_specialist"
 next = "critic"
 
 [agents.my_specialist]
 task = "Review the supplied facts for the selected use case."
 tools = ["knowledge.search"]
+contract = "default"
 ```
 
-Point the preceding node at `extra_review`. Alternatively, add only the agent
-section to include that role in the configurable `specialists` stage.
+Point the preceding node at `extra_review`. For a group, list its member IDs
+in the `agents` array of a node with `kind = "agents"`.
 Use `capstone graph --format json` or `capstone graph` to inspect the graph.
 
 
@@ -79,9 +85,19 @@ For a new tool, add its typed schema, handler, MCP endpoint, and role permission
 Unknown edges and approval-bypass graphs fail configuration validation.
 
 
-Critic and policy removal is limited to `features.simulation = true`.
+Output-contract and policy checks can be disabled only with `features.simulation = true`.
 Simulation cannot record decisions. Live graphs must retain the governance gates.
 An overlay can use `extends = "default.toml"` and change only selected settings.
+
+
+Use `kind = "agent"` for one configured agent and `kind = "rank"` for an
+agent whose result becomes the ranked decision. Neither reserves an agent name.
+`graph.required_contracts` declares the required hand-offs for this configuration.
+
+
+Each output contract contains prompt instructions and validator names.
+The runner validates the contract, gives bounded correction feedback, and stops
+if it is still invalid. Permissions do not depend on an agent's name.
 
 
 ## Models, files, and Postgres
@@ -89,6 +105,37 @@ An overlay can use `extends = "default.toml"` and change only selected settings.
 To use live models, set `provider = "openai"`, `CAPSTONE_MODEL_KEY`, and each
 agent's exact model ID. The default compatible endpoint is OpenRouter.
 Role tasks, prompts, temperature, context limits, and budgets are versioned.
+
+
+### Live OpenRouter sample
+
+Keep `CAPSTONE_MODEL_KEY` only in local `.env`. The file is ignored by Git.
+Do not put a key in TOML, a command argument, a report, or a commit.
+Adding a key does not change the default mock provider.
+
+```powershell
+.\.venv\Scripts\capstone.exe --config configs\openrouter-smoke.toml smoke --approve --report artifacts\openrouter-smoke.json
+```
+
+This runs the configured graph with live models: proposer, three specialists,
+critic, and decider. It checks policy, pauses at the human gate, and records
+only the in-memory wiring test when `--approve` is present.
+
+
+The profile pins `nvidia/nemotron-3.5-lightning:free`. Use `--model <model-id>` to select one exact
+model for every role in this sample. Free-model availability and limits can change.
+The report lists roles, model request IDs, completed nodes, and the record hash.
+
+
+The sample retains one small passage and two options. It uses no real dataset
+and does not write to Postgres or live infrastructure. The normal application
+still uses Postgres for persistence.
+
+
+JSON-object mode is available for compatible models that do not support
+JSON Schema. Both modes validate the returned `AgentTurn` with Pydantic.
+The default application keeps JSON Schema mode.
+The sample disables reasoning so the response budget is available for validated JSON.
 
 
 Configure local roots under `[files.roots]`. File reads require a root ID and
@@ -132,7 +179,7 @@ flowchart TD
   specialists --> policy_MCP
 ```
 
-1. Create a case with a question, options, and optional specialist names.
+1. Create a case with a question, options, and optional selectable agent IDs.
 2. Call its `run` endpoint. Inspect the plan, reviews, and authenticated SSE events.
 3. Policy code and citation checks determine whether the payload is ready.
 4. Review the exact payload and hash. Approve, edit, or reject with a reason.

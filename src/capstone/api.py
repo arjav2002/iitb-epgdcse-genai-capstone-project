@@ -78,6 +78,7 @@ def create_app(settings: Settings | None = None, *, memory: bool = False) -> Fas
                 {"name": name, **agent.model_dump()} for name, agent in settings.agents.items()
             ],
             "features": settings.features.model_dump(),
+            "contracts": {name: value.model_dump() for name, value in settings.contracts.items()},
             "roots": list(settings.files.roots),
             "demo": settings.provider == "mock",
         }

@@ -4,7 +4,7 @@ import pytest
 from conftest import seed
 from pydantic import ValidationError
 
-from capstone.config import AgentConfig, GraphNode, Settings, load_settings
+from capstone.config import GraphNode, Settings, load_settings
 from capstone.providers import MockProvider
 from capstone.runtime import create_runtime
 from capstone.schemas import ReviewRequest
@@ -108,10 +108,12 @@ async def test_memory_is_optional(settings):
 
 
 async def test_editable_graph_and_new_role(settings):
-    settings.agents["custom"] = AgentConfig(task="Review the evidence.", tools=[])
+    settings.agents["custom"] = settings.agents["evidence"].model_copy(
+        update={"task": "Review the evidence.", "tools": []}
+    )
     settings.graph.nodes[1].next = "extra_review"
     settings.graph.nodes.insert(
-        2, GraphNode(name="extra_review", kind="agent", role="custom", next="proposer")
+        2, GraphNode(name="extra_review", kind="agent", agent="custom", next="proposer")
     )
     config = Settings.model_validate(settings.model_dump())
     async with create_runtime(config, memory=True) as runtime:
@@ -137,7 +139,7 @@ async def test_graph_rejects_unknown_edges(settings):
 
 async def test_simulation_cannot_write(settings):
     settings.features.simulation = True
-    settings.features.critic = False
+    settings.features.contracts = False
     async with create_runtime(settings, memory=True) as runtime:
         await seed(runtime)
         record = await runtime.run("local", "case")
@@ -157,6 +159,44 @@ async def test_revision_loop_is_bounded(runtime):
     pending = await runtime.run("local", "case")
     assert pending.payload.round_count == runtime.settings.max_rounds
     assert pending.payload.status == "NEEDS_EVIDENCE"
+    assert not runtime.repository.records
+
+
+async def test_critic_contract_has_bounded_model_correction(runtime):
+    class CorrectingCritic(MockProvider):
+        attempts = 0
+
+        async def turn(self, role, settings, context):
+            result = await super().turn(role, settings, context)
+            if role == "critic":
+                self.attempts += 1
+                result.final.no_substantiated_flaw = self.attempts > 1
+            return result
+
+    runtime.provider = CorrectingCritic()
+    pending = await runtime.run("local", "case")
+    assert pending.payload.status == "READY"
+    assert runtime.provider.attempts == 2
+    events = await runtime.repository.events("local", "case")
+    assert any(event.kind == "agent_validation_error" for event in events)
+    assert not runtime.repository.records
+
+
+async def test_uncorrected_critic_cannot_proceed(runtime):
+    class InvalidCritic(MockProvider):
+        attempts = 0
+
+        async def turn(self, role, settings, context):
+            result = await super().turn(role, settings, context)
+            if role == "critic":
+                self.attempts += 1
+                result.final.no_substantiated_flaw = False
+            return result
+
+    runtime.provider = InvalidCritic()
+    with pytest.raises(DomainError, match="turn budget"):
+        await runtime.run("local", "case")
+    assert runtime.provider.attempts == runtime.settings.agent_turns
     assert not runtime.repository.records
 
 

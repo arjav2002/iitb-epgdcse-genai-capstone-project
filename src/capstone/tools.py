@@ -182,7 +182,7 @@ class ToolRouter:
         spec = self.services.specs.get(name)
         if not self.settings.features.tools or spec is None or name not in allowlist:
             raise DomainError("TOOL_DENIED", "The role cannot use this tool.")
-        if spec.mode == "write" and (role != "action" or not write):
+        if spec.mode == "write" and not write:
             raise DomainError("WRITE_DENIED", "Only the approved action node can write.")
         try:
             spec.schema.model_validate(arguments)

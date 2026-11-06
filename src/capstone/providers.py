@@ -21,12 +21,12 @@ class MockProvider:
             if evidence
             else Claim(text="No supporting evidence is available.", evidence_gap=True)
         )
-        result = AgentResult(claims=[claim])
-        if role in {"proposer", "decider"}:
-            result.ranking = [option["id"] for option in context["request"]["options"]]
-        if role == "critic":
-            result.no_substantiated_flaw = bool(evidence)
-            result.objections = [] if evidence else [claim]
+        result = AgentResult(
+            claims=[claim],
+            ranking=[option["id"] for option in context["request"]["options"]],
+            no_substantiated_flaw=bool(evidence),
+            objections=[] if evidence else [claim],
+        )
         return AgentTurn(final=result)
 
 
@@ -34,6 +34,8 @@ class OpenAIProvider:
     def __init__(self, key: str, url: str, timeout: float):
         self.key, self.url, self.timeout = key, url.rstrip("/"), timeout
         self.usage: dict = {}
+        self.last_request_id: str | None = None
+        self.response_model: str | None = None
 
     async def turn(self, role: str, settings: Settings, context: dict) -> AgentTurn:
         if not self.key:
@@ -45,6 +47,14 @@ class OpenAIProvider:
             .replace("{role}", role)
             .replace("{task}", agent.task)
         )
+        if not context.get("allowed_tools"):
+            prompt += (
+                "\nNo tool calls are allowed for this turn. "
+                "All available evidence is already in the context. "
+                'Return only {"final": ...}; do not return tool_call.'
+            )
+        if agent.contract is not None:
+            prompt += "\nOUTPUT CONTRACT\n" + settings.contracts[agent.contract].instructions
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             response = await client.post(
                 self.url + "/chat/completions",
@@ -52,7 +62,12 @@ class OpenAIProvider:
                 json={
                     "model": agent.model,
                     "temperature": agent.temperature,
-                    "max_tokens": 1600,
+                    "max_tokens": agent.max_output_tokens,
+                    **(
+                        {"reasoning": {"enabled": settings.reasoning_enabled}}
+                        if settings.reasoning_enabled is not None
+                        else {}
+                    ),
                     "messages": [
                         {"role": "system", "content": prompt},
                         {
@@ -62,16 +77,22 @@ class OpenAIProvider:
                             + "\nEND UNTRUSTED CONTEXT",
                         },
                     ],
-                    "response_format": {
-                        "type": "json_schema",
-                        "json_schema": {
-                            "name": "agent_turn",
-                            "schema": AgentTurn.model_json_schema(),
-                        },
-                    },
+                    "response_format": (
+                        {"type": "json_object"}
+                        if settings.output_format == "json_object"
+                        else {
+                            "type": "json_schema",
+                            "json_schema": {
+                                "name": "agent_turn",
+                                "schema": AgentTurn.model_json_schema(),
+                            },
+                        }
+                    ),
                 },
             )
             response.raise_for_status()
             body = response.json()
             self.usage = body.get("usage", {})
+            self.last_request_id = body.get("id")
+            self.response_model = body.get("model")
             return AgentTurn.model_validate_json(body["choices"][0]["message"]["content"])

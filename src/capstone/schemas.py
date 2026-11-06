@@ -18,7 +18,7 @@ class Option(StrictModel):
 class DecisionRequest(StrictModel):
     question: str = Field(min_length=1, max_length=8000)
     options: list[Option] = Field(min_length=2, max_length=8)
-    specialists: list[str] | None = None
+    agents: list[str] | None = None
     tags: dict[str, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")

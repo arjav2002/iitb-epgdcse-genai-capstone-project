@@ -11,23 +11,32 @@ from capstone.schemas import StrictModel
 class Features(StrictModel):
     tools: bool = True
     memory: bool = True
-    critic: bool = True
+    contracts: bool = True
     policy: bool = True
     simulation: bool = False
 
 
 class AgentConfig(StrictModel):
-    model: str = "openai/gpt-4.1-mini"
+    model: str
     tools: list[str] = Field(default_factory=list)
     prompt: str = str(Path("prompts") / "agent.txt")
     task: str
     temperature: float = Field(default=0, ge=0, le=2)
+    max_output_tokens: int = Field(default=1600, ge=128, le=8192)
+    contract: str | None = None
+    selectable: bool = True
+
+
+class OutputContract(StrictModel):
+    instructions: str = ""
+    validators: list[str] = Field(default_factory=list)
 
 
 class GraphNode(StrictModel):
     name: str
     kind: str
-    role: str | None = None
+    agent: str | None = None
+    agents: list[str] | None = None
     next: str | None = None
     routes: dict[str, str] = Field(default_factory=dict)
 
@@ -35,6 +44,7 @@ class GraphNode(StrictModel):
 class GraphConfig(StrictModel):
     start: str = "plan"
     nodes: list[GraphNode]
+    required_contracts: list[str] = Field(default_factory=list)
 
 
 class Rule(StrictModel):
@@ -62,12 +72,15 @@ class RetrievalConfig(StrictModel):
 class Settings(StrictModel):
     features: Features = Field(default_factory=Features)
     agents: dict[str, AgentConfig]
+    contracts: dict[str, OutputContract] = Field(default_factory=dict)
     graph: GraphConfig
     files: FileConfig = Field(default_factory=FileConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     rules: list[Rule] = Field(default_factory=list)
     queries: dict[str, str] = Field(default_factory=dict)
     provider: Literal["mock", "openai"] = "mock"
+    output_format: Literal["json_schema", "json_object"] = "json_schema"
+    reasoning_enabled: bool | None = None
     transport: Literal["stdio", "http", "inprocess"] = "stdio"
     max_rounds: int = Field(default=2, ge=0, le=5)
     tool_budget: int = Field(default=24, ge=1, le=100)
@@ -87,34 +100,46 @@ class Settings(StrictModel):
             for target in [node.next] if node.next else list(node.routes.values()):
                 if target != "__end__" and target not in nodes:
                     raise ValueError(f"Unknown graph target: {target}")
-            if node.kind == "agent" and node.role not in self.agents:
-                raise ValueError(f"Unknown agent role: {node.role}")
+            if node.kind in {"agent", "rank"} and node.agent not in self.agents:
+                raise ValueError(f"Unknown agent: {node.agent}")
+            if node.agents and any(agent not in self.agents for agent in node.agents):
+                raise ValueError(f"Unknown agent in group: {node.name}")
+        for agent in self.agents.values():
+            if agent.contract is not None and agent.contract not in self.contracts:
+                raise ValueError(f"Unknown output contract: {agent.contract}")
         if not self.features.simulation:
-            if not self.features.critic or not self.features.policy:
-                raise ValueError("Critic and policy can be disabled only in no-write simulation.")
-            required = {"proposer", "critic", "decider", "policy", "guardrails", "human", "action"}
+            if not self.features.contracts or not self.features.policy:
+                raise ValueError(
+                    "Contracts and policy can be disabled only in no-write simulation."
+                )
+            required = {"rank", "policy", "guardrails", "human", "action"}
+            gates = []
             for kind in required:
+                matching = [node.name for node in nodes.values() if node.kind == kind]
+                if len(matching) != 1:
+                    raise ValueError(f"A live graph needs exactly one {kind} node.")
+                if kind != "action":
+                    gates.extend(matching)
+            for contract in self.graph.required_contracts:
                 matching = [
                     node.name
                     for node in nodes.values()
-                    if node.kind == kind or (node.kind == "agent" and node.role == kind)
+                    if node.agent and self.agents[node.agent].contract == contract
                 ]
                 if len(matching) != 1:
-                    raise ValueError(f"A live graph needs exactly one {kind} node.")
+                    raise ValueError(
+                        f"A live graph needs exactly one node for contract: {contract}"
+                    )
+                gates.extend(matching)
             action = next(node.name for node in nodes.values() if node.kind == "action")
-            for gate in ["proposer", "critic", "decider", "policy", "guardrails", "human"]:
-                gate_name = next(
-                    node.name
-                    for node in nodes.values()
-                    if node.kind == gate or (node.kind == "agent" and node.role == gate)
-                )
+            for gate_name in set(gates):
                 pending, visited = [self.graph.start], set()
                 while pending:
                     name = pending.pop()
                     if name in visited or name in {gate_name, "__end__"}:
                         continue
                     if name == action:
-                        raise ValueError(f"Graph bypasses mandatory gate: {gate}")
+                        raise ValueError(f"Graph bypasses mandatory gate: {gate_name}")
                     visited.add(name)
                     node = nodes[name]
                     pending.extend([node.next] if node.next else node.routes.values())
@@ -128,7 +153,12 @@ class Settings(StrictModel):
 
 def load_settings(path: str | Path | None = None) -> Settings:
     config_path = Path(path or os.environ.get("CAPSTONE_CONFIG", Path("configs") / "default.toml"))
-    return Settings.model_validate(_read_config(config_path, set()))
+    data = _read_config(config_path, set())
+    defaults = data.pop("agent_defaults", {})
+    data["agents"] = {
+        name: _merge(defaults, agent) for name, agent in data.get("agents", {}).items()
+    }
+    return Settings.model_validate(data)
 
 
 def _merge(base: dict, overlay: dict) -> dict:

@@ -9,6 +9,7 @@ from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 
 from capstone.config import Settings
+from capstone.contracts import OUTPUT_VALIDATORS
 from capstone.policy import PolicyEngine
 from capstone.schemas import (
     AgentResult,
@@ -39,9 +40,7 @@ class GraphState(TypedDict, total=False):
     approval_token: str
     feedback: str
     record_id: str | None
-
-
-CORE_ROLES = {"proposer", "critic", "decider", "action", "supervisor"}
+    active_node: str
 
 
 class Workflow:
@@ -55,6 +54,7 @@ class Workflow:
         store,
         signer,
         node_handlers: dict | None = None,
+        output_validators: dict | None = None,
     ):
         self.settings, self.repository, self.tools, self.provider = (
             settings,
@@ -64,11 +64,14 @@ class Workflow:
         )
         self.store, self.signer = store, signer
         self.policy = PolicyEngine(settings.rules)
+        self.output_validators = {**OUTPUT_VALIDATORS, **(output_validators or {})}
+        for contract in settings.contracts.values():
+            for validator in contract.validators:
+                if validator not in self.output_validators:
+                    raise ValueError(f"Register an output validator: {validator}")
         self.handlers = {
             "plan": self._plan,
             "retrieve": self._retrieve,
-            "specialists": self._specialists,
-            "decider": self._decider,
             "policy": self._policy,
             "guardrails": self._guardrails,
             "human": self._human,
@@ -77,7 +80,7 @@ class Workflow:
         }
         graph = StateGraph(GraphState)
         for node in settings.graph.nodes:
-            if node.kind not in self.handlers and node.kind != "agent":
+            if node.kind not in self.handlers and node.kind not in {"agent", "agents", "rank"}:
                 raise ValueError(f"Register a handler for node kind: {node.kind}")
             graph.add_node(node.name, self._node(node))
         graph.set_entry_point(settings.graph.start)
@@ -98,10 +101,15 @@ class Workflow:
     def _node(self, node):
         async def execute(incoming: GraphState):
             state = dict(incoming)
+            state["active_node"] = node.name
             await self._event(state, node.name, "node_started", f"Started {node.name}.")
             start = time.monotonic()
             if node.kind == "agent":
-                await self._agent(state, node.role)
+                await self._agent(state, node.agent)
+            elif node.kind == "agents":
+                await self._agents(state)
+            elif node.kind == "rank":
+                await self._rank(state, node.agent)
             else:
                 await self.handlers[node.kind](state)
             await self._publish(state)
@@ -157,15 +165,24 @@ class Workflow:
         return data
 
     async def _plan(self, state):
-        specialists = state["request"].get("specialists")
-        if specialists is None:
-            specialists = [role for role in self.settings.agents if role not in CORE_ROLES]
-        if any(role not in self.settings.agents or role in CORE_ROLES for role in specialists):
-            raise DomainError("UNKNOWN_ROLE", "Choose configured specialist roles.")
+        selected = state["request"].get("agents")
+        available = [name for name, agent in self.settings.agents.items() if agent.selectable]
+        if selected is not None and any(name not in available for name in selected):
+            raise DomainError("UNKNOWN_AGENT", "Choose configured selectable agents.")
+        groups = {
+            node.name: [
+                name
+                for name in (node.agents if node.agents is not None else available)
+                if selected is None or name in selected
+            ]
+            for node in self.settings.graph.nodes
+            if node.kind == "agents"
+        }
         state["plan"] = {
             "question": state["request"]["question"],
             "options": [option["id"] for option in state["request"]["options"]],
-            "specialists": specialists,
+            "agents": list(dict.fromkeys(name for names in groups.values() for name in names)),
+            "groups": groups,
             "evidence_requirements": ["source", "date", "version", "passage ID"],
             "tool_budget": self.settings.tool_budget,
             "maximum_revision_rounds": self.settings.max_rounds,
@@ -180,7 +197,7 @@ class Workflow:
             try:
                 data = await self._tool(
                     state,
-                    "supervisor",
+                    state["active_node"],
                     "knowledge.search",
                     {"query": state["request"]["question"], "limit": self.settings.retrieval.limit},
                     ["knowledge.search"],
@@ -208,7 +225,7 @@ class Workflow:
             "plan": state["plan"],
             "evidence": state["evidence"],
             "memory": state["memory"],
-            # Reviews are anonymous to the critic and decider.
+            # Subsequent agents receive anonymous contributions.
             "reviews": list(state["outputs"].values()),
             "observations": observations,
             "allowed_tools": {
@@ -234,9 +251,6 @@ class Workflow:
         return context
 
     async def _agent(self, state, role):
-        if role == "critic" and not self.settings.features.critic:
-            state["outputs"][role] = AgentResult(no_substantiated_flaw=True).model_dump(mode="json")
-            return
         observations = []
         for _ in range(self.settings.agent_turns):
             state["model_calls"] += 1
@@ -254,15 +268,32 @@ class Workflow:
                     else self.settings.agents[role].model,
                     "temperature": self.settings.agents[role].temperature,
                     "usage": getattr(self.provider, "usage", {}),
+                    "request_id": getattr(self.provider, "last_request_id", None),
+                    "response_model": getattr(self.provider, "response_model", None),
+                    "output_format": self.settings.output_format,
+                    "output_contract": self.settings.agents[role].contract,
+                    "max_output_tokens": self.settings.agents[role].max_output_tokens,
+                    "reasoning_enabled": self.settings.reasoning_enabled,
                 },
             )
             if result.final is not None:
-                if (
-                    role == "critic"
-                    and not result.final.objections
-                    and not result.final.no_substantiated_flaw
-                ):
-                    raise DomainError("CRITIC_CONTRACT", "The critic must object or state no flaw.")
+                contract_id = self.settings.agents[role].contract
+                issues = []
+                if contract_id is not None and self.settings.features.contracts:
+                    for name in self.settings.contracts[contract_id].validators:
+                        issue = self.output_validators[name](result.final, state["request"])
+                        if issue is not None:
+                            issues.append({"validator": name, "required": issue})
+                if issues:
+                    observations.append({"validation_errors": issues})
+                    await self._event(
+                        state,
+                        role,
+                        "agent_validation_error",
+                        "The output contract requires correction.",
+                        {"issues": issues},
+                    )
+                    continue
                 state["outputs"] = {**state["outputs"], role: result.final.model_dump(mode="json")}
                 await self._event(
                     state,
@@ -286,19 +317,19 @@ class Workflow:
                 )
         raise DomainError("AGENT_BUDGET", "The agent did not finish within its turn budget.")
 
-    async def _specialists(self, state):
-        for role in state["plan"]["specialists"]:
+    async def _agents(self, state):
+        for role in state["plan"]["groups"][state["active_node"]]:
             await self._agent(state, role)
 
-    async def _decider(self, state):
-        await self._agent(state, "decider")
-        result = AgentResult.model_validate(state["outputs"]["decider"])
+    async def _rank(self, state, agent_id):
+        await self._agent(state, agent_id)
+        result = AgentResult.model_validate(state["outputs"][agent_id])
         if result.request_revision and state["round_count"] < self.settings.max_rounds:
             state["round_count"] += 1
             state["route"] = "revise"
             await self._event(
                 state,
-                "decider",
+                state["active_node"],
                 "replan",
                 "Requested a bounded revision.",
                 {"round": state["round_count"]},
@@ -372,7 +403,7 @@ class Workflow:
             return
         result = await self._tool(
             state,
-            "action",
+            state["active_node"],
             "decisions.record",
             {"payload": state["payload"], "approval_token": state["approval_token"]},
             ["decisions.record"],
@@ -432,7 +463,7 @@ class Workflow:
             await self.repository.event(
                 tenant,
                 case_id,
-                "supervisor",
+                "workflow",
                 "workflow_error",
                 "The workflow stopped without recording a decision.",
                 {"error": error.code if isinstance(error, DomainError) else type(error).__name__},
@@ -455,8 +486,8 @@ class Workflow:
                     != {option.id for option in record.request.options}
                 ):
                     raise DomainError("INVALID_EDIT", "An edit cannot change the case identity.")
-                decider = next(
-                    node.name for node in self.settings.graph.nodes if node.kind == "decider"
+                decision_node = next(
+                    node.name for node in self.settings.graph.nodes if node.kind == "rank"
                 )
                 await self.graph.aupdate_state(
                     config,
@@ -467,7 +498,7 @@ class Workflow:
                         "route": "continue",
                         "status": "running",
                     },
-                    as_node=decider,
+                    as_node=decision_node,
                 )
                 await self._drive(None, config, tenant, case_id)
             else:

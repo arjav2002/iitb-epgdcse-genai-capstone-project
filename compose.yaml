@@ -1,81 +1,40 @@
-x-runtime: &runtime
-  build: .
-  env_file: .env
-  environment: &environment
-    CAPSTONE_DATABASE_URL: postgresql://capstone:${CAPSTONE_DB_PASSWORD}@postgres:5432/capstone
-    CAPSTONE_CONFIG: configs/docker.toml
-  volumes:
-    - ./data:/app/data:ro
-  healthcheck:
-    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
-    interval: 5s
-    timeout: 3s
-    retries: 20
-  depends_on:
-    migrate:
-      condition: service_completed_successfully
-
 services:
   postgres:
-    image: pgvector/pgvector:pg17
+    image: postgres:17
     environment:
-      POSTGRES_USER: capstone
-      POSTGRES_PASSWORD: ${CAPSTONE_DB_PASSWORD:?Run python scripts/start.py}
-      POSTGRES_DB: capstone
+      POSTGRES_DB: cve_response
+      POSTGRES_USER: cve_response
+      POSTGRES_PASSWORD: ${CVE_POSTGRES_PASSWORD:?Set CVE_POSTGRES_PASSWORD in .env}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - cve-postgres-data:/var/lib/postgresql/data
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:55432:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U capstone -d capstone"]
+      test: ["CMD-SHELL", "pg_isready -U cve_response -d cve_response"]
       interval: 5s
       timeout: 3s
       retries: 20
 
   migrate:
     build: .
-    env_file: .env
     environment:
-      CAPSTONE_DATABASE_URL: postgresql://capstone:${CAPSTONE_DB_PASSWORD}@postgres:5432/capstone
-    command: ["capstone", "migrate"]
+      CVE_DATABASE_URL: postgresql+asyncpg://cve_response:${CVE_POSTGRES_PASSWORD}@postgres:5432/cve_response
+    command: ["alembic", "upgrade", "head"]
     depends_on:
       postgres:
         condition: service_healthy
 
-  backend:
-    <<: *runtime
+  api:
+    build: .
     environment:
-      <<: *environment
-      CAPSTONE_MCP_KNOWLEDGE_URL: http://knowledge:8000/mcp
-      CAPSTONE_MCP_RECORDS_URL: http://records:8000/mcp
-      CAPSTONE_MCP_POLICY_URL: http://policy:8000/mcp
-      CAPSTONE_MCP_DECISIONS_URL: http://decisions:8000/mcp
+      CVE_DATABASE_URL: postgresql+asyncpg://cve_response:${CVE_POSTGRES_PASSWORD}@postgres:5432/cve_response
+      CVE_API_HOST: 0.0.0.0
+      CVE_OPENROUTER_API_KEY: ${CVE_OPENROUTER_API_KEY:-}
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
-      knowledge:
-        condition: service_healthy
-      records:
-        condition: service_healthy
-      policy:
-        condition: service_healthy
-      decisions:
-        condition: service_healthy
-
-  knowledge:
-    <<: *runtime
-    command: ["capstone", "mcp", "knowledge", "--transport", "http", "--host", "0.0.0.0"]
-  records:
-    <<: *runtime
-    command: ["capstone", "mcp", "records", "--transport", "http", "--host", "0.0.0.0"]
-  policy:
-    <<: *runtime
-    command: ["capstone", "mcp", "policy", "--transport", "http", "--host", "0.0.0.0"]
-  decisions:
-    <<: *runtime
-    command: ["capstone", "mcp", "decisions", "--transport", "http", "--host", "0.0.0.0"]
 
 volumes:
-  postgres-data:
+  cve-postgres-data:

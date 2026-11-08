@@ -3,38 +3,41 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "governed-deliberation"
+name = "cve-response-assurance"
 version = "0.1.0"
-description = "A domain-neutral, configurable governed agent workflow."
-requires-python = ">=3.13"
+description = "Backend skeleton for evidence-based CVE response assurance"
+requires-python = ">=3.13,<3.14"
 dependencies = [
+  "alembic>=1.16,<2",
+  "asyncpg>=0.30,<1",
   "fastapi>=0.115,<1",
-  "uvicorn>=0.34,<1",
+  "fastmcp>=4,<5",
+  "httpx>=0.28,<1",
   "langgraph>=1,<2",
   "langgraph-checkpoint-postgres>=3,<4",
-  "fastmcp>=3,<4",
-  "langchain-mcp-adapters>=0.2,<1",
-  "psycopg[binary,pool]>=3.2,<4",
-  "pydantic>=2.11,<3",
-  "httpx>=0.28,<1",
   "prometheus-client>=0.22,<1",
-  "rank-bm25>=0.2.2,<1",
-  "pypdf>=6,<7",
-  "python-docx>=1.2,<2",
-  "alembic>=1.16,<2",
-  "sqlalchemy>=2,<3",
-  "python-dotenv>=1,<2",
+  "psycopg[binary,pool]>=3.2,<4",
+  "pydantic-settings>=2.8,<3",
+  "sqlalchemy[asyncio]>=2,<3",
+  "uvicorn[standard]>=0.34,<1",
 ]
 
-[project.optional-dependencies]
-dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12,<1"]
-retrieval = ["sentence-transformers>=5,<6"]
+[dependency-groups]
+dev = [
+  "pip-audit>=2.9,<3",
+  "pytest>=8,<10",
+  "pytest-asyncio>=1,<2",
+  "pytest-cov>=6,<8",
+  "ruff>=0.12,<1",
+  "ty>=0.0.80,<1",
+]
 
 [project.scripts]
-capstone = "capstone.cli:main"
+cve-api = "cve_response.main:serve"
+cve-mcp = "cve_response.mcp.server:serve"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/capstone"]
+packages = ["src/cve_response"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -46,4 +49,15 @@ target-version = "py313"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP"]
+select = ["E", "F", "I", "UP", "B", "ANN", "T20"]
+
+[tool.ty.environment]
+python-version = "3.13"
+
+[tool.coverage.run]
+source = ["cve_response"]
+relative_files = true
+
+[tool.coverage.report]
+fail_under = 70
+show_missing = true

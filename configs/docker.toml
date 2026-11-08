@@ -1,2 +1,0 @@
-extends = "default.toml"
-transport = "http"

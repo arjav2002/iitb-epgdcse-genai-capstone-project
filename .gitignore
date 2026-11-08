@@ -5,8 +5,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
-data/
-artifacts/
-node_modules/
+.coverage
+coverage.xml
+junit-*.xml
 dist/
 .DS_Store

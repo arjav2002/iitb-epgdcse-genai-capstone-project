@@ -1,209 +1,78 @@
-# Governed Deliberation Engine
+# CVE Response Assurance Engine
 
-This is a **backend scaffold**, not a completed capstone.
-The use case, data, domain policies, and evaluation labels are not selected.
-There is no dashboard.
+This repository is the backend skeleton for an evidence-based CVE response system. The intended product will **detect** affected assets, **assess** deployment-specific exposure, and **remediate** through plans checked against uptime, deadlines, tests, and approval rules. This first increment only records a case and establishes the database, LangGraph, model, and MCP boundaries. It does not issue an exposure finding or approve a change.
 
+The IITB capstone team owns this project.
 
-The default provider is a small mock for wiring tests.
-It does not provide a business recommendation.
-Without evidence and a configured policy pack, a decision cannot pass approval.
+## Case input and API
 
+An intake request contains a CVE ID, at least one asset with a product and version, deployment facts, and operational constraints. Source code and logs are not required. When the eventual assessment lacks a critical fact, it must report that exposure is not yet confirmed.
 
-## Start
+| Route | Current behavior |
+| --- | --- |
+| `POST /api/v1/cases` | Validate and store a case; return `201` with its UUID and input snapshot. |
+| `GET /api/v1/cases/{id}` | Return the stored case or `404`. |
+| `GET /healthz` | Liveness check. |
+| `GET /readyz` | PostgreSQL readiness check. |
+| `GET /metrics` | Basic HTTP request metrics. |
 
-Install Docker with Compose. From the repository root, run:
+Example synthetic input:
 
-```powershell
-python scripts\start.py
+```json
+{
+  "cve_id": "CVE-2099-0001",
+  "assets": [
+    {"name": "finance-api", "product": "example-logging-core", "version": "1.0.0"}
+  ],
+  "deployment_facts": {"replicas": 3, "outbound_access": false},
+  "operational_constraints": {"minimum_healthy_replicas": 2}
+}
 ```
 
-This creates private local settings and starts Postgres with pgvector,
-the API, and four MCP servers. No model API key is required for the mock.
-API documentation is at `http://localhost:8000/docs`.
+Use only synthetic data in this local skeleton. It has no production identity or authorization layer. Docker Compose binds the API and PostgreSQL ports to `127.0.0.1`.
 
+## Architecture
 
-Use `CAPSTONE_API_TOKEN` from your local `.env` in the API authorization field.
-Do not share or commit `.env`. This starter uses one local reviewer and tenant.
-Production identity and multi-user authorization are not implemented.
+The `cases` feature follows `routes → controllers → services → repositories → models`, with Pydantic request/response schemas and request-scoped dependencies. Routes handle HTTP; services own use-case behavior; repositories own database access. Future intelligence, assessment, and remediation features will use the same module layout when implemented.
 
+PostgreSQL 17 stores case input snapshots through SQLAlchemy async sessions and `asyncpg`. Alembic owns the application schema. The LangGraph checkpointer uses its own PostgreSQL tables through `psycopg`; those tables are initialized by the checkpointer package, not Alembic. The current graph loads a case and ends at `awaiting_evidence` without making a recommendation.
 
-For native development with Python 3.13 or later:
+One local FastMCP server exposes read-only `read_case_input` and `lookup_cve_fixture` tools. The CVE record is deliberately synthetic and labelled `synthetic_fixture`; no live CVE or vendor source is fetched. The OpenRouter adapter is configured for the exact model ID `openai/gpt-6-sol` as of 8 November 2026. It validates structured responses, times out, retries transient failures, and logs token use. No API route calls the model yet, and an API key is not needed to create cases.
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-python scripts\start.py --init-only
-.\.venv\Scripts\capstone.exe graph
-.\.venv\Scripts\capstone.exe smoke
+## Local setup
+
+Install Docker Compose and `uv`. Copy `.env.example` to an ignored `.env`, then set a local `CVE_POSTGRES_PASSWORD`. Do not commit `.env` or use real company data.
+
+```bash
+cp .env.example .env
+docker compose up --build
 ```
 
-For persistent native execution, set `CAPSTONE_DATABASE_URL`, run
-`capstone migrate`, then `capstone serve`. Use a Postgres instance with pgvector.
-`capstone serve --memory` is an explicit, temporary test mode.
+Open `http://127.0.0.1:8000/docs` for the generated API contract. Compose runs the migration before starting the API and uses a new named volume, leaving the previous generic database volume intact. The old database is incompatible with this baseline.
 
+For native development, set `CVE_DATABASE_URL` in `.env` to the local PostgreSQL URL (`postgresql+asyncpg://cve_response:<local-password>@127.0.0.1:55432/cve_response`), then run:
 
-## Change the graph
-
-Edit `configs\default.toml`. Each node has a name, kind, and either a next node
-or named routes. Restart the API after a change.
-The runner builds LangGraph from this file.
-
-
-The engine has no built-in agent identities. Names, tasks, models, tool lists,
-group membership, selection, and output contracts are configuration.
-The sample names are examples, not reserved names.
-
-```toml
-[[graph.nodes]]
-name = "extra_review"
-kind = "agent"
-agent = "my_specialist"
-next = "critic"
-
-[agents.my_specialist]
-task = "Review the supplied facts for the selected use case."
-tools = ["knowledge.search"]
-contract = "default"
+```bash
+uv sync --locked --all-groups
+docker compose up -d postgres
+uv run --locked alembic upgrade head
+uv run --locked cve-api
 ```
 
-Point the preceding node at `extra_review`. For a group, list its member IDs
-in the `agents` array of a node with `kind = "agents"`.
-Use `capstone graph --format json` or `capstone graph` to inspect the graph.
+`cve-mcp` starts the local MCP server over stdio. Set `CVE_OPENROUTER_API_KEY` only when manually exercising the model adapter; the key is never required by CI.
 
+## Checks
 
-Change `features.memory` to remove long-term memory.
-Change `features.tools` to disable tool access. Each agent has a tool allowlist.
-Keep persistent checkpoints for approval and resume.
+Set `CVE_TEST_DATABASE_URL` to a **disposable migrated PostgreSQL 17 database**, separate from any data you want to keep. CI provisions one automatically. Then run:
 
-
-For a new node behavior, pass a handler through `Workflow(node_handlers=...)`.
-For a new tool, add its typed schema, handler, MCP endpoint, and role permission.
-
-
-`ToolServices.register(name, spec, handler)` adds a typed tool without changing its dispatcher.
-Unknown edges and approval-bypass graphs fail configuration validation.
-
-
-Output-contract and policy checks can be disabled only with `features.simulation = true`.
-Simulation cannot record decisions. Live graphs must retain the governance gates.
-An overlay can use `extends = "default.toml"` and change only selected settings.
-
-
-Use `kind = "agent"` for one configured agent and `kind = "rank"` for an
-agent whose result becomes the ranked decision. Neither reserves an agent name.
-`graph.required_contracts` declares the required hand-offs for this configuration.
-
-
-Each output contract contains prompt instructions and validator names.
-The runner validates the contract, gives bounded correction feedback, and stops
-if it is still invalid. Permissions do not depend on an agent's name.
-
-
-## Models, files, and Postgres
-
-To use live models, set `provider = "openai"`, `CAPSTONE_MODEL_KEY`, and each
-agent's exact model ID. The default compatible endpoint is OpenRouter.
-Role tasks, prompts, temperature, context limits, and budgets are versioned.
-
-
-### Live OpenRouter sample
-
-Keep `CAPSTONE_MODEL_KEY` only in local `.env`. The file is ignored by Git.
-Do not put a key in TOML, a command argument, a report, or a commit.
-Adding a key does not change the default mock provider.
-
-```powershell
-.\.venv\Scripts\capstone.exe --config configs\openrouter-smoke.toml smoke --approve --report artifacts\openrouter-smoke.json
+```bash
+uv run --locked ruff check src tests migrations
+uv run --locked ruff format --check src tests migrations
+uv run --locked ty check src tests migrations --error-on-warning
+uv run --locked alembic check
+uv run --locked pytest tests/unit tests/integration --cov=cve_response --cov-report=term-missing --cov-fail-under=70
+uv export --locked --all-groups --no-emit-project -o /tmp/cve-requirements.txt > /dev/null
+uv run --locked pip-audit -r /tmp/cve-requirements.txt --disable-pip
 ```
 
-This runs the configured graph with live models: proposer, three specialists,
-critic, and decider. It checks policy, pauses at the human gate, and records
-only the in-memory wiring test when `--approve` is present.
-
-
-The profile pins `nvidia/nemotron-3.5-lightning:free`. Use `--model <model-id>` to select one exact
-model for every role in this sample. Free-model availability and limits can change.
-The report lists roles, model request IDs, completed nodes, and the record hash.
-
-
-The sample retains one small passage and two options. It uses no real dataset
-and does not write to Postgres or live infrastructure. The normal application
-still uses Postgres for persistence.
-
-
-JSON-object mode is available for compatible models that do not support
-JSON Schema. Both modes validate the returned `AgentTurn` with Pydantic.
-The default application keeps JSON Schema mode.
-The sample disables reasoning so the response budget is available for validated JSON.
-
-
-Configure local roots under `[files.roots]`. File reads require a root ID and
-a relative path. The knowledge MCP server rejects paths outside those roots,
-hidden paths, unsupported file types, and files above its size limit.
-
-
-Use `POST /api/ingest` to parse and index an allowed file.
-Passages retain source, date, version, tenant, and stable IDs.
-No corpus is included or ingested automatically.
-
-
-The records MCP accepts **named read queries**, not model-generated SQL.
-Add reviewed queries under `[queries]`; each must bind `%(tenant_id)s`.
-Reads run in bounded, read-only transactions. Use a restricted database account.
-Set `CAPSTONE_RECORDS_DATABASE_URL` to use a separate domain database.
-
-
-Postgres stores cases, audit events, decision records, and pgvector embeddings.
-LangGraph uses its Postgres checkpointer and store.
-Alembic owns the application schema; LangGraph manages its own schema migrations.
-
-
-Retrieval has BM25, vector-score fusion, query decomposition, and reranking.
-Hash embeddings and lexical reranking are test adapters, not assessed retrieval.
-Install `.[retrieval]` and configure local embeddings and a cross-encoder,
-or configure a compatible embedding API. Reingest after a model change.
-
-
-## Request flow
-
-```mermaid
-flowchart TD
-  API --> plan --> retrieve --> proposer --> specialists --> critic --> decider
-  decider -->|revise, within limit| retrieve
-  decider -->|continue| policy --> guardrails --> human
-  human -->|exact approval| action --> decision_register
-  human -->|reject| stop
-  retrieve --> knowledge_MCP
-  specialists --> records_MCP
-  specialists --> policy_MCP
-```
-
-1. Create a case with a question, options, and optional selectable agent IDs.
-2. Call its `run` endpoint. Inspect the plan, reviews, and authenticated SSE events.
-3. Policy code and citation checks determine whether the payload is ready.
-4. Review the exact payload and hash. Approve, edit, or reject with a reason.
-5. Edits run validation again and need new approval.
-6. Only the action node can write. The write MCP checks the hash, expiry, current approval, and policy again.
-
-
-`resume` continues a saved checkpoint. Decision exports are Markdown.
-The tiny `smoke` command uses two options and one in-memory passage.
-`smoke --approve` explicitly approves only that isolated wiring test.
-
-
-## Development and assessment
-
-```powershell
-.\.venv\Scripts\pytest.exe -q
-.\.venv\Scripts\ruff.exe check src tests migrations scripts
-```
-
-CI also runs a Postgres restart/resume test.
-`capstone evaluate` accepts external labeled JSONL and enforces a success threshold.
-Labels are not passed to agents. This is a structural harness, not a quality report.
-
-
-See `docs\coverage.md` for implemented parts and remaining instructor requirements.
-Do not interpret mock results as evidence of agent quality or retrieval accuracy.
-Real data, gold labels, experiments, and domain approval remain team work.
+The GitHub workflow runs these quality checks, a migration round trip, and unit/integration tests on pushes and pull requests. Tests use mocked model HTTP and deterministic MCP fixtures; they make no live model or vulnerability-feed requests.

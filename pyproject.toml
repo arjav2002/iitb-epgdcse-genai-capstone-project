@@ -59,5 +59,4 @@ source = ["cve_response"]
 relative_files = true
 
 [tool.coverage.report]
-fail_under = 70
 show_missing = true

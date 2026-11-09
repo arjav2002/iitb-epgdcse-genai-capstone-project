@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:17
+    image: pgvector/pgvector:0.8.7-pg17
     environment:
       POSTGRES_DB: cve_response
       POSTGRES_USER: cve_response

@@ -33,9 +33,9 @@ Use only synthetic data in this local skeleton. It has no production identity or
 
 ## Architecture
 
-The `cases` feature follows `routes → controllers → services → repositories → models`, with Pydantic request/response schemas and request-scoped dependencies. Routes handle HTTP; services own use-case behavior; repositories own database access. Future intelligence, assessment, and remediation features will use the same module layout when implemented.
+The `cases` feature follows `routes → controllers → services → repositories → models`, with Pydantic request/response schemas and request-scoped dependencies. Routes handle HTTP; services own use-case behavior; repositories own database access. Future intelligence, assessment, and remediation features will use the same module layout when implemented. See the [initial architecture guide](docs/init-guide.md) for the folder map and ownership of each component.
 
-PostgreSQL 17 stores case input snapshots through SQLAlchemy async sessions and `asyncpg`. Alembic owns the application schema. The LangGraph checkpointer uses its own PostgreSQL tables through `psycopg`; those tables are initialized by the checkpointer package, not Alembic. The current graph loads a case and ends at `awaiting_evidence` without making a recommendation.
+PostgreSQL 17 stores case input snapshots through SQLAlchemy async sessions and `asyncpg`. The PostgreSQL image includes pgvector, and Alembic enables its `vector` extension in migration `0002_pgvector`. No embeddings or vector search are implemented yet. Alembic owns the application schema. The LangGraph checkpointer uses its own PostgreSQL tables through `psycopg`; those tables are initialized by the checkpointer package, not Alembic. The current graph loads a case and ends at `awaiting_evidence` without making a recommendation.
 
 One local FastMCP server exposes read-only `read_case_input` and `lookup_cve_fixture` tools. The CVE record is deliberately synthetic and labelled `synthetic_fixture`; no live CVE or vendor source is fetched. The OpenRouter adapter is configured for the exact model ID `openai/gpt-6-sol` as of 8 November 2026. It validates structured responses, times out, retries transient failures, and logs token use. No API route calls the model yet, and an API key is not needed to create cases.
 
@@ -63,7 +63,7 @@ uv run --locked cve-api
 
 ## Checks
 
-Set `CVE_TEST_DATABASE_URL` to a **disposable migrated PostgreSQL 17 database**, separate from any data you want to keep. CI provisions one automatically. Then run:
+Set `CVE_TEST_DATABASE_URL` to a **disposable migrated PostgreSQL 17 database with pgvector**, separate from any data you want to keep. CI provisions one automatically. Then run:
 
 ```bash
 uv run --locked ruff check src tests migrations
@@ -76,3 +76,5 @@ uv run --locked pip-audit -r /tmp/cve-requirements.txt --disable-pip
 ```
 
 The GitHub workflow runs these quality checks, a migration round trip, and unit/integration tests on pushes and pull requests. Tests use mocked model HTTP and deterministic MCP fixtures; they make no live model or vulnerability-feed requests.
+
+The team database path is four isolated developer databases → disposable CI database → shared Neon `development` branch → Neon `main` production branch. Each branch receives reviewed Alembic migrations using its own credentials; database contents are not promoted by merging Git branches. Neon connections and cloud deployment are planned, not configured in this skeleton. See the [architecture guide](docs/init-guide.md#database-environments).

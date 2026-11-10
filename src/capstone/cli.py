@@ -202,6 +202,7 @@ def main():
         from alembic import command
         from alembic.config import Config
 
+        require_env("CAPSTONE_DATABASE_URL")
         command.upgrade(Config("alembic.ini"), "head")
     elif args.command == "evaluate":
         from capstone.modules.deliberation.services.evaluation import evaluate

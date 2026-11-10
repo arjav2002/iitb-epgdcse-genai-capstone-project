@@ -44,4 +44,3 @@ jobs:
       - run: uv run --locked capstone migrate
       - run: uv run --locked pytest -q
       - run: uv run --locked capstone smoke --approve
-      - run: docker build --tag governed-deliberation:ci .

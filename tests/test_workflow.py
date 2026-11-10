@@ -214,9 +214,9 @@ async def test_tenant_scope(runtime):
 
 
 def test_overlay_config():
-    docker = load_settings(Path("configs") / "docker.toml")
-    assert docker.transport == "http"
-    assert len(docker.graph.nodes) == len(load_settings().graph.nodes)
+    http = load_settings(Path("configs") / "http.toml")
+    assert http.transport == "http"
+    assert len(http.graph.nodes) == len(load_settings().graph.nodes)
 
 
 async def test_hash_is_canonical(runtime):

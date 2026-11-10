@@ -12,31 +12,15 @@ Without evidence and a configured policy pack, a decision cannot pass approval.
 
 ## Start
 
-Install Docker with Compose. From the repository root, run:
-
-```powershell
-python scripts\start.py
-```
-
-This creates private local settings and starts Postgres with pgvector,
-the API, and four MCP servers. No model API key is required for the mock.
-API documentation is at `http://localhost:8000/docs`.
-
-
-Use `CAPSTONE_API_TOKEN` from your local `.env` in the API authorization field.
-Do not share or commit `.env`. This starter uses one local reviewer and tenant.
-Production identity and multi-user authorization are not implemented.
-
-
-For native development, use uv 0.13.7. The project selects Python 3.13 in
-`.python-version` and supports Python 3.13 or later.
+Use uv 0.13.7. The project selects Python 3.13 in `.python-version`
+and supports Python 3.13 or later. Docker is not required.
 
 ```powershell
 python -m pip install --index-url https://pypi.org/simple uv==0.13.7
 python -m uv sync --locked
-python -m uv run --locked python scripts\start.py --init-only
+python scripts\start.py --init-only
 python -m uv run --locked capstone graph
-python -m uv run --locked capstone smoke
+python -m uv run --locked capstone smoke --approve
 ```
 
 The pip command installs only uv. Use uv for all project dependencies.
@@ -44,10 +28,40 @@ The pip command installs only uv. Use uv for all project dependencies.
 dependencies from `uv.lock`. It fails if the lockfile needs an update.
 
 
-For persistent native execution, set `CAPSTONE_DATABASE_URL`, run
-`python -m uv run --locked capstone migrate`, then
-`python -m uv run --locked capstone serve`. Use a Postgres instance with pgvector.
-`python -m uv run --locked capstone serve --memory` is an explicit, temporary test mode.
+The initializer creates private local settings and the `data` directory.
+The smoke command uses in-memory storage and needs no database or model key.
+
+
+### Persistent API
+
+Provide a PostgreSQL 17 database with pgvector installed. The app does not install
+or start the database. Use a dedicated database, not one with unrelated data.
+
+
+Set `CAPSTONE_DATABASE_URL` in the ignored `.env` to your database connection URL,
+then run:
+
+```powershell
+python scripts\start.py
+```
+
+This applies Alembic migrations and starts the native API from `.venv`.
+It stops if migration fails. You can also run the steps separately:
+
+```powershell
+python -m uv run --locked capstone migrate
+python -m uv run --locked capstone serve
+```
+
+API documentation is at `http://localhost:8000/docs`. Use `CAPSTONE_API_TOKEN`
+from `.env` in the API authorization field. Do not share or commit `.env`.
+This starter has one local reviewer and tenant, not production identity.
+
+
+The four MCP servers use local stdio by default and start when called.
+HTTP transport remains available through `configs\http.toml`. For that mode,
+start each `capstone mcp <server> --transport http --port <port>` process and
+set the four `CAPSTONE_MCP_<SERVER>_URL` values to their `/mcp` endpoints.
 
 
 ## Structure
@@ -231,9 +245,8 @@ Replace `PACKAGE` with the package name or a quoted version constraint.
 `uv lock` updates the lockfile after a direct manifest edit.
 
 
-CI uses the same lockfile for all existing checks.
-Docker installs only runtime dependencies with
-`uv sync --locked --no-dev --no-editable` and keeps the `capstone serve` entrypoint.
+CI uses the same lockfile for all existing checks. It provides a disposable
+PostgreSQL service for integration tests; local development does not need Docker.
 
 
 CI also runs a Postgres restart/resume test.

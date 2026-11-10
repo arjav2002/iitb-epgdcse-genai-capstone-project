@@ -2,9 +2,10 @@ from pathlib import Path
 
 import pytest
 
-from capstone.config import Rule, load_settings
-from capstone.runtime import create_runtime
-from capstone.schemas import CaseRecord, DecisionRequest, Option, Passage
+from capstone.core.config import Rule, load_settings
+from capstone.core.runtime import create_runtime
+from capstone.modules.deliberation.models.decision import CaseRecord, DecisionRequest, Option
+from capstone.modules.knowledge.models.passage import Passage
 
 
 @pytest.fixture(autouse=True)

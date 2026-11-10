@@ -10,6 +10,10 @@ very little synthetic demo content, and no dashboard yet.
 The CTO pilot and React UI in the team documents are not current commitments.
 
 
+Native uv setup is the current run path. Container deployment from the instructor
+guide is deferred at the user's request.
+
+
 | Area | This scaffold | Work needed for final assessment |
 | --- | --- | --- |
 | Retrieval | File parsing, metadata, BM25/vector RRF, decomposition, replaceable reranker | Real corpus, logical domain chunking, cross-encoder, 30+ labels and measured Recall@5 |
@@ -22,7 +26,7 @@ The CTO pilot and React UI in the team documents are not current commitments.
 | Improvement | Pending lessons require human review and matching conditions | Automatic development-only reflection, frozen playbook and held-out comparison |
 | Evaluation | External JSONL runner, structural checker, threshold exit, no label leakage | 60+ reviewed cases, separate scenario families, judge calibration on 20+ labels |
 | Experiments | Graph and feature settings support isolated variations | Fair C0/C1/C2 and E1-E4 protocols, three final repeats, cost and error analysis |
-| Operations | Compose, migrations, CI, audit/SSE events, metrics endpoint | Tracing integration, Grafana, alert, clean install and deliberate failed eval gate |
+| Operations | Native uv setup, migrations, CI, audit/SSE events, metrics endpoint | Container deployment, tracing integration, Grafana, alert, clean install and deliberate failed eval gate |
 | Submission | README, diagram, memory and threat policies | Evaluation report, contribution log, slides and backup recording |
 | UI and exports | API documentation and Markdown record export | UI and PDF export deferred at the user's request |
 

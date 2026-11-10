@@ -4,11 +4,11 @@ import pytest
 from conftest import seed
 from pydantic import ValidationError
 
-from capstone.config import GraphNode, Settings, load_settings
-from capstone.providers import MockProvider
-from capstone.runtime import create_runtime
-from capstone.schemas import ReviewRequest
-from capstone.security import DomainError, canonical_hash
+from capstone.core.config import GraphNode, Settings, load_settings
+from capstone.core.runtime import create_runtime
+from capstone.core.security import DomainError, canonical_hash
+from capstone.modules.deliberation.models.decision import ReviewRequest
+from capstone.modules.deliberation.services.providers import MockProvider
 
 
 async def approve(runtime, case):
@@ -214,9 +214,9 @@ async def test_tenant_scope(runtime):
 
 
 def test_overlay_config():
-    docker = load_settings(Path("configs") / "docker.toml")
-    assert docker.transport == "http"
-    assert len(docker.graph.nodes) == len(load_settings().graph.nodes)
+    http = load_settings(Path("configs") / "http.toml")
+    assert http.transport == "http"
+    assert len(http.graph.nodes) == len(load_settings().graph.nodes)
 
 
 async def test_hash_is_canonical(runtime):

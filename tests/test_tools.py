@@ -6,14 +6,15 @@ import pytest
 from fastapi.testclient import TestClient
 from fastmcp import Client
 
-from capstone.config import FileConfig
-from capstone.files import read_allowed_file
-from capstone.mcp_servers import ServiceVerifier, build_server
-from capstone.mcp_transport import MCPTransport
-from capstone.policy import calculate_cost
-from capstone.schemas import StrictModel, ToolResult
-from capstone.security import DomainError
-from capstone.tools import TOOL_SPECS, ToolServices, ToolSpec
+from capstone.core.config import FileConfig
+from capstone.core.models import StrictModel
+from capstone.core.security import DomainError
+from capstone.modules.deliberation.services.policy import calculate_cost
+from capstone.modules.knowledge.services.files import read_allowed_file
+from capstone.modules.tools.clients.mcp import MCPTransport
+from capstone.modules.tools.controllers.mcp import ServiceVerifier, build_server
+from capstone.modules.tools.models.tools import ToolResult, ToolSpec
+from capstone.modules.tools.services.tools import TOOL_SPECS, ToolServices
 
 
 @pytest.mark.parametrize(

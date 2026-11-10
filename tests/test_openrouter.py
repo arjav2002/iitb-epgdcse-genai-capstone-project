@@ -5,9 +5,9 @@ import httpx
 import pytest
 
 from capstone.cli import smoke
-from capstone.config import load_settings
-from capstone.providers import OpenAIProvider
-from capstone.schemas import AgentResult, AgentTurn, Citation, Claim
+from capstone.core.config import load_settings
+from capstone.modules.deliberation.models.decision import AgentResult, AgentTurn, Citation, Claim
+from capstone.modules.deliberation.services.providers import OpenAIProvider
 
 
 async def test_live_smoke_uses_provider_for_every_agent(monkeypatch, tmp_path):

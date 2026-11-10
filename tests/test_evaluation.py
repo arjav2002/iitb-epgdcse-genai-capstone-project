@@ -3,8 +3,8 @@ import json
 import pytest
 from conftest import make_case
 
-import capstone.evaluation as evaluation
-from capstone.runtime import create_runtime
+import capstone.modules.deliberation.services.evaluation as evaluation
+from capstone.core.runtime import create_runtime
 
 
 async def test_structural_evaluation_and_threshold(settings, tmp_path, monkeypatch):

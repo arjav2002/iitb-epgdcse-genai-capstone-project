@@ -12,35 +12,62 @@ Without evidence and a configured policy pack, a decision cannot pass approval.
 
 ## Start
 
-Install Docker with Compose. From the repository root, run:
+Use uv 0.13.7. The project selects Python 3.13 in `.python-version`
+and supports Python 3.13 or later. Docker is not required.
+
+```powershell
+python -m pip install --index-url https://pypi.org/simple uv==0.13.7
+python -m uv sync --locked
+python scripts\start.py --init-only
+python -m uv run --locked capstone graph
+python -m uv run --locked capstone smoke --approve
+```
+
+The pip command installs only uv. Use uv for all project dependencies.
+`uv sync --locked` creates `.venv` and installs the runtime and development
+dependencies from `uv.lock`. It fails if the lockfile needs an update.
+
+
+The initializer creates private local settings and the `data` directory.
+The smoke command uses in-memory storage and needs no database or model key.
+
+
+### Persistent API
+
+Provide a PostgreSQL 17 database with pgvector installed. The app does not install
+or start the database. Use a dedicated database, not one with unrelated data.
+
+
+Set `CAPSTONE_DATABASE_URL` in the ignored `.env` to your database connection URL,
+then run:
 
 ```powershell
 python scripts\start.py
 ```
 
-This creates private local settings and starts Postgres with pgvector,
-the API, and four MCP servers. No model API key is required for the mock.
-API documentation is at `http://localhost:8000/docs`.
-
-
-Use `CAPSTONE_API_TOKEN` from your local `.env` in the API authorization field.
-Do not share or commit `.env`. This starter uses one local reviewer and tenant.
-Production identity and multi-user authorization are not implemented.
-
-
-For native development with Python 3.13 or later:
+This applies Alembic migrations and starts the native API from `.venv`.
+It stops if migration fails. You can also run the steps separately:
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-python scripts\start.py --init-only
-.\.venv\Scripts\capstone.exe graph
-.\.venv\Scripts\capstone.exe smoke
+python -m uv run --locked capstone migrate
+python -m uv run --locked capstone serve
 ```
 
-For persistent native execution, set `CAPSTONE_DATABASE_URL`, run
-`capstone migrate`, then `capstone serve`. Use a Postgres instance with pgvector.
-`capstone serve --memory` is an explicit, temporary test mode.
+API documentation is at `http://localhost:8000/docs`. Use `CAPSTONE_API_TOKEN`
+from `.env` in the API authorization field. Do not share or commit `.env`.
+This starter has one local reviewer and tenant, not production identity.
+
+
+The four MCP servers use local stdio by default and start when called.
+HTTP transport remains available through `configs\http.toml`. For that mode,
+start each `capstone mcp <server> --transport http --port <port>` process and
+set the four `CAPSTONE_MCP_<SERVER>_URL` values to their `/mcp` endpoints.
+
+
+## Structure
+
+The backend uses shared `core` code and feature modules.
+See [Backend modules](docs/modules.md) for the layout and module boundaries.
 
 
 ## Change the graph
@@ -114,7 +141,7 @@ Do not put a key in TOML, a command argument, a report, or a commit.
 Adding a key does not change the default mock provider.
 
 ```powershell
-.\.venv\Scripts\capstone.exe --config configs\openrouter-smoke.toml smoke --approve --report artifacts\openrouter-smoke.json
+python -m uv run --locked capstone --config configs\openrouter-smoke.toml smoke --approve --report artifacts\openrouter-smoke.json
 ```
 
 This runs the configured graph with live models: proposer, three specialists,
@@ -161,7 +188,7 @@ Alembic owns the application schema; LangGraph manages its own schema migrations
 
 Retrieval has BM25, vector-score fusion, query decomposition, and reranking.
 Hash embeddings and lexical reranking are test adapters, not assessed retrieval.
-Install `.[retrieval]` and configure local embeddings and a cross-encoder,
+Run `python -m uv sync --locked --extra retrieval` and configure local embeddings and a cross-encoder,
 or configure a compatible embedding API. Reingest after a model change.
 
 
@@ -195,9 +222,32 @@ The tiny `smoke` command uses two options and one in-memory passage.
 ## Development and assessment
 
 ```powershell
-.\.venv\Scripts\pytest.exe -q
-.\.venv\Scripts\ruff.exe check src tests migrations scripts
+python -m uv run --locked pytest -q
+python -m uv run --locked ruff check src tests migrations scripts
 ```
+
+### Dependencies
+
+Use the public PyPI index configured in `pyproject.toml`.
+Keep `pyproject.toml` and `uv.lock` together in each dependency change.
+
+```powershell
+python -m uv add PACKAGE
+python -m uv add --dev PACKAGE
+python -m uv remove PACKAGE
+python -m uv remove --dev PACKAGE
+python -m uv lock
+python -m uv sync --locked
+```
+
+Replace `PACKAGE` with the package name or a quoted version constraint.
+`uv add` and `uv remove` update the manifest, lockfile, and local environment.
+`uv lock` updates the lockfile after a direct manifest edit.
+
+
+CI uses the same lockfile for all existing checks. It provides a disposable
+PostgreSQL service for integration tests; local development does not need Docker.
+
 
 CI also runs a Postgres restart/resume test.
 `capstone evaluate` accepts external labeled JSONL and enforces a success threshold.

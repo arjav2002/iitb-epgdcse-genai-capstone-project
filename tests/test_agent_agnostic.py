@@ -1,9 +1,9 @@
 import pytest
 from conftest import seed
 
-from capstone.config import Settings
-from capstone.runtime import create_runtime
-from capstone.schemas import ReviewRequest
+from capstone.core.config import Settings
+from capstone.core.runtime import create_runtime
+from capstone.modules.deliberation.models.decision import ReviewRequest
 
 
 async def test_all_agent_node_and_contract_names_can_change(settings):

@@ -11,9 +11,15 @@ import httpx
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
-from capstone.config import Rule, load_settings, require_env
-from capstone.schemas import CaseRecord, DecisionRequest, Option, Passage, ReviewRequest
-from capstone.security import DomainError, scrub_data
+from capstone.core.config import Rule, load_settings, require_env
+from capstone.core.security import DomainError, scrub_data
+from capstone.modules.deliberation.models.decision import (
+    CaseRecord,
+    DecisionRequest,
+    Option,
+    ReviewRequest,
+)
+from capstone.modules.knowledge.models.passage import Passage
 
 
 async def smoke(
@@ -22,7 +28,7 @@ async def smoke(
     model: str | None = None,
     report: Path | None = None,
 ):
-    from capstone.runtime import create_runtime
+    from capstone.core.runtime import create_runtime
 
     os.environ.setdefault("CAPSTONE_APPROVAL_SECRET", secrets.token_urlsafe(48))
     settings = load_settings().model_copy(deep=True)
@@ -185,7 +191,7 @@ def main():
 
         uvicorn.run(create_app(memory=args.memory), host=args.host, port=args.port)
     elif args.command == "mcp":
-        from capstone.mcp_servers import build_server
+        from capstone.modules.tools.controllers.mcp import build_server
 
         server = build_server(args.server, args.transport)
         options = {"host": args.host, "port": args.port} if args.transport == "http" else {}
@@ -196,9 +202,10 @@ def main():
         from alembic import command
         from alembic.config import Config
 
+        require_env("CAPSTONE_DATABASE_URL")
         command.upgrade(Config("alembic.ini"), "head")
     elif args.command == "evaluate":
-        from capstone.evaluation import evaluate
+        from capstone.modules.deliberation.services.evaluation import evaluate
 
         asyncio.run(evaluate(load_settings(), args.cases, args.output, args.threshold))
     elif args.format == "json":

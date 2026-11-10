@@ -4,8 +4,8 @@ from uuid import uuid4
 import pytest
 from conftest import seed
 
-from capstone.runtime import create_runtime
-from capstone.schemas import ReviewRequest
+from capstone.core.runtime import create_runtime
+from capstone.modules.deliberation.models.decision import ReviewRequest
 
 
 @pytest.mark.skipif(

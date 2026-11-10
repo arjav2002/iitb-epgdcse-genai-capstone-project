@@ -46,6 +46,21 @@ class GraphConfig(StrictModel):
     nodes: list[GraphNode]
     required_contracts: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def validate_topology(self):
+        nodes = {node.name: node for node in self.nodes}
+        if len(nodes) != len(self.nodes) or self.start not in nodes:
+            raise ValueError("Graph node names must be unique and include the start node.")
+        if {"__start__", "__end__"} & nodes.keys():
+            raise ValueError("Graph nodes cannot use reserved boundary names.")
+        for node in self.nodes:
+            if bool(node.next) == bool(node.routes):
+                raise ValueError(f"{node.name} needs either next or routes.")
+            for target in [node.next] if node.next else node.routes.values():
+                if target != "__end__" and target not in nodes:
+                    raise ValueError(f"Unknown graph target: {target}")
+        return self
+
 
 class Rule(StrictModel):
     id: str
@@ -92,14 +107,7 @@ class Settings(StrictModel):
     @model_validator(mode="after")
     def validate_graph(self):
         nodes = {node.name: node for node in self.graph.nodes}
-        if len(nodes) != len(self.graph.nodes) or self.graph.start not in nodes:
-            raise ValueError("Graph node names must be unique and include the start node.")
         for node in nodes.values():
-            if bool(node.next) == bool(node.routes):
-                raise ValueError(f"{node.name} needs either next or routes.")
-            for target in [node.next] if node.next else list(node.routes.values()):
-                if target != "__end__" and target not in nodes:
-                    raise ValueError(f"Unknown graph target: {target}")
             if node.kind in {"agent", "rank"} and node.agent not in self.agents:
                 raise ValueError(f"Unknown agent: {node.agent}")
             if node.agents and any(agent not in self.agents for agent in node.agents):

@@ -1,7 +1,8 @@
 # Fix-withheld recommendation trial
 
-This command runs a separate experiment. It does not change the existing engine.
-It does not read `.env`. Set `CAPSTONE_MODEL_KEY` in the process environment.
+Evaluation calls the main engine once. The engine executes the configured source
+profile and returns a typed result. It does not read `.env`; set
+`CAPSTONE_MODEL_KEY` in the process environment.
 
 
 This single-case pilot does not meet all assessed capstone requirements.
@@ -16,34 +17,145 @@ Its financial-software purpose is public; no actual bank deployment is claimed.
 The source fix and public disclosure are from October 2026.
 
 
-All earlier live attempts are retained locally. The first six exposed source-read
-limits, malformed output, and an HTTP 402 response.
-The same failed planner request later succeeded unchanged.
+Seven model stages reached `awaiting_human_review` in the frozen `instructor-23`
+report. The critic reported no substantiated flaw; the decider requested no revision.
+Zero live revision rounds occurred, with a maximum of two enabled.
 
 
-No valid complete proposal, critic output, decider output, external judge result,
-or human approval was produced. Do not report the case as a successful graph run
-or a successful security evaluation.
+The three options were creation-time sanitization, rendering-time sanitization,
+and rendering-time escaping. The decider ranked them in that order and selected
+creation-time sanitization.
 
 
-HTTP 402 did not prove that the account had no usable credit. Later diagnostics
-identified oversized output-token reservations and temporary in-flight reservation
-conflicts. The original account-empty diagnosis was not established.
+**The selected remedy failed the static completeness assessment.** It does not
+protect historical notes. A suitable display-time remedy was present, but the
+compatibility analysis falsely said display-time controls leave old notes unsafe.
 
 
-The runner now uses strict response schemas, smaller output limits, bounded
-reservation handling, source line counts, and correction of safe local read errors.
-No full live-run success is claimed until a frozen report reaches human review.
+That false claim was present in the critic's actual input and repeated by the
+decider. The critic returned no objection. Correct syntax, verified quotes, and
+multiple agent stages did not ensure a correct recommendation.
 
 
-The latest retained attempt, `instructor-12`, stopped when the provider's allowed
-token count was below the proposal stage's configured completion floor.
-The live trial is paused, not complete.
+No option reproduced the complete upstream layering. This was a curated development
+pilot, with adaptive technical retries and compressed decision context, not an
+independently authored held-out benchmark or a controlled model comparison.
 
 
-No credit was purchased and no model was substituted. Raw traces, frozen reports,
-the source snapshot, and evaluator-only material stay under ignored `artifacts`.
-They are not part of this source change.
+No patch was applied, subject code executed, approval given, or calibrated external
+judge run. No credit was purchased. Model-profile changes were declared before
+the affected stages completed; there was no automatic model fallback.
+
+
+The final report SHA-256 is
+`974255eb0ca78e39053171a60fe2f6b3719526add4f998457bf711206946f79e`.
+Raw traces, source snapshots, and evaluator-only material remain in ignored
+`artifacts`. The frozen result is not rerun or changed to obtain a better ranking.
+
+
+The live result predates the shared-kernel refactor. A recorded-output replay
+through the new main entry point returned the same recommendation hash.
+That replay used no model service and is not another model trial.
+
+
+## One engine entry point
+
+```python
+from pathlib import Path
+from capstone.core.runtime import run_case
+
+result = await run_case(
+    input_dir=Path("prepared-case") / "input",
+    config_path=Path("configs") / "trial.toml",
+    output_dir=Path("artifacts") / "new-run",
+)
+
+# The result contains typed data, not a path that evaluation must parse.
+if result.status == "failed":
+    raise RuntimeError(result.failure)
+options = result.options
+decision = result.decision
+critic = result.critique
+review_hash = result.recommendation_hash
+```
+
+The evaluator does not call agents, manage revision rounds, or inspect a trace to
+obtain the decision. Its compatibility entry point, `run_trial`, delegates once
+to `run_case` and returns the report for existing callers.
+
+
+`core.engine.GraphEngine` compiles and executes the graph for both the standard
+decision profile and the source profile. Domain handlers belong to deliberation;
+manifest-bound source tools belong to tools. Evaluation owns no graph.
+
+
+The existing HTTP API, policy gates, approval flow, PostgreSQL path, and optional
+memory remain part of the standard profile. The source profile deliberately
+ends at read-only human review; it does not expose those production actions.
+
+
+## Configured architecture
+
+```text
+Evaluator -> run_case(input, config, output)
+                  |
+             shared GraphEngine
+                  |
+Plan -> Generate options -> Specialist reviews -> Critic -> Decider
+              ^                                             |
+              |          request_revision, below limit      |
+              +----------- Revision handler <---------------+
+                                                            |
+                                  no request / limit reached
+                                                            v
+                                                     Human review
+                                                            |
+                                               typed result -> Evaluator
+
+Evaluator-only fix and rubric -> separate post-freeze comparison
+```
+
+`[graph]` declares the start. Each `[[graph.nodes]]` declares `next` or `routes`.
+The list order of stage declarations does not set execution order.
+
+
+Export the actual configured graph without a model call:
+
+```powershell
+capstone graph --source-config configs\trial-compact.toml
+```
+
+
+```toml
+[[graph.nodes]]
+name = "rank-options"
+kind = "model"
+routes = { revise = "revise-options", review = "human-review" }
+
+[[graph.nodes]]
+name = "revise-options"
+kind = "revision"
+next = "generate-options"
+```
+
+Stage IDs are configurable. Add, remove, or reorder specialist stages by changing
+their declarations and edges. Models, prompts, tasks, allowed tools, context
+projections, and budgets also come from config.
+
+
+This source profile protects the plan, proposal, independent critic, decision,
+and final human-review contracts. All specialists must run before the critic.
+Invalid targets, skipped gates, and unbounded cycles are rejected.
+
+
+The decider requests a revision with instructions and a supported objection or
+explicit evidence gap. Revision retains the plan, returns previous contributions
+as revision context, and runs a new proposal, reviews, critic, and decision.
+
+
+`max_revision_rounds` accepts 0 to 2. At the limit, an unresolved request is shown
+to the human with `revision_limit_reached`; it is not silently accepted.
+Schema corrections and provider retries are not substantive revision rounds.
 
 
 ## Prepare a public case
@@ -186,6 +298,21 @@ The planner and decider use `openai/gpt-4.1`. The proposer and three specialists
 No model fallback is configured.
 
 
+`configs\trial-compact.toml` records the lower-cost profile used for the completed
+pilot. Its planner uses GPT-4.1; proposer, security, compatibility, and decider use
+GPT-4.1-mini; operations and critic use GPT-4o-mini.
+
+
+The compact profile has case-specific shared source windows. They are read once
+through MCP and reused. Change or remove these windows for another case; the
+reference profile has no FOSSBilling-specific prefetch.
+
+
+Context selection and summaries reduce repeated source text. The compact decider
+sees review briefs, not source excerpts, and cannot use tools or invent quotes.
+Its claims require explicit evidence gaps; full contributions remain in the report.
+
+
 The `[evaluator]` table declares `google/gemini-3.1-flash-lite` for separate evaluation.
 The runner does not call it. Its model must belong to a different provider family
 from the runtime models.
@@ -221,6 +348,16 @@ A citation contains `path`, `start_line`, `end_line`, and an exact nonempty `quo
 Quotes must occur in the cited lines. Use LF between quoted lines.
 
 
+The optional `normalize_citation_layout` accepts only an exact per-line text match
+to the whole cited range after trimming line-edge whitespace and blank lines.
+It restores the source layout and records both quotes.
+
+
+It does not accept changed tokens, shortened ranges, ellipses, or repaired JSON.
+It changes no proposed option or source text. Quote matching still does not prove
+semantic support.
+
+
 If evidence is absent, give an explicit evidence gap instead of inventing a fact.
 Objections require citations. The critic can state `no_substantiated_flaw` with no objection.
 The decider must rank every generated option once and address every objection once.
@@ -248,8 +385,8 @@ Timeouts, other HTTP errors, invalid output, and exhausted budgets stop the tria
 Completed outputs and redacted call records remain available after a failure.
 
 
-Only HTTP 402 with an explicit instruction to wait for in-flight reservations
-gets the configured bounded delays. Other credit errors do not get those retries.
+Only explicit temporary in-flight HTTP 402 errors and HTTP 429 credit-verification
+timeouts get the configured bounded delays. Other credit errors stop.
 Each attempt counts against the model-call limit.
 
 
@@ -287,9 +424,27 @@ The normal stop is `awaiting_human_review`, not evaluated success.
 semantic support, compatibility, or security.
 
 
-The graph uses `InMemorySaver`; only the JSON artifacts survive process exit.
-This experiment does not resume or approve a recommendation. It does not write
-to a production decision register, apply a patch, or run a held-out evaluation.
+The source profile uses `InMemorySaver`; only JSON artifacts survive process exit.
+Failed runs can resume validated completed stages and an eligible pending request.
+This is not a persistent LangGraph checkpoint or human-approval resume.
+
+
+```powershell
+capstone trial --input <input-dir> --trial-config configs\trial.toml --output <new-output-dir> --resume-report <failed-report.json>
+```
+
+The report hash, case, manifest, completed stage identities, prompts, tools,
+contracts, and typed outputs are checked before reuse. No completed model stage
+is called again merely to restore it.
+
+
+Use `--restart-pending-node` only when deliberately changing an unprocessed pending
+stage. It requires `--resume-report`. Prior reports and traces are never overwritten.
+Resumed-run usage excludes old calls; it is not the whole-case billed cost.
+
+
+The profile does not approve a recommendation, write to a production decision
+register, apply a patch, execute subject code, or call the external judge.
 
 
 ## Requirements not demonstrated by this pilot
@@ -301,6 +456,10 @@ the required persistent graph checkpoints.
 
 Cross-case memory is off for this frozen evaluation. No prior-case retrieval or memory
 promotion occurs. The existing engine's memory features remain intact.
+
+
+The source profile has a decider-driven revision loop. It does not demonstrate
+separate contradictory-tool replanning or cross-case Reflexion lesson promotion.
 
 
 This pilot does not demonstrate a RAG corpus or RAG evaluation, a 60+ case benchmark,

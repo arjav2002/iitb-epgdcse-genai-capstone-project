@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from fastmcp import FastMCP
 from pydantic import ValidationError, model_validator
 
-from capstone.modules.evaluation.models import (
+from capstone.modules.deliberation.models.source import (
     Citation,
     Manifest,
     ManifestEntry,

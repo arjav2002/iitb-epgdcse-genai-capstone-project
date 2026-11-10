@@ -1,6 +1,8 @@
 import os
 from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 
+import httpx
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.store.memory import InMemoryStore
@@ -9,11 +11,73 @@ from langgraph.store.postgres.aio import AsyncPostgresStore
 from capstone.core.config import Settings, require_env
 from capstone.core.repositories import MemoryRepository, PostgresRepository, create_pool
 from capstone.core.security import ApprovalSigner
+from capstone.modules.deliberation.models.source import (
+    CaseResult,
+    Critique,
+    Recommendation,
+    SpecialistAnalysis,
+)
 from capstone.modules.deliberation.services.providers import MockProvider, OpenAIProvider
 from capstone.modules.deliberation.services.workflow import Workflow
 from capstone.modules.knowledge.services.retrieval import Embedder, Retriever
 from capstone.modules.tools.clients.mcp import MCPTransport
 from capstone.modules.tools.services.tools import ToolRouter, ToolServices
+
+
+async def run_case(
+    input_dir: Path,
+    config_path: Path,
+    output_dir: Path,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    resume_report: Path | None = None,
+    restart_pending_node: bool = False,
+) -> CaseResult:
+    """Run the configured source profile once and return the validated review result."""
+    from capstone.modules.deliberation.services.source_workflow import (
+        TrialFailure,
+        recommendation_hash,
+        run_source_case,
+    )
+
+    report = await run_source_case(
+        input_dir,
+        config_path,
+        output_dir,
+        transport=transport,
+        resume_report=resume_report,
+        restart_pending_node=restart_pending_node,
+    )
+    completed = report.get("active_completed_outputs", [])
+    review = report.get("review")
+    result = CaseResult(
+        status=report["status"],
+        recommendation=Recommendation.model_validate(review["recommendation"])
+        if review is not None
+        else None,
+        recommendation_hash=review["recommendation_hash"] if review is not None else None,
+        analyses=[
+            SpecialistAnalysis.model_validate(entry["output"])
+            for entry in completed
+            if entry["contract"] == "analysis"
+        ],
+        critique=next(
+            (
+                Critique.model_validate(entry["output"])
+                for entry in completed
+                if entry["contract"] == "critique"
+            ),
+            None,
+        ),
+        revision_rounds=report.get("round_count", 0),
+        failure=report.get("failure"),
+        report=report,
+    )
+    if result.recommendation is not None and result.recommendation_hash != recommendation_hash(
+        result.recommendation.model_dump(mode="json")
+    ):
+        raise TrialFailure("typed_recommendation_hash_mismatch")
+    return result
 
 
 @asynccontextmanager

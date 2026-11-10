@@ -4,11 +4,11 @@ from typing import TypedDict
 
 import httpx
 from langgraph.errors import GraphRecursionError
-from langgraph.graph import END, StateGraph
 from langgraph.types import Command, interrupt
 from pydantic import ValidationError
 
 from capstone.core.config import Settings
+from capstone.core.engine import GraphEngine
 from capstone.core.security import DomainError, canonical_hash, looks_injected, scrub_data
 from capstone.modules.deliberation.models.decision import (
     AgentResult,
@@ -79,25 +79,15 @@ class Workflow:
             "action": self._action,
             **(node_handlers or {}),
         }
-        graph = StateGraph(GraphState)
+        handlers = {}
         for node in settings.graph.nodes:
             if node.kind not in self.handlers and node.kind not in {"agent", "agents", "rank"}:
                 raise ValueError(f"Register a handler for node kind: {node.kind}")
-            graph.add_node(node.name, self._node(node))
-        graph.set_entry_point(settings.graph.start)
-        for node in settings.graph.nodes:
-            if node.next:
-                graph.add_edge(node.name, END if node.next == "__end__" else node.next)
-            else:
-                graph.add_conditional_edges(
-                    node.name,
-                    lambda state: state.get("route", "continue"),
-                    {
-                        key: END if value == "__end__" else value
-                        for key, value in node.routes.items()
-                    },
-                )
-        self.graph = graph.compile(checkpointer=checkpointer, store=store)
+            handlers[node.name] = self._node(node)
+        self.engine = GraphEngine(
+            settings.graph, GraphState, handlers, checkpointer=checkpointer, store=store
+        )
+        self.graph = self.engine.graph
 
     def _node(self, node):
         async def execute(incoming: GraphState):
@@ -456,7 +446,7 @@ class Workflow:
 
     async def _drive(self, command, config, tenant, case_id):
         try:
-            await self.graph.ainvoke(command, config)
+            await self.engine.invoke(command, config)
         except (DomainError, ValidationError, httpx.HTTPError, GraphRecursionError) as error:
             record = await self.repository.get_case(tenant, case_id)
             record.status = "failed"

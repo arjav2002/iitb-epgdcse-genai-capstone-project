@@ -11,7 +11,7 @@ import httpx
 from dotenv import load_dotenv
 from pydantic import ValidationError
 
-from capstone.core.config import Rule, load_settings, require_env
+from capstone.core.config import GraphConfig, Rule, load_settings, require_env
 from capstone.core.security import DomainError, scrub_data
 from capstone.modules.deliberation.models.decision import (
     CaseRecord,
@@ -20,6 +20,17 @@ from capstone.modules.deliberation.models.decision import (
     ReviewRequest,
 )
 from capstone.modules.knowledge.models.passage import Passage
+
+
+def _print_graph(configuration: GraphConfig, output_format: str):
+    if output_format == "json":
+        print(configuration.model_dump_json(indent=2))
+        return
+    print("flowchart TD")
+    for node in configuration.nodes:
+        for label, target in [("", node.next)] if node.next else node.routes.items():
+            edge = f"-->|{label}|" if label else "-->"
+            print(f"  {node.name} {edge} {target}")
 
 
 async def smoke(
@@ -163,6 +174,7 @@ def main():
     serve.add_argument("--memory", action="store_true", help="Explicit ephemeral test mode.")
     graph = commands.add_parser("graph")
     graph.add_argument("--format", choices=["json", "mermaid"], default="mermaid")
+    graph.add_argument("--source-config", type=Path, help="Export the source profile's graph.")
     test = commands.add_parser("smoke")
     test.add_argument(
         "--approve", action="store_true", help="Approve the isolated memory-only test."
@@ -184,18 +196,36 @@ def main():
     trial.add_argument("--input", type=Path, required=True)
     trial.add_argument("--trial-config", type=Path, required=True)
     trial.add_argument("--output", type=Path, required=True)
+    trial.add_argument("--resume-report", type=Path)
+    trial.add_argument("--restart-pending-node", action="store_true")
     args = parser.parse_args()
     if args.command == "trial":
         from capstone.modules.evaluation.services.trial import TrialFailure, run_trial
 
+        if args.restart_pending_node and args.resume_report is None:
+            parser.error("--restart-pending-node requires --resume-report")
         try:
-            result = asyncio.run(run_trial(args.input, args.trial_config, args.output))
+            result = asyncio.run(
+                run_trial(
+                    args.input,
+                    args.trial_config,
+                    args.output,
+                    resume_report=args.resume_report,
+                    restart_pending_node=args.restart_pending_node,
+                )
+            )
         except (TrialFailure, OSError) as error:
             code = error.code if isinstance(error, TrialFailure) else type(error).__name__
             parser.exit(1, f"Trial failed: {code}.\n")
         print(json.dumps({key: result[key] for key in ("status", "evaluation_success")}))
         if result["status"] == "failed":
             parser.exit(1, "Trial failed. Read the redacted report.\n")
+        return
+    if args.command == "graph" and args.source_config is not None:
+        from capstone.modules.deliberation.services.source_workflow import load_config
+
+        configuration, _ = load_config(args.source_config)
+        _print_graph(configuration.graph, args.format)
         return
     load_dotenv()
     if args.config:
@@ -224,14 +254,8 @@ def main():
         from capstone.modules.deliberation.services.evaluation import evaluate
 
         asyncio.run(evaluate(load_settings(), args.cases, args.output, args.threshold))
-    elif args.format == "json":
-        print(load_settings().graph.model_dump_json(indent=2))
     else:
-        print("flowchart TD")
-        for node in load_settings().graph.nodes:
-            for label, target in [("", node.next)] if node.next else list(node.routes.items()):
-                edge = f"-->|{label}|" if label else "-->"
-                print(f"  {node.name} {edge} {target}")
+        _print_graph(load_settings().graph, args.format)
 
 
 if __name__ == "__main__":

@@ -18,13 +18,7 @@ from langsmith.run_helpers import get_tracing_context
 from pydantic import ValidationError
 
 from capstone import cli
-from capstone.modules.evaluation.controllers.evidence import (
-    EvidenceError,
-    EvidenceStore,
-    build_evidence_server,
-    relative_path,
-)
-from capstone.modules.evaluation.models import (
+from capstone.modules.deliberation.models.source import (
     OUTPUT_MODELS,
     Critique,
     Decision,
@@ -39,13 +33,19 @@ from capstone.modules.evaluation.models import (
     VulnerabilityMetadata,
     strict_response_schema,
 )
-from capstone.modules.evaluation.services.trial import (
+from capstone.modules.deliberation.services.source_workflow import (
     ENDPOINT,
     TrialFailure,
     load_config,
     recommendation_hash,
-    run_trial,
     validate_output,
+)
+from capstone.modules.evaluation.services.trial import run_trial
+from capstone.modules.tools.controllers.source_evidence import (
+    EvidenceError,
+    EvidenceStore,
+    build_evidence_server,
+    relative_path,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -202,7 +202,7 @@ def provider(request, action, *, model=None, tokens=50, finish="stop"):
     )
 
 
-async def run(root, actions, *, output="output"):
+async def run(root, actions, *, output="output", resume_report=None):
     requests = []
 
     def handle(request):
@@ -220,6 +220,7 @@ async def run(root, actions, *, output="output"):
         root / "config.toml",
         root / output,
         transport=httpx.MockTransport(handle),
+        resume_report=resume_report,
     )
     return report, requests
 
@@ -477,9 +478,20 @@ def test_strict_schema_encodes_evidence_and_objection_requirements():
     assert objection_claim["properties"]["citations"]["minItems"] == 1
 
 
+def test_text_only_decision_schema_forbids_invented_quotes():
+    schema = strict_response_schema(
+        ResponseEnvelope[FinalResponse[Decision]], citations_available=False
+    )
+    assert "Citation" not in schema["$defs"]
+    claim = schema["$defs"]["Claim"]
+    assert claim["properties"]["citations"]["maxItems"] == 0
+    assert claim["properties"]["evidence_gaps"]["minItems"] == 1
+
+
 @pytest.mark.parametrize("eventual_success", [True, False])
+@pytest.mark.parametrize("status", [402, 429])
 async def test_only_explicit_inflight_reservations_get_bounded_retries(
-    trial_files, monkeypatch, eventual_success
+    trial_files, monkeypatch, eventual_success, status
 ):
     calls = 0
     delays = []
@@ -488,21 +500,28 @@ async def test_only_explicit_inflight_reservations_get_bounded_retries(
     async def sleep(delay):
         delays.append(delay)
 
-    monkeypatch.setattr("capstone.modules.evaluation.services.trial.asyncio.sleep", sleep)
+    monkeypatch.setattr(
+        "capstone.modules.deliberation.services.source_workflow.asyncio.sleep", sleep
+    )
 
     def handle(request):
         nonlocal calls
         calls += 1
         if not eventual_success or calls <= 2:
             return httpx.Response(
-                402,
+                status,
                 json={
                     "error": {
-                        "code": 402,
+                        "code": status,
                         "message": (
-                            "This request would exceed your available credits given your "
-                            "current in-flight requests. Retry after in-flight requests "
-                            "settle, or add credits."
+                            (
+                                "This request would exceed your available credits given your "
+                                "current in-flight requests. Retry after in-flight requests "
+                                "settle, or add credits."
+                            )
+                            if status == 402
+                            else "OpenRouter could not verify available credits for this request "
+                            "in time. Retry shortly."
                         ),
                     }
                 },
@@ -521,7 +540,7 @@ async def test_only_explicit_inflight_reservations_get_bounded_retries(
         assert delays == report["config"]["reservation_retry_delays_seconds"][:2]
     else:
         assert report["status"] == "failed"
-        assert report["failure"]["http_status"] == 402
+        assert report["failure"]["http_status"] == status
         assert calls == 4
         assert delays == report["config"]["reservation_retry_delays_seconds"]
     assert report["usage"]["model_calls"] == calls
@@ -584,6 +603,220 @@ async def test_token_allowance_below_stage_minimum_is_not_retried(trial_files):
     assert report["status"] == "failed"
     assert report["failure"]["http_status"] == 402
     assert calls == 1
+
+
+async def test_prefetch_and_context_selection_preserve_full_report(trial_files):
+    path = trial_files / "config.toml"
+    text = (
+        'initial_reads = [{path = "module.py", start_line = 1, end_line = 2}]\n' + path.read_text()
+    )
+    text = text.replace(
+        'id = "assess-compatibility"',
+        'id = "assess-compatibility"\ncontext_contracts = ["proposal"]\n'
+        "compact_context = true\ninclude_initial_evidence = false",
+    )
+    text = text.replace(
+        'id = "rank-options"',
+        'id = "rank-options"\nsummarize_reviews = true\nproposal_overview = true',
+    )
+    path.write_text(text)
+    report, requests = await run(trial_files, outputs())
+    assert report["status"] == "awaiting_human_review"
+    assert report["usage"]["tool_calls"] == 1
+    proposal_context = json.loads(requests[1]["messages"][1]["content"])
+    assert proposal_context["untrusted_initial_evidence"][0]["lines"][0]["text"] == (
+        "def check(value):"
+    )
+    selected = json.loads(requests[3]["messages"][1]["content"])
+    assert "untrusted_initial_evidence" not in selected
+    assert selected["verified_manifest"] == {"files": [{"path": "module.py"}]}
+    assert [entry["contract"] for entry in selected["unattributed_contributions"]] == ["proposal"]
+    final = json.loads(requests[-1]["messages"][1]["content"])
+    for entry in final["unattributed_contributions"]:
+        if entry["contract"] == "analysis":
+            assert set(entry["output"]) == {"conclusion"}
+        elif entry["contract"] == "proposal":
+            assert set(entry["output"]["options"][0]) == {"id", "name", "change", "residual_risks"}
+    assert "security_benefit" in report["completed_outputs"][1]["output"]["options"][0]
+
+
+async def test_failed_prefix_resume_reuses_only_validated_outputs(trial_files):
+    actions = [outputs()[0], {"invalid": True}, {"invalid": True}]
+    first, _ = await run(trial_files, actions, output="first")
+    assert first["status"] == "failed"
+    previous = trial_files / "first" / "report.json"
+    original = previous.read_bytes()
+    report, requests = await run(
+        trial_files, outputs()[1:], output="resumed", resume_report=previous
+    )
+    assert report["status"] == "awaiting_human_review"
+    assert len(requests) == 6
+    assert report["resume"]["restored_nodes"] == ["plan-work"]
+    assert report["completed_outputs"][0]["restored"] is True
+    assert previous.read_bytes() == original
+    for request in requests:
+        context = json.loads(request["messages"][1]["content"])
+        assert "restored" not in json.dumps(context["unattributed_contributions"])
+
+
+async def test_decider_can_trigger_a_real_revision_round(trial_files):
+    first = outputs()
+    first[-1]["output"]["request_revision"] = True
+    first[-1]["output"]["revision_instructions"] = ["Address the supported guard objection."]
+    actions = first + outputs(False)[1:]
+    report, requests = await run(trial_files, actions)
+    assert report["status"] == "awaiting_human_review"
+    assert report["round_count"] == 1
+    assert len(requests) == 13
+    assert len(report["active_completed_outputs"]) == 7
+    assert len(report["completed_outputs"]) == 13
+    revised = json.loads(requests[7]["messages"][1]["content"])
+    assert revised["revision_context"][-1]["output"]["request_revision"] is True
+    critic = json.loads(requests[11]["messages"][1]["content"])
+    assert "revision_context" not in critic
+    assert len(requests[11]["messages"]) == 2
+    assert report["review"]["unresolved_revision_request"] is False
+
+
+async def test_node_system_prompt_override_is_explicit_and_versioned(trial_files):
+    path = trial_files / "config.toml"
+    text = path.read_text().replace(
+        'id = "rank-options"',
+        'id = "rank-options"\nsystem_prompt = "trial-prompts/compact-decision-system.txt"',
+    )
+    path.write_text(text)
+    report, requests = await run(trial_files, outputs())
+    assert report["status"] == "awaiting_human_review"
+    expected = (
+        (trial_files / "trial-prompts" / "compact-decision-system.txt")
+        .read_bytes()
+        .decode("utf-8")
+        .strip()
+    )
+    assert expected in requests[-1]["messages"][0]["content"]
+    assert (
+        "Every role receives the supplied public CVE"
+        not in (requests[-1]["messages"][0]["content"])
+    )
+    assert "__system__:rank-options" in report["prompt_sha256"]
+
+
+async def test_revision_limit_routes_unresolved_work_to_human_review(trial_files):
+    first = outputs()
+    first[-1]["output"]["request_revision"] = True
+    first[-1]["output"]["revision_instructions"] = ["Resolve the supported guard objection."]
+    actions = copy.deepcopy(first)
+    for _ in range(2):
+        actions.extend(copy.deepcopy(first[1:]))
+    report, requests = await run(trial_files, actions)
+    assert report["status"] == "awaiting_human_review"
+    assert report["round_count"] == 2
+    assert len(requests) == 19
+    assert report["review"]["revision_limit_reached"] is True
+    assert report["review"]["unresolved_revision_request"] is True
+    assert report["security_proven"] is False
+
+
+@pytest.mark.parametrize("bad_quote", [False, True])
+async def test_rpc_resume_keeps_evidence_and_correction_state(trial_files, bad_quote):
+    actions = [outputs()[0]]
+    if bad_quote:
+        invalid = outputs()[1]
+        invalid["output"]["options"][0]["change"]["citations"][0]["quote"] = "not in source"
+        actions.append(invalid)
+    else:
+        actions.append(
+            {
+                "kind": "tool_call",
+                "call": {"tool": "code.read_file", "arguments": {"path": "module.py"}},
+            }
+        )
+    calls = 0
+
+    def handle(request):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            return httpx.Response(503, json={"error": {"message": "Temporary outage."}})
+        return provider(request, actions.pop(0))
+
+    first = await run_trial(
+        trial_files / "input",
+        trial_files / "config.toml",
+        trial_files / "first",
+        transport=httpx.MockTransport(handle),
+    )
+    assert first["pending_node"]["corrections"] == int(bad_quote)
+    report, requests = await run(
+        trial_files,
+        outputs()[1:],
+        output="continued",
+        resume_report=trial_files / "first" / "report.json",
+    )
+    assert report["status"] == "awaiting_human_review"
+    assert len(requests) == 6
+    assert report["pending_node"] is None
+    assert report["resume"]["pending_node"] == "generate-options"
+    if bad_quote:
+        assert "citation_issues" in requests[0]["messages"][-1]["content"]
+        assert "def check(value):" in requests[0]["messages"][-1]["content"]
+    else:
+        assert "untrusted_tool_result" in requests[0]["messages"][-1]["content"]
+
+
+def test_citation_layout_normalization_restores_only_actual_source_bytes(trial_files):
+    store = EvidenceStore(trial_files / "input")
+    candidate = Proposal.model_validate(proposal())
+    citation = candidate.options[0].change.citations[0]
+    citation.start_line = 1
+    citation.end_line = 2
+    citation.quote = "def check(value):\nreturn value == 'safe'"
+    with pytest.raises(EvidenceError, match="citation_quote_not_found"):
+        validate_output(candidate, [], store)
+    changes = []
+    validate_output(candidate, [], store, normalize_layout=True, normalizations=changes)
+    assert citation.quote == SOURCE.rstrip("\n")
+    assert len(changes) == 1
+    assert changes[0]["original_quote"] != changes[0]["canonical_source_quote"]
+
+
+@pytest.mark.parametrize(
+    "quote",
+    ["def check(value):\n...", "def check(value):\nreturn value == 'unsafe'"],
+)
+def test_citation_layout_never_invents_or_changes_code(trial_files, quote):
+    store = EvidenceStore(trial_files / "input")
+    candidate = Proposal.model_validate(proposal())
+    citation = candidate.options[0].change.citations[0]
+    citation.start_line = 1
+    citation.end_line = 2
+    citation.quote = quote
+    with pytest.raises(EvidenceError, match="citation_quote_not_found"):
+        validate_output(candidate, [], store, normalize_layout=True)
+
+
+@pytest.mark.parametrize("change", ["hash", "case", "source", "model", "prompt"])
+async def test_resume_rejects_mismatched_provenance_before_model_calls(trial_files, change):
+    await run(trial_files, [outputs()[0], {"invalid": True}, {"invalid": True}], output="first")
+    previous = trial_files / "first" / "report.json"
+    report = json.loads(previous.read_bytes())
+    if change in {"hash", "case"}:
+        report["case"]["question"] = "Changed."
+    elif change == "source":
+        report["verified_manifest"]["files"][0]["sha256"] = "0" * 64
+    elif change == "model":
+        report["completed_outputs"][0]["requested_model"] = "openai/gpt-4o-mini"
+    else:
+        report["prompt_sha256"]["__system__"] = "0" * 64
+    previous.write_text(json.dumps(report), encoding="utf-8")
+    if change != "hash":
+        previous.with_suffix(".sha256").write_text(
+            hashlib.sha256(previous.read_bytes()).hexdigest(), encoding="ascii"
+        )
+    result, requests = await run(trial_files, [], output="rejected", resume_report=previous)
+    assert result["status"] == "failed"
+    assert result["failure"]["code"].startswith("resume_")
+    assert requests == []
 
 
 @pytest.mark.parametrize(
@@ -866,8 +1099,17 @@ async def test_output_must_not_pollute_input(trial_files):
 def test_contracts_and_configuration_are_not_tied_to_agent_names():
     config, _ = load_config(ROOT / "configs" / "trial.toml")
     value = config.model_dump()
+    renamed = {}
     for index, node in enumerate(value["nodes"]):
+        renamed[node["id"]] = f"custom-node-{index}"
         node["id"] = f"custom-node-{index}"
+    value["graph"]["start"] = renamed[value["graph"]["start"]]
+    for node in value["graph"]["nodes"]:
+        node["name"] = renamed.get(node["name"], node["name"])
+        node["next"] = renamed.get(node["next"], node["next"])
+        node["routes"] = {
+            route: renamed.get(target, target) for route, target in node["routes"].items()
+        }
     assert TrialConfig.model_validate(value).nodes[0].id == "custom-node-0"
     bad = copy.deepcopy(value)
     bad["nodes"][0]["contract"] = "decision"
@@ -944,9 +1186,13 @@ def test_vulnerability_metadata_is_bounded_and_excludes_fix_material(field, valu
 
 
 def test_cli_trial_does_not_read_dotenv(trial_files, monkeypatch, capsys):
-    async def fake_run(input_dir, config_path, output_dir):
+    async def fake_run(
+        input_dir, config_path, output_dir, *, resume_report=None, restart_pending_node=False
+    ):
         assert input_dir == trial_files / "input"
         assert config_path == trial_files / "config.toml"
+        assert resume_report is None
+        assert restart_pending_node is False
         return {"status": "awaiting_human_review", "evaluation_success": False}
 
     def forbidden(*args, **kwargs):
@@ -970,3 +1216,219 @@ def test_cli_trial_does_not_read_dotenv(trial_files, monkeypatch, capsys):
     )
     cli.main()
     assert json.loads(capsys.readouterr().out)["status"] == "awaiting_human_review"
+
+
+async def test_single_main_engine_call_returns_typed_recommendation(trial_files):
+    from capstone.core.runtime import run_case
+    from capstone.modules.deliberation.models.source import CaseResult
+
+    actions = outputs()
+    requests = []
+
+    def handle(request):
+        requests.append(json.loads(request.content))
+        return provider(request, actions.pop(0))
+
+    result = await run_case(
+        trial_files / "input",
+        trial_files / "config.toml",
+        trial_files / "output",
+        transport=httpx.MockTransport(handle),
+    )
+    assert isinstance(result, CaseResult)
+    assert result.status == "awaiting_human_review"
+    assert len(result.options) == 3
+    assert result.decision.selected_option_id == "strict-guard"
+    assert len(result.analyses) == 3
+    assert isinstance(result.critique, Critique)
+    assert result.failure is None
+    assert result.security_proven is False
+    assert result.recommendation_hash == recommendation_hash(
+        result.recommendation.model_dump(mode="json")
+    )
+    assert len(requests) == 7
+    assert not actions
+
+
+async def test_evaluation_delegates_to_engine_exactly_once(trial_files, monkeypatch):
+    calls = []
+    report = {"status": "awaiting_human_review", "security_proven": False}
+
+    async def engine(*args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(report=report)
+
+    monkeypatch.setattr("capstone.core.runtime.run_case", engine)
+    result = await run_trial(
+        trial_files / "input", trial_files / "config.toml", trial_files / "output"
+    )
+    assert result == report
+    assert len(calls) == 1
+    assert calls[0][0] == (
+        trial_files / "input",
+        trial_files / "config.toml",
+        trial_files / "output",
+    )
+
+
+async def test_configuration_edges_control_execution_order(trial_files):
+    path = trial_files / "config.toml"
+    text = path.read_text(encoding="utf-8")
+    for name, old, new in (
+        ("generate-options", "assess-security", "assess-operations"),
+        ("assess-compatibility", "assess-operations", "challenge-evidence"),
+        ("assess-operations", "challenge-evidence", "assess-security"),
+    ):
+        prefix = f'name = "{name}"\nkind = "model"\nnext = '
+        text = text.replace(prefix + f'"{old}"', prefix + f'"{new}"')
+    path.write_text(text, encoding="utf-8")
+    report, _ = await run(trial_files, outputs())
+    assert report["status"] == "awaiting_human_review"
+    assert [entry["node"] for entry in report["completed_outputs"]] == [
+        "plan-work",
+        "generate-options",
+        "assess-operations",
+        "assess-security",
+        "assess-compatibility",
+        "challenge-evidence",
+        "rank-options",
+    ]
+
+
+def test_stage_declaration_order_does_not_define_graph_order():
+    config, _ = load_config(ROOT / "configs" / "trial.toml")
+    value = config.model_dump()
+    value["nodes"].reverse()
+    value["graph"]["nodes"].reverse()
+    restored = TrialConfig.model_validate(value)
+    assert [node.id for node in restored.execution_nodes] == [
+        node.id for node in config.execution_nodes
+    ]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing-target",
+        "skip-critic",
+        "unbounded-cycle",
+        "revise-plan",
+        "skip-human",
+        "unconditional-decision",
+        "unreachable-stage",
+        "stage-kind",
+        "too-many-revisions",
+    ],
+)
+def test_source_profile_rejects_unsafe_graph_configurations(change):
+    config, _ = load_config(ROOT / "configs" / "trial.toml")
+    value = config.model_dump()
+    nodes = {node["name"]: node for node in value["graph"]["nodes"]}
+    if change == "missing-target":
+        nodes["generate-options"]["next"] = "missing"
+    elif change == "skip-critic":
+        nodes["assess-operations"]["next"] = "rank-options"
+    elif change == "unbounded-cycle":
+        nodes["assess-operations"]["next"] = "generate-options"
+    elif change == "revise-plan":
+        nodes["revise-options"]["next"] = "plan-work"
+    elif change == "skip-human":
+        nodes["rank-options"]["routes"]["review"] = "__end__"
+    elif change == "unconditional-decision":
+        nodes["rank-options"]["routes"] = {}
+        nodes["rank-options"]["next"] = "human-review"
+    elif change == "unreachable-stage":
+        value["graph"]["nodes"].append({"name": "unreachable", "kind": "model", "next": "__end__"})
+    elif change == "stage-kind":
+        nodes["human-review"]["kind"] = "model"
+    else:
+        value["max_revision_rounds"] = 3
+    with pytest.raises(ValidationError):
+        TrialConfig.model_validate(value)
+
+
+async def test_main_engine_returns_explicit_failure_without_invented_output(
+    trial_files, monkeypatch
+):
+    from capstone.core.runtime import run_case
+
+    monkeypatch.delenv("CAPSTONE_MODEL_KEY")
+    result = await run_case(
+        trial_files / "input", trial_files / "config.toml", trial_files / "output"
+    )
+    assert result.status == "failed"
+    assert result.failure == {"code": "missing_model_key"}
+    assert result.options is None
+    assert result.decision is None
+    assert result.recommendation_hash is None
+
+
+@pytest.mark.parametrize("adding", [False, True])
+async def test_specialists_can_be_added_or_removed_in_configuration(
+    trial_files, monkeypatch, adding
+):
+    config, prompts = load_config(trial_files / "config.toml")
+    value = config.model_dump()
+    graph = {node["name"]: node for node in value["graph"]["nodes"]}
+    actions = outputs()
+    if adding:
+        added = copy.deepcopy(value["nodes"][4])
+        added["id"] = "check-recovery"
+        added["task"] = "Assess recovery requirements."
+        value["nodes"].insert(5, added)
+        graph["assess-operations"]["next"] = added["id"]
+        value["graph"]["nodes"].append(
+            {"name": added["id"], "kind": "model", "next": "challenge-evidence"}
+        )
+        prompts[added["id"]] = prompts["assess-operations"]
+        actions.insert(5, copy.deepcopy(actions[4]))
+    else:
+        value["nodes"] = [node for node in value["nodes"] if node["id"] != "assess-compatibility"]
+        value["graph"]["nodes"] = [
+            node for node in value["graph"]["nodes"] if node["name"] != "assess-compatibility"
+        ]
+        graph["assess-security"]["next"] = "assess-operations"
+        actions.pop(3)
+    configured = TrialConfig.model_validate(value)
+    monkeypatch.setattr(
+        "capstone.modules.deliberation.services.source_workflow.load_config",
+        lambda path: (configured, prompts),
+    )
+    report, requests = await run(trial_files, actions)
+    assert report["status"] == "awaiting_human_review"
+    assert len(requests) == (8 if adding else 6)
+    assert sum(entry["contract"] == "analysis" for entry in report["completed_outputs"]) == (
+        4 if adding else 2
+    )
+
+
+@pytest.mark.parametrize("output_format", ["json", "mermaid"])
+def test_source_graph_command_exports_real_config_without_environment(
+    trial_files, monkeypatch, capsys, output_format
+):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Graph export must not load credentials.")
+
+    monkeypatch.setattr(cli, "load_dotenv", forbidden)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "capstone",
+            "graph",
+            "--source-config",
+            str(trial_files / "config.toml"),
+            "--format",
+            output_format,
+        ],
+    )
+    cli.main()
+    rendered = capsys.readouterr().out
+    if output_format == "json":
+        graph = json.loads(rendered)
+        assert graph["start"] == "plan-work"
+        decider = next(node for node in graph["nodes"] if node["name"] == "rank-options")
+        assert decider["routes"] == {"revise": "revise-options", "review": "human-review"}
+    else:
+        assert "rank-options -->|revise| revise-options" in rendered
+        assert "revise-options --> generate-options" in rendered

@@ -3,10 +3,59 @@ schema_correction_message = "Output rejected: {code}. Correct it once. Match the
 max_model_calls = 56
 max_tool_calls = 42
 max_tool_turns_per_node = 20
+max_revision_rounds = 2
 max_total_output_tokens = 60000
 max_usd = 2.0
 timeout_seconds = 90
 reservation_retry_delays_seconds = [5, 15, 30]
+
+[graph]
+start = "plan-work"
+
+[[graph.nodes]]
+name = "plan-work"
+kind = "model"
+next = "generate-options"
+
+[[graph.nodes]]
+name = "generate-options"
+kind = "model"
+next = "assess-security"
+
+[[graph.nodes]]
+name = "assess-security"
+kind = "model"
+next = "assess-compatibility"
+
+[[graph.nodes]]
+name = "assess-compatibility"
+kind = "model"
+next = "assess-operations"
+
+[[graph.nodes]]
+name = "assess-operations"
+kind = "model"
+next = "challenge-evidence"
+
+[[graph.nodes]]
+name = "challenge-evidence"
+kind = "model"
+next = "rank-options"
+
+[[graph.nodes]]
+name = "rank-options"
+kind = "model"
+routes = { revise = "revise-options", review = "human-review" }
+
+[[graph.nodes]]
+name = "revise-options"
+kind = "revision"
+next = "generate-options"
+
+[[graph.nodes]]
+name = "human-review"
+kind = "human_review"
+next = "__end__"
 
 [[nodes]]
 id = "plan-work"

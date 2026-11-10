@@ -6,6 +6,7 @@ max_tool_turns_per_node = 20
 max_total_output_tokens = 60000
 max_usd = 2.0
 timeout_seconds = 90
+reservation_retry_delays_seconds = [5, 15, 30]
 
 [[nodes]]
 id = "plan-work"
@@ -14,7 +15,8 @@ contract = "plan"
 model = "openai/gpt-4.1"
 prompt = "trial-prompts/plan.txt"
 task = "Plan a source-grounded assessment. Identify the evidence that each later analysis needs."
-max_output_tokens = 1800
+max_output_tokens = 700
+min_output_tokens = 300
 input_usd_per_million = 2.0
 output_usd_per_million = 8.0
 
@@ -25,7 +27,8 @@ contract = "proposal"
 model = "openai/gpt-4.1-mini"
 prompt = "trial-prompts/proposal.txt"
 task = "Generate three to five distinct remediation options from the supplied source and constraints."
-max_output_tokens = 12000
+max_output_tokens = 6000
+min_output_tokens = 2500
 input_usd_per_million = 0.4
 output_usd_per_million = 1.6
 
@@ -36,7 +39,8 @@ contract = "analysis"
 model = "openai/gpt-4.1-mini"
 prompt = "trial-prompts/analysis.txt"
 task = "Assess the security mechanism, bypass conditions, and remaining attack surface of the options."
-max_output_tokens = 3200
+max_output_tokens = 1800
+min_output_tokens = 1000
 input_usd_per_million = 0.4
 output_usd_per_million = 1.6
 
@@ -47,7 +51,8 @@ contract = "analysis"
 model = "openai/gpt-4.1-mini"
 prompt = "trial-prompts/analysis.txt"
 task = "Assess API and data compatibility, caller behavior, and migration requirements of the options."
-max_output_tokens = 3200
+max_output_tokens = 1800
+min_output_tokens = 1000
 input_usd_per_million = 0.4
 output_usd_per_million = 1.6
 
@@ -58,7 +63,8 @@ contract = "analysis"
 model = "openai/gpt-4.1-mini"
 prompt = "trial-prompts/analysis.txt"
 task = "Assess availability, deployment effort, rollback, and qualitative operating costs of the options."
-max_output_tokens = 3200
+max_output_tokens = 1800
+min_output_tokens = 1000
 input_usd_per_million = 0.4
 output_usd_per_million = 1.6
 
@@ -69,7 +75,8 @@ contract = "critique"
 model = "openai/gpt-4o-mini"
 prompt = "trial-prompts/critique.txt"
 task = "Independently challenge the author-unattributed contributions. Report substantiated objections."
-max_output_tokens = 3500
+max_output_tokens = 2500
+min_output_tokens = 1400
 input_usd_per_million = 0.15
 output_usd_per_million = 0.6
 
@@ -80,7 +87,8 @@ contract = "decision"
 model = "openai/gpt-4.1"
 prompt = "trial-prompts/decision.txt"
 task = "Rank every generated option once. Recommend one option for human review, not for execution."
-max_output_tokens = 4500
+max_output_tokens = 2500
+min_output_tokens = 1400
 input_usd_per_million = 2.0
 output_usd_per_million = 8.0
 

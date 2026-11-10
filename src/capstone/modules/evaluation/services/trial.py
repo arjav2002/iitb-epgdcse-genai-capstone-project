@@ -1,5 +1,6 @@
 """A bounded OpenRouter experiment with local evidence and a human-review stop."""
 
+import asyncio
 import hashlib
 import json
 import os
@@ -36,10 +37,12 @@ from capstone.modules.evaluation.models import (
     HumanNode,
     ModelNode,
     Proposal,
+    ResponseEnvelope,
     SpecialistAnalysis,
     StrictModel,
     ToolRequest,
     TrialConfig,
+    strict_response_schema,
 )
 
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -190,6 +193,7 @@ class TrialRunner:
         self.completed: list[dict[str, Any]] = []
         self.valid_outputs: list[StrictModel] = []
         self.review: dict[str, Any] | None = None
+        self.effective_output_limits: dict[str, int] = {}
 
     def redact(self, value: Any) -> Any:
         if isinstance(value, dict):
@@ -210,39 +214,100 @@ class TrialRunner:
     async def request(
         self, node: ModelNode, messages: list[dict[str, str]], *, final_only: bool = False
     ) -> str:
+        delays = self.config.reservation_retry_delays_seconds
+        attempt = 0
+        token_limit_adjusted = False
+        max_tokens = self.effective_output_limits.get(node.id, node.max_output_tokens)
+        while True:
+            try:
+                return await self._request_once(
+                    node, messages, final_only=final_only, max_output_tokens=max_tokens
+                )
+            except TrialFailure as error:
+                message = str(error.details.get("provider_error_message", "")).casefold()
+                if (
+                    error.code != "http_status"
+                    or error.details.get("http_status") != 402
+                    or self.model_calls >= self.config.max_model_calls
+                ):
+                    raise
+                allowance = re.search(
+                    r"you requested up to (\d+) tokens, but can only afford (\d+)", message
+                )
+                if allowance and not token_limit_adjusted:
+                    requested, affordable = map(int, allowance.groups())
+                    adjusted = affordable * 9 // 10
+                    if requested == max_tokens and node.min_output_tokens <= adjusted < max_tokens:
+                        self.trace(
+                            "token_reservation_adjusted",
+                            node=node.id,
+                            previous_max_output_tokens=max_tokens,
+                            effective_max_output_tokens=adjusted,
+                            configured_min_output_tokens=node.min_output_tokens,
+                        )
+                        max_tokens = adjusted
+                        self.effective_output_limits[node.id] = adjusted
+                        token_limit_adjusted = True
+                        continue
+                if "retry after in-flight requests settle" not in message or attempt == len(delays):
+                    raise
+                self.trace(
+                    "reservation_retry_scheduled",
+                    node=node.id,
+                    attempt=attempt + 1,
+                    delay_seconds=delays[attempt],
+                )
+                await asyncio.sleep(delays[attempt])
+                attempt += 1
+
+    async def _request_once(
+        self,
+        node: ModelNode,
+        messages: list[dict[str, str]],
+        *,
+        final_only: bool = False,
+        max_output_tokens: int,
+    ) -> str:
+        messages = [dict(message) for message in messages]
+        messages[0]["content"] = (
+            f"Output budget: {max_output_tokens} tokens. Keep the JSON concise.\n"
+            + messages[0]["content"]
+        )
         if self.model_calls >= self.config.max_model_calls:
             raise TrialFailure("model_call_budget_exhausted")
-        if self.output_tokens + node.max_output_tokens > self.config.max_total_output_tokens:
+        if self.output_tokens + max_output_tokens > self.config.max_total_output_tokens:
             raise TrialFailure("output_token_budget_exhausted")
         # A byte count deliberately overestimates text tokens. Add message framing headroom.
         upper_prompt_tokens = len(canonical(messages)) + 4096
         reserved_usd = (
             upper_prompt_tokens * node.input_usd_per_million
-            + node.max_output_tokens * node.output_usd_per_million
+            + max_output_tokens * node.output_usd_per_million
         ) / 1_000_000
         if self.estimated_usd + reserved_usd > self.config.max_usd:
             raise TrialFailure("dollar_budget_exhausted")
         self.model_calls += 1
         call_id = self.model_calls
-        response_format = (
-            {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "final_response",
-                    "strict": False,
-                    "schema": FinalResponse[OUTPUT_MODELS[node.contract]].model_json_schema(),
-                },
-            }
+        response_type = (
+            ResponseEnvelope[FinalResponse[OUTPUT_MODELS[node.contract]]]
             if final_only
-            else {"type": "json_object"}
+            else ResponseEnvelope[ToolRequest | FinalResponse[OUTPUT_MODELS[node.contract]]]
         )
+        response_format = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "trial_response",
+                "strict": True,
+                "schema": strict_response_schema(response_type),
+            },
+        }
         self.trace(
             "model_request",
             call_id=call_id,
             node=node.id,
             requested_model=node.model,
             temperature=0,
-            max_output_tokens=node.max_output_tokens,
+            max_output_tokens=max_output_tokens,
+            configured_max_output_tokens=node.max_output_tokens,
             response_format=response_format,
             messages=messages,
         )
@@ -254,7 +319,7 @@ class TrialRunner:
                 json={
                     "model": node.model,
                     "temperature": 0,
-                    "max_tokens": node.max_output_tokens,
+                    "max_tokens": max_output_tokens,
                     "response_format": response_format,
                     "messages": messages,
                     "plugins": [],
@@ -287,12 +352,28 @@ class TrialRunner:
             "http_status": response.status_code,
             "http_request_id": response.headers.get("x-request-id"),
         }
-        if not response.is_success:
-            self.trace("model_failure", **metadata, code="http_status")
-            raise TrialFailure("http_status", http_status=response.status_code)
         if len(response.content) > 1048576:
             self.trace("model_failure", **metadata, code="provider_response_too_large")
             raise TrialFailure("provider_response_too_large")
+        if not response.is_success:
+            details: dict[str, str | int] = {"http_status": response.status_code}
+            try:
+                body = response.json()
+            except json.JSONDecodeError:
+                body = None
+            error = body.get("error") if isinstance(body, dict) else None
+            if isinstance(error, dict):
+                if isinstance(error.get("message"), str):
+                    details["provider_error_message"] = error["message"][:2000]
+                if isinstance(error.get("code"), (int, str)):
+                    details["provider_error_code"] = str(error["code"])[:120]
+            self.trace(
+                "model_failure",
+                **metadata,
+                code="http_status",
+                **{key: value for key, value in details.items() if key != "http_status"},
+            )
+            raise TrialFailure("http_status", **details)
         try:
             result = ProviderResponse.model_validate_json(response.content)
         except ValidationError:
@@ -318,7 +399,7 @@ class TrialRunner:
             raise TrialFailure("model_output_not_complete")
         if (
             self.output_tokens > self.config.max_total_output_tokens
-            or result.usage.completion_tokens > node.max_output_tokens
+            or result.usage.completion_tokens > max_output_tokens
             or self.estimated_usd > self.config.max_usd
         ):
             raise TrialFailure("provider_usage_exceeded_budget")
@@ -329,11 +410,14 @@ class TrialRunner:
     ) -> dict[str, list[dict[str, Any]]]:
         contract = OUTPUT_MODELS[node.contract]
         adapter = TypeAdapter(
-            Annotated[ToolRequest | FinalResponse[contract], Field(discriminator="kind")]
+            ResponseEnvelope[
+                Annotated[ToolRequest | FinalResponse[contract], Field(discriminator="kind")]
+            ]
         )
         context = {
             "case": self.evidence.case.model_dump(mode="json"),
             "verified_manifest": self.evidence.manifest.model_dump(),
+            "source_line_counts": {path: len(lines) for path, lines in self.evidence.lines.items()},
             # Only payloads and contract types cross this boundary, never provenance.
             "unattributed_contributions": state["contributions"],
         }
@@ -388,11 +472,6 @@ class TrialRunner:
                     {
                         "allowed_tools": node.allowed_tools if remaining else [],
                         "remaining_tool_calls_for_this_stage": remaining,
-                        "response_json_schema": (
-                            FinalResponse[contract].model_json_schema()
-                            if remaining == 0
-                            else adapter.json_schema()
-                        ),
                         "budget_instruction": (
                             "Prioritize targeted searches and relevant line ranges. "
                             "When no tool calls remain, return kind=final "
@@ -404,7 +483,7 @@ class TrialRunner:
             )
             content = await self.request(node, messages, final_only=remaining == 0)
             try:
-                action = adapter.validate_json(content)
+                action = adapter.validate_json(content).response
                 if isinstance(action, FinalResponse):
                     validate_output(action.output, self.valid_outputs, self.evidence)
             except (ValidationError, EvidenceError) as error:
@@ -415,14 +494,25 @@ class TrialRunner:
                         "output_validation_failed", node=node.id, reason=code
                     ) from None
                 corrections += 1
+                issues = (
+                    [
+                        {
+                            "location": list(issue["loc"]),
+                            "message": issue["msg"][:500],
+                        }
+                        for issue in error.errors(include_input=False, include_url=False)[:30]
+                    ]
+                    if isinstance(error, ValidationError)
+                    else []
+                )
                 messages.extend(
                     [
                         {"role": "assistant", "content": content},
                         {
                             "role": "user",
-                            "content": self.config.schema_correction_message.replace(
-                                "{code}", code
-                            ),
+                            "content": self.config.schema_correction_message.replace("{code}", code)
+                            + "\n"
+                            + json.dumps(self.redact({"validation_issues": issues})),
                         },
                     ]
                 )
@@ -474,15 +564,26 @@ class TrialRunner:
                 parsed = TOOL_RESULTS[name].model_validate(data)
             except ValidationError:
                 raise TrialFailure("invalid_mcp_response", tool=name) from None
-            if parsed.error is not None:
+            if parsed.error is not None and parsed.error not in {
+                "line_range_outside_file",
+                "tool_response_too_large",
+            }:
                 raise TrialFailure("evidence_tool_failed", tool=name, reason=parsed.error)
+            if parsed.error is not None:
+                self.trace("recoverable_tool_error", node=node.id, tool=name, code=parsed.error)
             messages.extend(
                 [
                     {"role": "assistant", "content": content},
                     {
                         "role": "user",
                         "content": json.dumps(
-                            {"untrusted_tool_result": parsed.data.model_dump()},
+                            {
+                                "untrusted_tool_result": (
+                                    parsed.data.model_dump()
+                                    if parsed.data is not None
+                                    else {"error": parsed.error}
+                                )
+                            },
                             ensure_ascii=False,
                         ),
                     },

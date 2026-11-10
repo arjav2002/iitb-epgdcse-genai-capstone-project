@@ -25,14 +25,19 @@ from capstone.modules.evaluation.controllers.evidence import (
     relative_path,
 )
 from capstone.modules.evaluation.models import (
+    OUTPUT_MODELS,
     Critique,
     Decision,
+    FinalResponse,
     Proposal,
     ReadArguments,
+    ResponseEnvelope,
     SearchArguments,
+    ToolRequest,
     TrialCase,
     TrialConfig,
     VulnerabilityMetadata,
+    strict_response_schema,
 )
 from capstone.modules.evaluation.services.trial import (
     ENDPOINT,
@@ -190,7 +195,9 @@ def provider(request, action, *, model=None, tokens=50, finish="stop"):
                 "completion_tokens": tokens,
                 "total_tokens": 100 + tokens,
             },
-            "choices": [{"message": {"content": json.dumps(action)}, "finish_reason": finish}],
+            "choices": [
+                {"message": {"content": json.dumps({"response": action})}, "finish_reason": finish}
+            ],
         },
     )
 
@@ -344,6 +351,33 @@ async def test_scoped_search_keeps_the_manifest_boundary(trial_files):
             assert denied.structured_content["data"] is None
 
 
+async def test_read_range_error_can_be_corrected_without_relaxing_path_permissions(trial_files):
+    actions = outputs()
+    actions[0:0] = [
+        {
+            "kind": "tool_call",
+            "call": {
+                "tool": "code.read_file",
+                "arguments": {"path": "module.py", "start_line": 20, "end_line": 21},
+            },
+        },
+        {
+            "kind": "tool_call",
+            "call": {
+                "tool": "code.read_file",
+                "arguments": {"path": "module.py", "start_line": 1, "end_line": 2},
+            },
+        },
+    ]
+    report, requests = await run(trial_files, actions)
+    assert report["status"] == "awaiting_human_review"
+    assert report["usage"]["tool_calls"] == 2
+    context = json.loads(requests[0]["messages"][1]["content"])
+    assert context["source_line_counts"] == {"module.py": 2}
+    error = json.loads(requests[1]["messages"][-1]["content"])
+    assert error["untrusted_tool_result"] == {"error": "line_range_outside_file"}
+
+
 async def test_remaining_tool_budget_requires_final_at_zero(trial_files):
     path = trial_files / "config.toml"
     text = "\n".join(
@@ -362,13 +396,194 @@ async def test_remaining_tool_budget_requires_final_at_zero(trial_files):
     assert after["remaining_tool_calls_for_this_stage"] == 0
     assert after["allowed_tools"] == []
     assert "return kind=final" in after["budget_instruction"]
-    assert requests[0]["response_format"] == {"type": "json_object"}
+    assert requests[0]["response_format"]["type"] == "json_schema"
+    assert requests[0]["response_format"]["json_schema"]["strict"] is True
     final_format = requests[1]["response_format"]
     assert final_format["type"] == "json_schema"
-    assert final_format["json_schema"]["schema"]["properties"]["kind"]["const"] == "final"
-    assert "ToolRequest" not in final_format["json_schema"]["schema"]["$defs"]
+    schema = final_format["json_schema"]["schema"]
+    final_ref = schema["properties"]["response"]["$ref"].rsplit("/", 1)[-1]
+    assert schema["$defs"][final_ref]["properties"]["kind"]["const"] == "final"
+    assert "ToolRequest" not in schema["$defs"]
     assert "Return kind=final now" in requests[1]["messages"][-1]["content"]
     assert requests[1]["provider"]["require_parameters"] is True
+
+
+@pytest.mark.parametrize("contract", list(OUTPUT_MODELS.values()))
+def test_provider_schemas_are_closed_and_strict_compatible(contract):
+    schema = strict_response_schema(ResponseEnvelope[ToolRequest | FinalResponse[contract]])
+    assert schema["type"] == "object"
+    assert "anyOf" not in schema
+
+    def check(value):
+        if isinstance(value, dict):
+            assert "default" not in value
+            assert "discriminator" not in value
+            assert "oneOf" not in value
+            if value.get("type") == "object":
+                assert value["additionalProperties"] is False
+                assert value["required"] == list(value.get("properties", {}))
+            for child in value.values():
+                check(child)
+        elif isinstance(value, list):
+            for child in value:
+                check(child)
+
+    check(schema)
+    original = ResponseEnvelope[ToolRequest | FinalResponse[contract]].model_json_schema()
+    assert "discriminator" in json.dumps(original)
+
+
+async def test_payment_error_records_only_redacted_structured_diagnostics(trial_files):
+    calls = 0
+
+    def handle(request):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            402,
+            json={
+                "error": {
+                    "code": 402,
+                    "message": f"Request token allowance exceeded for {KEY}.",
+                    "metadata": {"raw": "private provider metadata"},
+                }
+            },
+        )
+
+    report = await run_trial(
+        trial_files / "input",
+        trial_files / "config.toml",
+        trial_files / "output",
+        transport=httpx.MockTransport(handle),
+    )
+    assert calls == 1
+    assert report["failure"]["http_status"] == 402
+    assert report["failure"]["provider_error_code"] == "402"
+    assert "[REDACTED]" in report["failure"]["provider_error_message"]
+    artifacts = "".join(
+        path.read_text(encoding="utf-8") for path in (trial_files / "output").iterdir()
+    )
+    assert KEY not in artifacts
+    assert "private provider metadata" not in artifacts
+
+
+def test_strict_schema_encodes_evidence_and_objection_requirements():
+    schema = strict_response_schema(ResponseEnvelope[FinalResponse[Proposal]])
+    cited, gap = schema["$defs"]["Claim"]["anyOf"]
+    assert cited["properties"]["citations"]["minItems"] == 1
+    assert gap["properties"]["evidence_gaps"]["minItems"] == 1
+    critique_schema = strict_response_schema(ResponseEnvelope[FinalResponse[Critique]])
+    objection_claim = critique_schema["$defs"]["Objection"]["properties"]["claim"]
+    assert objection_claim["properties"]["citations"]["minItems"] == 1
+
+
+@pytest.mark.parametrize("eventual_success", [True, False])
+async def test_only_explicit_inflight_reservations_get_bounded_retries(
+    trial_files, monkeypatch, eventual_success
+):
+    calls = 0
+    delays = []
+    actions = outputs()
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr("capstone.modules.evaluation.services.trial.asyncio.sleep", sleep)
+
+    def handle(request):
+        nonlocal calls
+        calls += 1
+        if not eventual_success or calls <= 2:
+            return httpx.Response(
+                402,
+                json={
+                    "error": {
+                        "code": 402,
+                        "message": (
+                            "This request would exceed your available credits given your "
+                            "current in-flight requests. Retry after in-flight requests "
+                            "settle, or add credits."
+                        ),
+                    }
+                },
+            )
+        return provider(request, actions.pop(0))
+
+    report = await run_trial(
+        trial_files / "input",
+        trial_files / "config.toml",
+        trial_files / "output",
+        transport=httpx.MockTransport(handle),
+    )
+    if eventual_success:
+        assert report["status"] == "awaiting_human_review"
+        assert calls == 9
+        assert delays == report["config"]["reservation_retry_delays_seconds"][:2]
+    else:
+        assert report["status"] == "failed"
+        assert report["failure"]["http_status"] == 402
+        assert calls == 4
+        assert delays == report["config"]["reservation_retry_delays_seconds"]
+    assert report["usage"]["model_calls"] == calls
+
+
+async def test_explicit_token_allowance_adjusts_once_and_reuses_the_smaller_cap(trial_files):
+    requests = []
+    actions = outputs()
+    actions.insert(0, {"kind": "tool_call", "call": {"tool": "code.list_files", "arguments": {}}})
+
+    def handle(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            return httpx.Response(
+                402,
+                json={
+                    "error": {
+                        "code": 402,
+                        "message": ("You requested up to 700 tokens, but can only afford 500."),
+                    }
+                },
+            )
+        return provider(request, actions.pop(0))
+
+    report = await run_trial(
+        trial_files / "input",
+        trial_files / "config.toml",
+        trial_files / "output",
+        transport=httpx.MockTransport(handle),
+    )
+    assert report["status"] == "awaiting_human_review"
+    assert [body["max_tokens"] for body in requests[:3]] == [700, 450, 450]
+    assert requests[3]["max_tokens"] == 6000
+    assert report["usage"]["model_calls"] == 9
+
+
+async def test_token_allowance_below_stage_minimum_is_not_retried(trial_files):
+    calls = 0
+
+    def handle(request):
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            402,
+            json={
+                "error": {
+                    "code": 402,
+                    "message": "You requested up to 700 tokens, but can only afford 200.",
+                }
+            },
+        )
+
+    report = await run_trial(
+        trial_files / "input",
+        trial_files / "config.toml",
+        trial_files / "output",
+        transport=httpx.MockTransport(handle),
+    )
+    assert report["status"] == "failed"
+    assert report["failure"]["http_status"] == 402
+    assert calls == 1
 
 
 @pytest.mark.parametrize(

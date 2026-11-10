@@ -1,5 +1,6 @@
 Inspect source evidence before you propose changes.
 Generate three to five distinctly named options with stable descriptive IDs.
+Prefer three well-supported options for this single case; do not pad the output.
 Do not just rename the same change. Do not assume a preferred technical solution.
 
 

@@ -63,6 +63,7 @@ def relative_path(value: str) -> str:
 
 class FileListing(StrictModel):
     files: list[ManifestEntry]
+    line_counts: dict[str, int]
 
 
 class SourceLine(StrictModel):
@@ -139,7 +140,10 @@ class EvidenceStore:
             self.lines[name] = text.splitlines()
 
     def list_files(self) -> FileListing:
-        return FileListing(files=self.manifest.files)
+        return FileListing(
+            files=self.manifest.files,
+            line_counts={path: len(lines) for path, lines in self.lines.items()},
+        )
 
     def read_file(self, arguments: ReadArguments) -> ReadResult:
         name = relative_path(arguments.path)

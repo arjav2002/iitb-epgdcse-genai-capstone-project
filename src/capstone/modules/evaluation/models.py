@@ -1,7 +1,8 @@
 """Bounded input, model output, and configuration contracts for fix-withheld trials."""
 
+from copy import deepcopy
 from datetime import date
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -219,6 +220,41 @@ class FinalResponse[Output: StrictModel](StrictModel):
     output: Output
 
 
+class ResponseEnvelope[Response](StrictModel):
+    response: Response
+
+
+def strict_response_schema(model: type[BaseModel]) -> dict[str, Any]:
+    schema = model.model_json_schema()
+    definitions = schema.get("$defs", {})
+    if "Claim" in definitions:
+        cited = deepcopy(definitions["Claim"])
+        cited["properties"]["citations"]["minItems"] = 1
+        gap = deepcopy(definitions["Claim"])
+        gap["properties"]["evidence_gaps"]["minItems"] = 1
+        definitions["Claim"] = {"anyOf": [cited, gap]}
+        if "Objection" in definitions:
+            definitions["Objection"]["properties"]["claim"] = deepcopy(cited)
+
+    def normalize(value: Any) -> None:
+        if isinstance(value, dict):
+            value.pop("default", None)
+            value.pop("discriminator", None)
+            if "oneOf" in value:
+                value["anyOf"] = value.pop("oneOf")
+            if value.get("type") == "object":
+                value["required"] = list(value.get("properties", {}))
+                value["additionalProperties"] = False
+            for child in value.values():
+                normalize(child)
+        elif isinstance(value, list):
+            for child in value:
+                normalize(child)
+
+    normalize(schema)
+    return schema
+
+
 class ModelNode(StrictModel):
     id: Identifier
     kind: Literal["model"] = "model"
@@ -227,11 +263,18 @@ class ModelNode(StrictModel):
     prompt: Annotated[str, Field(min_length=1, max_length=240)]
     task: ShortText
     max_output_tokens: Annotated[int, Field(strict=True, ge=100, le=12000)] = 3500
+    min_output_tokens: Annotated[int, Field(strict=True, ge=100, le=12000)] = 100
     input_usd_per_million: Annotated[float, Field(gt=0)]
     output_usd_per_million: Annotated[float, Field(gt=0)]
     allowed_tools: list[ToolName] = Field(
         default_factory=lambda: ["code.list_files", "code.read_file", "code.search"]
     )
+
+    @model_validator(mode="after")
+    def valid_output_range(self):
+        if self.min_output_tokens > self.max_output_tokens:
+            raise ValueError("minimum_output_exceeds_maximum")
+        return self
 
 
 class HumanNode(StrictModel):
@@ -255,6 +298,9 @@ class TrialConfig(StrictModel):
     max_total_output_tokens: Annotated[int, Field(strict=True, ge=100, le=200000)] = 50000
     max_usd: Annotated[float, Field(gt=0, le=100)] = 2
     timeout_seconds: Annotated[float, Field(gt=0, le=180)] = 90
+    reservation_retry_delays_seconds: Annotated[
+        list[Annotated[float, Field(gt=0, le=30)]], Field(max_length=3)
+    ] = Field(default_factory=list)
     nodes: Annotated[
         list[Annotated[ModelNode | HumanNode, Field(discriminator="kind")]],
         Field(min_length=5, max_length=20),

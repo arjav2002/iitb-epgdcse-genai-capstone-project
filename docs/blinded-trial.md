@@ -16,9 +16,9 @@ Its financial-software purpose is public; no actual bank deployment is claimed.
 The source fix and public disclosure are from October 2026.
 
 
-Six live attempts were retained locally. Four stopped at source-read budgets.
-The fifth returned malformed, truncated proposal JSON. The sixth stopped at
-the planner with OpenRouter HTTP 402.
+All earlier live attempts are retained locally. The first six exposed source-read
+limits, malformed output, and an HTTP 402 response.
+The same failed planner request later succeeded unchanged.
 
 
 No valid complete proposal, critic output, decider output, external judge result,
@@ -26,9 +26,19 @@ or human approval was produced. Do not report the case as a successful graph run
 or a successful security evaluation.
 
 
-The runner now exposes remaining reads, supports file-scoped search, and requests
-a final-only response at read exhaustion. Its configured proposal output limit
-was raised after truncation, but HTTP 402 blocks a live run with that final setting.
+HTTP 402 did not prove that the account had no usable credit. Later diagnostics
+identified oversized output-token reservations and temporary in-flight reservation
+conflicts. The original account-empty diagnosis was not established.
+
+
+The runner now uses strict response schemas, smaller output limits, bounded
+reservation handling, source line counts, and correction of safe local read errors.
+No full live-run success is claimed until a frozen report reaches human review.
+
+
+The latest retained attempt, `instructor-12`, stopped when the provider's allowed
+token count was below the proposal stage's configured completion floor.
+The live trial is paused, not complete.
 
 
 No credit was purchased and no model was substituted. Raw traces, frozen reports,
@@ -190,7 +200,9 @@ The external evaluator declaration is recorded in the report, not sent to model 
 Runtime budgets do not include a later external judge call.
 
 
-Each model returns a typed final object or a typed local tool request.
+Each model returns a `response` envelope containing a typed final object or tool request.
+Every request uses provider-enforced JSON Schema with `strict: true`.
+The code still checks the returned schema, citations, permissions, and budgets.
 The only tools are `code.list_files`, `code.read_file`, and literal `code.search`.
 The tools use an in-process FastMCP client. No shell, Git, browser, or network tool exists.
 
@@ -199,6 +211,9 @@ The tools use an in-process FastMCP client. No shell, Git, browser, or network t
 Each request states the remaining tool budget. When it reaches zero, the model
 must give its final output with explicit evidence gaps rather than request more reads.
 At zero reads, the provider receives a final-only JSON schema as well.
+The initial context and file listing include source line counts.
+An out-of-range or oversized local read can be corrected within the same budget.
+Forbidden paths and malformed tool results still stop the run.
 
 
 Each substantive field is a claim with `text`, `citations`, and `evidence_gaps`.
@@ -228,9 +243,24 @@ have hard limits. Dollar limits use configured per-token rates and conservative
 request reservations. Those rates are not a verified billing quotation.
 
 
-There are no HTTP retries. Each stage can make at most one schema correction.
-HTTP errors, timeouts, invalid output, and exhausted budgets stop the trial.
+Each stage can make at most one schema correction, with bounded field-level feedback.
+Timeouts, other HTTP errors, invalid output, and exhausted budgets stop the trial.
 Completed outputs and redacted call records remain available after a failure.
+
+
+Only HTTP 402 with an explicit instruction to wait for in-flight reservations
+gets the configured bounded delays. Other credit errors do not get those retries.
+Each attempt counts against the model-call limit.
+
+
+If HTTP 402 gives an exact smaller token allowance, one adjustment per request
+can reserve 90% of it. The limit cannot exceed the configured maximum or fall
+below `min_output_tokens`. The trace records the effective limit.
+
+
+An adjusted limit is reused for that node. There is no model substitution,
+credit purchase, or unlimited retry. A complete valid output is still required;
+truncated output is not repaired or accepted.
 
 
 Usage and charges for a failed provider request can be unknown.
@@ -239,7 +269,8 @@ The report does not count an unknown charge as a confirmed zero charge.
 
 The output directory must be new and outside the input directory.
 `trace.jsonl` records redacted requests, results, usage, models, request IDs, and latency.
-Provider errors are recorded as safe codes, not raw HTTP bodies or exception messages.
+Provider errors retain safe codes and bounded, redacted structured messages.
+Raw bodies, provider metadata, and exception messages are not recorded.
 
 
 `report.json` freezes all completed outputs. Its `review` contains the generated options,

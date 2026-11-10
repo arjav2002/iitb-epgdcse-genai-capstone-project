@@ -1,0 +1,171 @@
+import importlib.util
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+
+@pytest.fixture
+def preparer():
+    path = Path(__file__).resolve().parents[1] / "scripts" / "prepare_blinded_case.py"
+    spec = importlib.util.spec_from_file_location("prepare_blinded_case", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    "path", ["../outside.py", "/absolute.py", "C:/outside.py", "nested\\file.py", ".git/config", ""]
+)
+def test_snapshot_paths_cannot_escape_or_include_git(preparer, path):
+    with pytest.raises(ValueError):
+        preparer.checked_relative(path)
+
+
+def test_existing_destination_is_never_overwritten(preparer, tmp_path):
+    spec = tmp_path / "spec.json"
+    spec.write_text("{}", encoding="utf-8")
+    destination = tmp_path / "existing"
+    destination.mkdir()
+    sentinel = destination / "sentinel.txt"
+    sentinel.write_text("Keep.", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="never overwritten"):
+        preparer.prepare(spec, destination)
+
+    assert sentinel.read_text(encoding="utf-8") == "Keep."
+
+
+def test_snapshot_contains_parent_only_and_preserves_cve(preparer, tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "2025-01-02T12:00:00+00:00")
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2025-01-02T12:00:00+00:00")
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    subprocess.run(["git", "init", "-q", str(upstream)], check=True)
+    for key, value in [("user.name", "Fixture Author"), ("user.email", "fixture@example.invalid")]:
+        subprocess.run(["git", "-C", str(upstream), "config", key, value], check=True)
+    (upstream / "LICENSE").write_text("MIT fixture licence.", encoding="utf-8")
+    (upstream / "handler.py").write_text(
+        "# https://github.com/original/project\n"
+        "# CVE-2099-9999\n"
+        "def serve(value):\n"
+        "    return value\n",
+        encoding="utf-8",
+    )
+    (upstream / "context-link").write_text("outside-fixture", encoding="utf-8")
+    subprocess.run(["git", "-C", str(upstream), "add", "."], check=True)
+    link_blob = preparer.git(upstream, "hash-object", "context-link")
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(upstream),
+            "update-index",
+            "--cacheinfo",
+            f"120000,{link_blob},context-link",
+        ],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(upstream), "commit", "-qm", "Initial fixture"], check=True)
+    parent = preparer.git(upstream, "rev-parse", "HEAD")
+    (upstream / "handler.py").write_text(
+        "def serve(value):\n    return 'withheld-fix'\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(upstream), "commit", "-qam", "Fix fixture"], check=True)
+    fix = preparer.git(upstream, "rev-parse", "HEAD")
+    spec = {
+        "repo": "https://github.com/original/project",
+        "cve": "CVE-2099-9999",
+        "fix_commit": fix,
+        "parent_commit": parent,
+        "license_path": "LICENSE",
+        "identity_tokens": ["https://github.com/original/project"],
+        "temporal_holdout": {
+            "latest_agent_cutoff": "2024-06-01",
+            "cve_published_on": "2025-01-03",
+            "fix_public_on": "2025-01-02",
+        },
+        "files": [{"original": "handler.py", "anonymous": "request_handler.py"}],
+        "case": {
+            "case_id": "fixture",
+            "question": "Compare safe approaches.",
+            "architecture": ["Synthetic fixture."],
+            "constraints": ["No execution."],
+            "weakness_summary": "Review input handling.",
+            "vulnerability": {
+                "id": "CVE-2099-9999",
+                "description": "Review input handling.",
+            },
+        },
+        "expected": {"ground_truth": "withheld-fix"},
+    }
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    original_run = subprocess.run
+
+    def local_clone(command, **kwargs):
+        if command[:2] == ["git", "clone"]:
+            command = [
+                "git",
+                "clone",
+                "--no-checkout",
+                "--no-hardlinks",
+                str(upstream),
+                command[-1],
+            ]
+        return original_run(command, **kwargs)
+
+    monkeypatch.setattr(preparer.subprocess, "run", local_clone)
+    destination = tmp_path / "trial"
+    result = preparer.prepare(spec_path, destination)
+
+    assert result["git_history_removed"]
+    subject = destination / "evaluator" / "pre_fix_checkout"
+    assert not (subject / ".git").exists()
+    assert (subject / "LICENSE").read_text(encoding="utf-8") == "MIT fixture licence."
+    assert not (subject / "context-link").is_symlink()
+    assert (subject / "context-link").read_text(encoding="utf-8") == "outside-fixture"
+    assert "return value" in (subject / "handler.py").read_text(encoding="utf-8")
+    assert "withheld-fix" in (destination / "evaluator" / "withheld_fix.patch").read_text(
+        encoding="utf-8"
+    )
+    inputs = destination / "input"
+    visible = "\n".join(
+        path.read_text(encoding="utf-8") for path in inputs.rglob("*") if path.is_file()
+    )
+    for hidden in ["withheld-fix", "original/project", fix, parent]:
+        assert hidden not in visible
+    assert "CVE-2099-9999" in visible
+    assert (
+        json.loads((inputs / "case.json").read_text(encoding="utf-8"))["vulnerability"]
+        == (spec["case"]["vulnerability"])
+    )
+    assert "return value" in visible
+    assert (upstream / ".git").is_dir()
+
+
+@pytest.mark.parametrize("field", ["cve_published_on", "fix_public_on"])
+@pytest.mark.parametrize("published", ["2024-05-31", "2024-06-01"])
+def test_pre_cutoff_or_same_day_case_is_rejected(preparer, tmp_path, field, published):
+    temporal = {
+        "latest_agent_cutoff": "2024-06-01",
+        "cve_published_on": "2025-01-03",
+        "fix_public_on": "2025-01-02",
+    }
+    temporal[field] = published
+    spec = {
+        "repo": "https://github.com/example/project",
+        "fix_commit": "a" * 40,
+        "files": [{"original": "handler.py", "anonymous": "handler.py"}],
+        "temporal_holdout": temporal,
+    }
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    destination = tmp_path / "trial"
+
+    with pytest.raises(ValueError, match="after the latest documented agent cutoff"):
+        preparer.prepare(spec_path, destination)
+
+    assert not destination.exists()

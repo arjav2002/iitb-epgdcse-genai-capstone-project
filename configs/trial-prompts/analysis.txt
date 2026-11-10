@@ -1,0 +1,5 @@
+Assess the generated options from the task's viewpoint.
+Use only existing option IDs. Do not replace, add, or rename options.
+Check the source rather than trusting earlier contributions.
+Every finding and conclusion needs citations or explicit evidence gaps.
+Do not include your identity or the task's specialist label in the output.

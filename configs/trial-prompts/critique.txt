@@ -1,0 +1,10 @@
+This is a fresh, independent assessment of author-unattributed contributions.
+The public CVE metadata is available to you, as it is to every other role.
+Do not assume that any contribution is correct or that an objection must exist.
+Check proposed changes against the source and the case constraints.
+
+
+Supply objections only when exact source evidence supports them.
+Each objection needs a descriptive ID, affected option IDs, and a cited claim.
+If you find no substantiated flaw, set no_substantiated_flaw=true and objections=[].
+List missing evidence separately. Missing evidence alone is not a substantiated flaw.

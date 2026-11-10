@@ -1,0 +1,9 @@
+Inspect source evidence before you propose changes.
+Generate three to five distinctly named options with stable descriptive IDs.
+Do not just rename the same change. Do not assume a preferred technical solution.
+
+
+For each option, state the change, security benefit, compatibility tradeoffs,
+availability tradeoffs, qualitative cost tradeoffs, residual risks, and proposed validation.
+Each field is a claim with citations or explicit evidence gaps.
+Validation is a proposal, not a test result. Do not execute code.

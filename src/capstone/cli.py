@@ -154,7 +154,6 @@ async def smoke(
 
 
 def main():
-    load_dotenv()
     parser = argparse.ArgumentParser(description="Domain-neutral governed agent scaffold.")
     parser.add_argument("--config", default=os.environ.get("CAPSTONE_CONFIG"))
     commands = parser.add_subparsers(dest="command", required=True)
@@ -181,7 +180,24 @@ def main():
     evaluate.add_argument("cases", type=Path)
     evaluate.add_argument("--output", type=Path, required=True)
     evaluate.add_argument("--threshold", type=float, default=1)
+    trial = commands.add_parser("trial", help="Run an isolated, fix-withheld recommendation trial.")
+    trial.add_argument("--input", type=Path, required=True)
+    trial.add_argument("--trial-config", type=Path, required=True)
+    trial.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "trial":
+        from capstone.modules.evaluation.services.trial import TrialFailure, run_trial
+
+        try:
+            result = asyncio.run(run_trial(args.input, args.trial_config, args.output))
+        except (TrialFailure, OSError) as error:
+            code = error.code if isinstance(error, TrialFailure) else type(error).__name__
+            parser.exit(1, f"Trial failed: {code}.\n")
+        print(json.dumps({key: result[key] for key in ("status", "evaluation_success")}))
+        if result["status"] == "failed":
+            parser.exit(1, "Trial failed. Read the redacted report.\n")
+        return
+    load_dotenv()
     if args.config:
         os.environ["CAPSTONE_CONFIG"] = args.config
     if args.command == "serve":

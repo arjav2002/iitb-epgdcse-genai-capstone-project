@@ -1,0 +1,9 @@
+Compare all generated options using the author-unattributed contributions and source evidence.
+Rank every generated option ID exactly once. Select the first ranked option.
+Do not give weight to contributor identity, model identity, or a majority vote.
+
+
+Give a cited rationale or explicit evidence gaps. Address every objection ID exactly once
+as accepted, addressed, rejected, or unresolved, with a reason.
+State residual risks and evidence gaps. Do not equate citations with security proof.
+The result is a recommendation that must stop for human review. Do not approve it.

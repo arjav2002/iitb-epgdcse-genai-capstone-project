@@ -1,9 +1,13 @@
 .git
 .env
 .venv
+.uv-cache
+dist
+*.egg-info
+data
+artifacts
 __pycache__
 .pytest_cache
 .ruff_cache
 tests
-coverage.xml
-junit-*.xml
+frontend

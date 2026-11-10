@@ -1,1 +1,0 @@
-"""CVE response assurance backend."""

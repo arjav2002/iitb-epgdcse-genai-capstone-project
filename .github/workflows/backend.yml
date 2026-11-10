@@ -1,0 +1,47 @@
+name: Backend
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  scaffold:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: capstone
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: capstone
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U capstone -d capstone"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      # Credentials below belong only to the disposable CI database.
+      CAPSTONE_DATABASE_URL: postgresql://capstone:ci-only@localhost:5432/capstone
+      CAPSTONE_APPROVAL_SECRET: disposable-ci-signing-key-not-for-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.13.7"
+          enable-cache: true
+      - run: uv lock --check
+      - run: uv sync --locked
+      - run: uv build
+      - run: uv run --locked ruff check src tests migrations scripts
+      - run: uv run --locked ruff format --check src tests migrations scripts
+      - run: uv run --locked capstone migrate
+      - run: uv run --locked pytest -q
+      - run: uv run --locked capstone smoke --approve
+      - run: docker build --tag governed-deliberation:ci .

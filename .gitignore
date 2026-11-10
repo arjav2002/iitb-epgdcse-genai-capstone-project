@@ -1,12 +1,13 @@
 .env
 .venv/
+.uv-cache/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
-.coverage
-coverage.xml
-junit-*.xml
+data/
+artifacts/
+node_modules/
 dist/
 .DS_Store

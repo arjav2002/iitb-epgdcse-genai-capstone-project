@@ -3,41 +3,44 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "cve-response-assurance"
+name = "governed-deliberation"
 version = "0.1.0"
-description = "Backend skeleton for evidence-based CVE response assurance"
-requires-python = ">=3.13,<3.14"
+description = "A domain-neutral, configurable governed agent workflow."
+requires-python = ">=3.13"
 dependencies = [
-  "alembic>=1.16,<2",
-  "asyncpg>=0.30,<1",
   "fastapi>=0.115,<1",
-  "fastmcp>=4,<5",
-  "httpx>=0.28,<1",
+  "uvicorn>=0.34,<1",
   "langgraph>=1,<2",
   "langgraph-checkpoint-postgres>=3,<4",
-  "prometheus-client>=0.22,<1",
+  "fastmcp>=3,<4",
+  "langchain-mcp-adapters>=0.2,<1",
   "psycopg[binary,pool]>=3.2,<4",
-  "pydantic-settings>=2.8,<3",
-  "sqlalchemy[asyncio]>=2,<3",
-  "uvicorn[standard]>=0.34,<1",
+  "pydantic>=2.11,<3",
+  "httpx>=0.28,<1",
+  "prometheus-client>=0.22,<1",
+  "rank-bm25>=0.2.2,<1",
+  "pypdf>=6,<7",
+  "python-docx>=1.2,<2",
+  "alembic>=1.16,<2",
+  "sqlalchemy>=2,<3",
+  "python-dotenv>=1,<2",
 ]
+
+[project.optional-dependencies]
+retrieval = ["sentence-transformers>=5,<6"]
 
 [dependency-groups]
-dev = [
-  "pip-audit>=2.9,<3",
-  "pytest>=8,<10",
-  "pytest-asyncio>=1,<2",
-  "pytest-cov>=6,<8",
-  "ruff>=0.12,<1",
-  "ty>=0.0.80,<1",
-]
+dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12,<1"]
 
 [project.scripts]
-cve-api = "cve_response.main:serve"
-cve-mcp = "cve_response.mcp.server:serve"
+capstone = "capstone.cli:main"
+
+[[tool.uv.index]]
+url = "https://pypi.org/simple"
+default = true
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/cve_response"]
+packages = ["src/capstone"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -49,14 +52,4 @@ target-version = "py313"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "ANN", "T20"]
-
-[tool.ty.environment]
-python-version = "3.13"
-
-[tool.coverage.run]
-source = ["cve_response"]
-relative_files = true
-
-[tool.coverage.report]
-show_missing = true
+select = ["E", "F", "I", "UP"]

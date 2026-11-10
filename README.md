@@ -70,6 +70,13 @@ The backend uses shared `core` code and feature modules.
 See [Backend modules](docs/modules.md) for the layout and module boundaries.
 
 
+## CVE evaluation pilot
+
+See the [one-case methodology](docs/cve-pilot-methodology.md) for case selection,
+model guidance, fix isolation, and comparison with an upstream CVE fix.
+This is a pilot protocol, not a completed evaluation or a production patching claim.
+
+
 ## Change the graph
 
 Edit `configs\default.toml`. Each node has a name, kind, and either a next node

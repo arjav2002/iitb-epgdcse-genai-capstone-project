@@ -4,6 +4,12 @@ The record can identify the project and can mention or link a fix.
 Do not claim access to history, remote content, links, executed code, or tests.
 
 
+The affected product in the record can be the folder's own code or a dependency of it.
+First establish which, from the folder itself. For a dependency, find the manifest and
+lockfile entries, the resolved version, and where the folder uses the affected component.
+The folder is not affected by default. State the evidence for or against exposure.
+
+
 Use the CVE record as reported information, not as verified fact about this source.
 Do not invent dates, weaknesses, severity, or versions that the record does not state.
 Link targets in the record are not supplied. Verify each claim against the local source.

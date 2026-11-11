@@ -26,7 +26,7 @@ class RepositoryLimits(StrictModel):
     """Generic safety bounds for any repository folder; they never select files by name."""
 
     max_files: Annotated[int, Field(strict=True, ge=1, le=100000)] = 20000
-    max_file_bytes: Annotated[int, Field(strict=True, ge=1, le=16777216)] = 1048576
+    max_file_bytes: Annotated[int, Field(strict=True, ge=1, le=16777216)] = 8388608
     max_total_bytes: Annotated[int, Field(strict=True, ge=1, le=1073741824)] = 268435456
     exclude_dirs: Annotated[
         list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,80}$")]], Field(max_length=50)

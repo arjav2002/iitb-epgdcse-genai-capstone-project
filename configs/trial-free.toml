@@ -16,7 +16,7 @@ normalize_citation_layout = true
 # Generic bounds for any repository folder. No file is chosen by name.
 [repository]
 max_files = 20000
-max_file_bytes = 1048576
+max_file_bytes = 8388608
 max_total_bytes = 268435456
 exclude_dirs = ["node_modules", "vendor"]
 max_cve_record_bytes = 1048576
@@ -113,7 +113,7 @@ kind = "model"
 contract = "analysis"
 model = "nvidia/nemotron-3.5-super-vl:free"
 prompt = "trial-prompts/analysis.txt"
-task = "Assess compatibility with callers and existing stored data. Give one short finding per option. In the conclusion name the preferred option and material compatibility risks; cite existing quotes or mark missing evidence."
+task = "Assess compatibility with callers, declared dependency version ranges, and existing stored data. Give one short finding per option. In the conclusion name the preferred option and material compatibility risks; cite existing quotes or mark missing evidence."
 max_output_tokens = 8000
 min_output_tokens = 128
 input_usd_per_million = 0.0001

@@ -12,7 +12,7 @@ reservation_retry_delays_seconds = [5, 15, 30]
 # Generic bounds for any repository folder. No file is chosen by name.
 [repository]
 max_files = 20000
-max_file_bytes = 1048576
+max_file_bytes = 8388608
 max_total_bytes = 268435456
 exclude_dirs = ["node_modules", "vendor"]
 max_cve_record_bytes = 1048576
@@ -107,7 +107,7 @@ kind = "model"
 contract = "analysis"
 model = "openai/gpt-4.1-mini"
 prompt = "trial-prompts/analysis.txt"
-task = "Assess API and data compatibility, caller behavior, and migration requirements of the options."
+task = "Assess API and data compatibility, caller behavior, declared dependency version ranges, and migration requirements of the options."
 max_output_tokens = 1800
 min_output_tokens = 1000
 input_usd_per_million = 0.4

@@ -10,6 +10,50 @@ It follows the configured runtime model mapping, but it does not claim full
 instructor compliance.
 
 
+## Use case
+
+A CVE is published for a product, usually a library or framework. A team that
+uses that product as a dependency must decide how to protect its own repository.
+
+
+The system receives the CVE record and the team's repository folder. It finds
+whether the folder uses the affected product, which version it uses, and whether
+it reaches the affected behavior. Then it proposes and ranks remediation options.
+
+
+The affected product's own repository is not the main target. The prompts still
+allow it, so the same engine also works when the folder is the product itself.
+
+
+## Case selection criteria
+
+A historical evaluation case must meet all of these rules:
+
+1. The CVE affects a dependency of the target repository, not the target itself.
+2. The CVE record does not name the target repository. It names only the product.
+3. The target repository used an affected version of the product at some commit.
+4. A later public commit in the target repository fixed its exposure. This commit
+   is the withheld answer for the evaluator.
+5. The fix needs more than a version upgrade. For example, it changes calling
+   code, configuration, or input handling, or the upgrade breaks an API. One or
+   two cases in the set can be pure version upgrades, as a control.
+6. The CVE and the target fix were published after the model's release date,
+   when such a case exists. Otherwise the report states the contamination risk.
+7. The trial gets the commit just before the target fix, without `.git`.
+
+
+The target set is 60 cases. At most two of them are pure version upgrades.
+
+
+The CVE record can stay unchanged for these cases. The product's fix is public
+when the CVE is published, and a real downstream team can also see it. The
+record does not contain the target repository's own fix.
+
+
+The FOSSBilling case below does not meet rules 1 and 2. The record names the
+target product. It is kept as a first pilot only.
+
+
 ## Current live pilot status
 
 The selected case is FOSSBilling support-note stored XSS, `CVE-2026-111048`.
@@ -263,11 +307,14 @@ The scan never selects a file by name and never executes repository code.
 ```toml
 [repository]
 max_files = 20000
-max_file_bytes = 1048576
+max_file_bytes = 8388608
 max_total_bytes = 268435456
 exclude_dirs = ["node_modules", "vendor"]
 max_cve_record_bytes = 1048576
 ```
+
+
+The file limit is 8 MiB so that large lockfiles stay searchable.
 
 These are generic size and dependency-folder rules. They are not tuned to a case.
 

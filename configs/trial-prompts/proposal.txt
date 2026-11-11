@@ -2,6 +2,8 @@ Find and inspect the relevant source before you propose changes.
 Generate distinctly named remediation options with stable descriptive IDs.
 Include only options that the evidence supports. Do not pad the output.
 Do not just rename the same change. Do not assume a preferred technical solution.
+Options can change the folder's own code, the declared or locked dependency version,
+how the folder calls the affected component, or the surrounding containment.
 
 
 For each option, state the change, security benefit, compatibility tradeoffs,

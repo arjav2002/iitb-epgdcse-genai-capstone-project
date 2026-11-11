@@ -87,18 +87,6 @@ def test_snapshot_contains_parent_only_and_preserves_cve(preparer, tmp_path, mon
             "cve_published_on": "2025-01-03",
             "fix_public_on": "2025-01-02",
         },
-        "files": [{"original": "handler.py", "anonymous": "request_handler.py"}],
-        "case": {
-            "case_id": "fixture",
-            "question": "Compare safe approaches.",
-            "architecture": ["Synthetic fixture."],
-            "constraints": ["No execution."],
-            "weakness_summary": "Review input handling.",
-            "vulnerability": {
-                "id": "CVE-2099-9999",
-                "description": "Review input handling.",
-            },
-        },
         "expected": {"ground_truth": "withheld-fix"},
     }
     spec_path = tmp_path / "spec.json"
@@ -122,7 +110,8 @@ def test_snapshot_contains_parent_only_and_preserves_cve(preparer, tmp_path, mon
     result = preparer.prepare(spec_path, destination)
 
     assert result["git_history_removed"]
-    subject = destination / "evaluator" / "pre_fix_checkout"
+    subject = destination / "repo"
+    assert result["repo"] == str(subject)
     assert not (subject / ".git").exists()
     assert (subject / "LICENSE").read_text(encoding="utf-8") == "MIT fixture licence."
     assert not (subject / "context-link").is_symlink()
@@ -131,18 +120,12 @@ def test_snapshot_contains_parent_only_and_preserves_cve(preparer, tmp_path, mon
     assert "withheld-fix" in (destination / "evaluator" / "withheld_fix.patch").read_text(
         encoding="utf-8"
     )
-    inputs = destination / "input"
     visible = "\n".join(
-        path.read_text(encoding="utf-8") for path in inputs.rglob("*") if path.is_file()
+        path.read_text(encoding="utf-8") for path in subject.rglob("*") if path.is_file()
     )
-    for hidden in ["withheld-fix", "original/project", fix, parent]:
+    for hidden in ["withheld-fix", fix, parent]:
         assert hidden not in visible
-    assert "CVE-2099-9999" in visible
-    assert (
-        json.loads((inputs / "case.json").read_text(encoding="utf-8"))["vulnerability"]
-        == (spec["case"]["vulnerability"])
-    )
-    assert "return value" in visible
+    assert not list(subject.glob("*.json"))
     assert (upstream / ".git").is_dir()
 
 
@@ -158,7 +141,6 @@ def test_pre_cutoff_or_same_day_case_is_rejected(preparer, tmp_path, field, publ
     spec = {
         "repo": "https://github.com/example/project",
         "fix_commit": "a" * 40,
-        "files": [{"original": "handler.py", "anonymous": "handler.py"}],
         "temporal_holdout": temporal,
     }
     spec_path = tmp_path / "spec.json"

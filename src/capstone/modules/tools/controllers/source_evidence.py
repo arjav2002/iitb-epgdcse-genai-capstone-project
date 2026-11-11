@@ -1,22 +1,31 @@
-"""Verify a bounded corpus once, then serve only the in-memory text."""
+"""Load one raw CVE record and one repository folder once, then serve in-memory text only."""
 
 import hashlib
+import json
+import os
 import re
 import stat
+from collections import Counter
 from pathlib import Path, PurePosixPath
+from typing import Any
 
 from fastmcp import FastMCP
 from pydantic import ValidationError, model_validator
 
 from capstone.modules.deliberation.models.source import (
+    CVE_ID_PATTERN,
     Citation,
+    ListArguments,
     Manifest,
     ManifestEntry,
     ReadArguments,
+    RepositoryLimits,
     SearchArguments,
     StrictModel,
-    TrialCase,
 )
+
+LIST_PAGE_SIZE = 200
+SCAN_FACTOR = 10
 
 
 class EvidenceError(Exception):
@@ -61,9 +70,17 @@ def relative_path(value: str) -> str:
     return value
 
 
+class ListedFile(StrictModel):
+    path: str
+    size_bytes: int
+    line_count: int
+
+
 class FileListing(StrictModel):
-    files: list[ManifestEntry]
-    line_counts: dict[str, int]
+    files: list[ListedFile]
+    total: int
+    offset: int
+    next_offset: int | None
 
 
 class SourceLine(StrictModel):
@@ -109,40 +126,154 @@ TOOL_RESULTS = {
 }
 
 
+def load_cve_record(path: Path, limit: int) -> tuple[dict[str, Any], bytes]:
+    """Parse the raw record without rewriting it. Only the identifier is interpreted."""
+    data = bounded_bytes(path.absolute(), limit)
+    try:
+        record = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise EvidenceError("cve_record_not_json") from None
+    metadata = record.get("cveMetadata") if isinstance(record, dict) else None
+    cve_id = metadata.get("cveId") if isinstance(metadata, dict) else None
+    if not isinstance(cve_id, str) or not re.fullmatch(CVE_ID_PATTERN, cve_id):
+        raise EvidenceError("cve_record_missing_cve_id")
+    return record, data
+
+
+def manifest_digest(manifest: Manifest) -> str:
+    data = json.dumps(manifest.model_dump(), sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
 class EvidenceStore:
-    def __init__(self, input_dir: Path):
-        root = input_dir.absolute()
+    def __init__(self, cve_record: Path, repository: Path, limits: RepositoryLimits | None = None):
+        limits = limits or RepositoryLimits()
+        self.cve_record, raw = load_cve_record(cve_record, limits.max_cve_record_bytes)
+        self.cve_id: str = self.cve_record["cveMetadata"]["cveId"]
+        self.cve_record_sha256 = hashlib.sha256(raw).hexdigest()
+        root = repository.absolute()
         no_links(root)
-        self.case = TrialCase.model_validate_json(bounded_bytes(root / "case.json", 98304))
-        self.manifest = Manifest.model_validate_json(bounded_bytes(root / "manifest.json", 65536))
-        source = root / "source"
-        no_links(source)
+        if not root.is_dir():
+            raise EvidenceError("repository_not_a_directory")
+        self.root = root
         self.lines: dict[str, list[str]] = {}
         self.texts: dict[str, str] = {}
-        for entry in self.manifest.files:
-            name = relative_path(entry.path)
-            candidate = source.joinpath(*PurePosixPath(name).parts)
-            no_links(candidate)
-            for component in (candidate, *candidate.parents):
-                if getattr(component.lstat(), "st_file_attributes", 0) & 2:
-                    raise EvidenceError("hidden_source_path")
-                if component == source:
-                    break
-            if not candidate.resolve().is_relative_to(source.resolve()):
-                raise EvidenceError("outside_source_root")
-            data = bounded_bytes(candidate, 262144)
-            if len(data) != entry.size_bytes or hashlib.sha256(data).hexdigest() != entry.sha256:
-                raise EvidenceError("manifest_integrity_mismatch")
-            text = data.decode("utf-8")
-            if "\x00" in text:
-                raise EvidenceError("binary_source_not_allowed")
-            self.texts[name] = text
-            self.lines[name] = text.splitlines()
+        self.skipped: Counter[str] = Counter()
+        entries: list[ManifestEntry] = []
+        total = 0
+        scanned = 0
+        pending: list[tuple[Path, tuple[str, ...]]] = [(root, ())]
+        while pending:
+            directory, prefix = pending.pop()
+            with os.scandir(directory) as iterator:
+                children = sorted(iterator, key=lambda item: item.name)
+            for child in children:
+                scanned += 1
+                if scanned > limits.max_files * SCAN_FACTOR:
+                    raise EvidenceError("repository_scan_limit_exceeded")
+                info = os.lstat(child.path)
+                attributes = getattr(info, "st_file_attributes", 0)
+                if stat.S_ISLNK(info.st_mode) or attributes & 1024:
+                    self.skipped["link"] += 1
+                    continue
+                if child.name.startswith(".") or attributes & 2:
+                    self.skipped["hidden"] += 1
+                    continue
+                parts = (*prefix, child.name)
+                if stat.S_ISDIR(info.st_mode):
+                    if child.name in limits.exclude_dirs:
+                        self.skipped["excluded_directory"] += 1
+                    else:
+                        pending.append((Path(child.path), parts))
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    self.skipped["special_file"] += 1
+                    continue
+                name = "/".join(parts)
+                try:
+                    relative_path(name)
+                except EvidenceError:
+                    self.skipped["unsupported_path"] += 1
+                    continue
+                if info.st_size > limits.max_file_bytes:
+                    self.skipped["oversized"] += 1
+                    continue
+                data = self._read(Path(child.path), info, limits.max_file_bytes)
+                if data is None:
+                    self.skipped["oversized"] += 1
+                    continue
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    self.skipped["non_text"] += 1
+                    continue
+                if "\x00" in text:
+                    self.skipped["non_text"] += 1
+                    continue
+                if len(entries) >= limits.max_files:
+                    raise EvidenceError("repository_file_limit_exceeded")
+                total += len(data)
+                if total > limits.max_total_bytes:
+                    raise EvidenceError("repository_size_limit_exceeded")
+                entries.append(
+                    ManifestEntry(
+                        path=name, size_bytes=len(data), sha256=hashlib.sha256(data).hexdigest()
+                    )
+                )
+                self.texts[name] = text
+                self.lines[name] = text.splitlines()
+        if not entries:
+            raise EvidenceError("repository_has_no_text_files")
+        try:
+            self.manifest = Manifest(files=sorted(entries, key=lambda entry: entry.path))
+        except ValidationError:
+            raise EvidenceError("repository_manifest_invalid") from None
+        self.manifest_sha256 = manifest_digest(self.manifest)
+        self.lines = {entry.path: self.lines[entry.path] for entry in self.manifest.files}
+        self.total_bytes = total
 
-    def list_files(self) -> FileListing:
+    @staticmethod
+    def _read(path: Path, before: os.stat_result, limit: int) -> bytes | None:
+        with path.open("rb") as stream:
+            after = os.fstat(stream.fileno())
+            if (after.st_dev, after.st_ino) != (before.st_dev, before.st_ino):
+                raise EvidenceError("repository_changed_during_scan")
+            data = stream.read(limit + 1)
+        return None if len(data) > limit else data
+
+    def summary(self) -> dict[str, Any]:
+        top: Counter[str] = Counter(entry.path.split("/", 1)[0] for entry in self.manifest.files)
+        return {
+            "root_name": self.root.name,
+            "text_file_count": len(self.manifest.files),
+            "text_bytes": self.total_bytes,
+            "manifest_sha256": self.manifest_sha256,
+            "skipped": dict(sorted(self.skipped.items())),
+            "top_level_entries": [
+                {"name": name, "text_files": count} for name, count in sorted(top.items())[:100]
+            ],
+        }
+
+    def list_files(self, arguments: ListArguments | None = None) -> FileListing:
+        arguments = arguments or ListArguments()
+        files = self.manifest.files
+        if arguments.directory is not None:
+            prefix = relative_path(arguments.directory.rstrip("/")) + "/"
+            files = [entry for entry in files if entry.path.startswith(prefix)]
+        page = files[arguments.offset : arguments.offset + LIST_PAGE_SIZE]
+        following = arguments.offset + LIST_PAGE_SIZE
         return FileListing(
-            files=self.manifest.files,
-            line_counts={path: len(lines) for path, lines in self.lines.items()},
+            files=[
+                ListedFile(
+                    path=entry.path,
+                    size_bytes=entry.size_bytes,
+                    line_count=len(self.lines[entry.path]),
+                )
+                for entry in page
+            ],
+            total=len(files),
+            offset=arguments.offset,
+            next_offset=following if following < len(files) else None,
         )
 
     def read_file(self, arguments: ReadArguments) -> ReadResult:
@@ -194,12 +325,19 @@ class EvidenceStore:
 
 
 def build_evidence_server(store: EvidenceStore) -> FastMCP:
-    server = FastMCP("fix-withheld-read-only-corpus")
+    server = FastMCP("read-only-repository-snapshot")
 
     @server.tool(name="code.list_files")
-    def list_files() -> ToolResult[FileListing]:
-        """List only the verified manifest. Paths are relative to the source root."""
-        return ToolResult[FileListing](data=store.list_files())
+    def list_files(directory: str | None = None, offset: int = 0) -> ToolResult[FileListing]:
+        """List repository text files, 200 per page, optionally under one relative directory."""
+        try:
+            return ToolResult[FileListing](
+                data=store.list_files(ListArguments(directory=directory, offset=offset))
+            )
+        except EvidenceError as error:
+            return ToolResult[FileListing](error=str(error))
+        except ValidationError:
+            return ToolResult[FileListing](error="invalid_tool_arguments")
 
     @server.tool(name="code.read_file")
     def read_file(path: str, start_line: int = 1, end_line: int = 80) -> ToolResult[ReadResult]:

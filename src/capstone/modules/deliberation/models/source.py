@@ -1,7 +1,6 @@
 """Bounded contracts for the source-recommendation engine profile."""
 
 from copy import deepcopy
-from datetime import date
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
@@ -19,51 +18,41 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=False, allow_inf_nan=False)
 
 
-class VulnerabilityMetadata(StrictModel):
-    id: Annotated[str, Field(pattern=r"^CVE-[0-9]{4}-[0-9]{4,19}$")]
-    publication_date: date | None = None
-    description: Text | None = None
-    cwes: (
-        Annotated[
-            list[Annotated[str, Field(pattern=r"^CWE-[1-9][0-9]{0,5}$")]],
-            Field(max_length=30),
-        ]
-        | None
-    ) = None
-    severity: Annotated[str, Field(min_length=1, max_length=120)] | None = None
-    affected_versions: Annotated[list[ShortText], Field(max_length=30)] | None = None
+CVE_ID_PATTERN = r"^CVE-[0-9]{4}-[0-9]{4,19}$"
+MAX_OPTIONS = 8
 
 
-class TrialCase(StrictModel):
-    case_id: Annotated[str, Field(min_length=1, max_length=120)]
-    question: Text
-    architecture: Annotated[list[ShortText], Field(max_length=30)]
-    constraints: Annotated[list[ShortText], Field(max_length=30)]
-    weakness_summary: Text
-    vulnerability: VulnerabilityMetadata | None = None
+class RepositoryLimits(StrictModel):
+    """Generic safety bounds for any repository folder; they never select files by name."""
+
+    max_files: Annotated[int, Field(strict=True, ge=1, le=100000)] = 20000
+    max_file_bytes: Annotated[int, Field(strict=True, ge=1, le=16777216)] = 1048576
+    max_total_bytes: Annotated[int, Field(strict=True, ge=1, le=1073741824)] = 268435456
+    exclude_dirs: Annotated[
+        list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,80}$")]], Field(max_length=50)
+    ] = Field(default_factory=list)
+    max_cve_record_bytes: Annotated[int, Field(strict=True, ge=1024, le=4194304)] = 1048576
 
 
 class ManifestEntry(StrictModel):
-    path: Annotated[str, Field(min_length=1, max_length=240)]
-    size_bytes: Annotated[int, Field(strict=True, ge=0, le=262144)]
+    path: Annotated[str, Field(min_length=1, max_length=400)]
+    size_bytes: Annotated[int, Field(strict=True, ge=0, le=16777216)]
     sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
 class Manifest(StrictModel):
-    files: Annotated[list[ManifestEntry], Field(min_length=1, max_length=100)]
+    files: Annotated[list[ManifestEntry], Field(min_length=1, max_length=100000)]
 
     @model_validator(mode="after")
-    def bounded_unique_files(self):
+    def unique_files(self):
         names = [entry.path.casefold() for entry in self.files]
         if len(set(names)) != len(names):
             raise ValueError("duplicate_manifest_path")
-        if sum(entry.size_bytes for entry in self.files) > 2097152:
-            raise ValueError("corpus_too_large")
         return self
 
 
 class Citation(StrictModel):
-    path: Annotated[str, Field(min_length=1, max_length=240)]
+    path: Annotated[str, Field(min_length=1, max_length=400)]
     start_line: Annotated[int, Field(strict=True, ge=1)]
     end_line: Annotated[int, Field(strict=True, ge=1)]
     quote: Annotated[str, Field(min_length=1, max_length=4000)]
@@ -101,7 +90,7 @@ class RemediationOption(StrictModel):
 
 
 class Proposal(StrictModel):
-    options: Annotated[list[RemediationOption], Field(min_length=3, max_length=5)]
+    options: Annotated[list[RemediationOption], Field(min_length=2, max_length=MAX_OPTIONS)]
 
     @model_validator(mode="after")
     def distinct_options(self):
@@ -118,13 +107,13 @@ class OptionAnalysis(StrictModel):
 
 
 class SpecialistAnalysis(StrictModel):
-    analyses: Annotated[list[OptionAnalysis], Field(min_length=1, max_length=5)]
+    analyses: Annotated[list[OptionAnalysis], Field(min_length=1, max_length=MAX_OPTIONS)]
     conclusion: Claim
 
 
 class Objection(StrictModel):
     id: Identifier
-    option_ids: Annotated[list[Identifier], Field(min_length=1, max_length=5)]
+    option_ids: Annotated[list[Identifier], Field(min_length=1, max_length=MAX_OPTIONS)]
     claim: Claim
 
 
@@ -151,7 +140,7 @@ class ObjectionDisposition(StrictModel):
 
 
 class Decision(StrictModel):
-    ranked_option_ids: Annotated[list[Identifier], Field(min_length=3, max_length=5)]
+    ranked_option_ids: Annotated[list[Identifier], Field(min_length=2, max_length=MAX_OPTIONS)]
     selected_option_id: Identifier
     rationale: Claim
     objection_dispositions: Annotated[list[ObjectionDisposition], Field(max_length=15)]
@@ -180,11 +169,12 @@ Contract = Literal["plan", "proposal", "analysis", "critique", "decision"]
 
 
 class ListArguments(StrictModel):
-    pass
+    directory: Annotated[str, Field(min_length=1, max_length=400)] | None = None
+    offset: Annotated[int, Field(strict=True, ge=0)] = 0
 
 
 class ReadArguments(StrictModel):
-    path: Annotated[str, Field(min_length=1, max_length=240)]
+    path: Annotated[str, Field(min_length=1, max_length=400)]
     start_line: Annotated[int, Field(strict=True, ge=1)] = 1
     end_line: Annotated[int, Field(strict=True, ge=1)] = 80
 
@@ -198,7 +188,7 @@ class ReadArguments(StrictModel):
 class SearchArguments(StrictModel):
     query: Annotated[str, Field(min_length=1, max_length=200)]
     limit: Annotated[int, Field(strict=True, ge=1, le=50)] = 30
-    path: Annotated[str, Field(min_length=1, max_length=240)] | None = None
+    path: Annotated[str, Field(min_length=1, max_length=400)] | None = None
 
     @model_validator(mode="after")
     def nonempty_literal(self):
@@ -297,31 +287,14 @@ class ModelNode(StrictModel):
         default_factory=lambda: ["code.list_files", "code.read_file", "code.search"]
     )
     context_contracts: list[Contract] | None = None
-    include_initial_evidence: bool = True
-    compact_context: bool = False
     summarize_reviews: bool = False
     proposal_overview: bool = False
     text_only_handoffs: bool = False
-    context_case_fields: (
-        list[
-            Literal[
-                "case_id",
-                "question",
-                "architecture",
-                "constraints",
-                "weakness_summary",
-                "vulnerability",
-            ]
-        ]
-        | None
-    ) = None
 
     @model_validator(mode="after")
     def valid_output_range(self):
         if self.min_output_tokens > self.max_output_tokens:
             raise ValueError("minimum_output_exceeds_maximum")
-        if self.context_case_fields is not None and "vulnerability" not in self.context_case_fields:
-            raise ValueError("public_cve_metadata_must_remain_visible")
         return self
 
 
@@ -349,9 +322,7 @@ class TrialConfig(StrictModel):
     reservation_retry_delays_seconds: Annotated[
         list[Annotated[float, Field(gt=0, le=30)]], Field(max_length=3)
     ] = Field(default_factory=list)
-    initial_reads: Annotated[list[ReadArguments], Field(max_length=16)] = Field(
-        default_factory=list
-    )
+    repository: RepositoryLimits = Field(default_factory=RepositoryLimits)
     normalize_citation_layout: bool = False
     max_revision_rounds: Annotated[int, Field(strict=True, ge=0, le=2)] = 2
     graph: GraphConfig
@@ -362,8 +333,6 @@ class TrialConfig(StrictModel):
 
     @model_validator(mode="after")
     def valid_sequence(self):
-        if sum(read.end_line - read.start_line + 1 for read in self.initial_reads) > 300:
-            raise ValueError("initial_evidence_must_not_exceed_300_lines")
         if len({node.id for node in self.nodes}) != len(self.nodes):
             raise ValueError("duplicate_node_id")
         configured = {node.id: node for node in self.nodes}

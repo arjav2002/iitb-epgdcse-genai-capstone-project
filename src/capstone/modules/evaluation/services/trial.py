@@ -8,7 +8,8 @@ from capstone.modules.deliberation.services.source_workflow import TrialFailure 
 
 
 async def run_trial(
-    input_dir: Path,
+    cve: Path | str,
+    repository: Path,
     config_path: Path,
     output_dir: Path,
     *,
@@ -19,7 +20,8 @@ async def run_trial(
     from capstone.core.runtime import run_case
 
     result = await run_case(
-        input_dir,
+        cve,
+        repository,
         config_path,
         output_dir,
         transport=transport,

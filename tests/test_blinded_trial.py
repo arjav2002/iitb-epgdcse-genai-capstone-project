@@ -3,8 +3,8 @@
 import copy
 import hashlib
 import json
+import os
 import shutil
-import stat
 import sys
 import time
 from pathlib import Path
@@ -23,14 +23,13 @@ from capstone.modules.deliberation.models.source import (
     Critique,
     Decision,
     FinalResponse,
+    ListArguments,
     Proposal,
     ReadArguments,
     ResponseEnvelope,
     SearchArguments,
     ToolRequest,
-    TrialCase,
     TrialConfig,
-    VulnerabilityMetadata,
     strict_response_schema,
 )
 from capstone.modules.deliberation.services.source_workflow import (
@@ -53,38 +52,49 @@ KEY = "sk-test-secret-never-persist-123456"
 SOURCE = "def check(value):\n    return value == 'safe'\n"
 
 
+def cve_record(cve_id="CVE-2099-12345", description=None):
+    """A CVE JSON 5 shaped record, as published; the engine must pass it through unchanged."""
+    return {
+        "dataType": "CVE_RECORD",
+        "dataVersion": "5.2",
+        "cveMetadata": {
+            "cveId": cve_id,
+            "state": "PUBLISHED",
+            "datePublished": "2099-01-02T00:00:00.000Z",
+        },
+        "containers": {
+            "cna": {
+                "title": "Synthetic guard weakness",
+                "descriptions": [
+                    {
+                        "lang": "en",
+                        "value": description
+                        or "A synthetic public description: the guard can accept unwanted input.",
+                    }
+                ],
+                "problemTypes": [
+                    {"descriptions": [{"lang": "en", "type": "CWE", "cweId": "CWE-20"}]}
+                ],
+                "affected": [
+                    {
+                        "vendor": "example",
+                        "product": "guard",
+                        "versions": [{"version": "1.0", "lessThan": "1.3", "status": "affected"}],
+                    }
+                ],
+                "references": [{"url": "https://example.invalid/advisory"}],
+            }
+        },
+    }
+
+
 @pytest.fixture
 def trial_files(monkeypatch):
     root = ROOT / "tests" / f".trial-test-{uuid4().hex}"
-    source = root / "input" / "source"
+    source = root / "repo"
     source.mkdir(parents=True)
     (source / "module.py").write_text(SOURCE, encoding="utf-8", newline="\n")
-    case = {
-        "case_id": "fix-withheld-example",
-        "question": "Compare changes to this supplied guard.",
-        "architecture": ["A single input guard."],
-        "constraints": ["Recommendations only."],
-        "weakness_summary": "Review the guard behavior.",
-        "vulnerability": {
-            "id": "CVE-2099-12345",
-            "publication_date": "2099-01-02",
-            "description": "A synthetic public description: the guard can accept unwanted input.",
-            "cwes": ["CWE-20"],
-            "severity": "High",
-            "affected_versions": ["1.0 through 1.2"],
-        },
-    }
-    manifest = {
-        "files": [
-            {
-                "path": "module.py",
-                "size_bytes": len(SOURCE.encode()),
-                "sha256": hashlib.sha256(SOURCE.encode()).hexdigest(),
-            }
-        ]
-    }
-    (root / "input" / "case.json").write_text(json.dumps(case), encoding="utf-8")
-    (root / "input" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (root / "cve.json").write_text(json.dumps(cve_record(), indent=2), encoding="utf-8")
     (root / "evaluator").mkdir()
     (root / "evaluator" / "held-out.txt").write_text("NOT FOR MODELS", encoding="utf-8")
     config = (ROOT / "configs" / "trial.toml").read_text(encoding="utf-8")
@@ -216,7 +226,8 @@ async def run(root, actions, *, output="output", resume_report=None):
         return provider(request, actions.pop(0))
 
     report = await run_trial(
-        root / "input",
+        root / "cve.json",
+        root / "repo",
         root / "config.toml",
         root / output,
         transport=httpx.MockTransport(handle),
@@ -243,13 +254,14 @@ async def test_whole_graph_tools_attribution_hash_and_interrupt(
         },
     ]
     report, requests = await run(trial_files, actions)
-    assert report["status"] == "awaiting_human_review"
+    assert report["status"] == "awaiting_human_review", report["failure"]
     assert report["evaluation_success"] is False
     assert report["security_proven"] is False
     scope = report["assessment_scope"]
-    assert scope["kind"] == "single_case_fix_withheld_pilot"
+    assert scope["kind"] == "single_case_cve_repository_pilot"
     assert scope["repository_anonymity_claimed"] is False
-    assert scope["public_cve_metadata_policy"] == "visible_to_all_roles_when_supplied"
+    assert scope["public_cve_metadata_policy"] == "raw_official_record_visible_to_all_roles"
+    assert scope["fix_isolation_claimed"] is False
     assert scope["checkpoint_backend"] == "InMemorySaver"
     for field in (
         "full_instructor_compliance_claimed",
@@ -269,14 +281,14 @@ async def test_whole_graph_tools_attribution_hash_and_interrupt(
     assert evaluator["model"] == "google/gemini-3.1-flash-lite"
     assert evaluator["execution"] == "external_after_report_and_rubric_frozen"
     assert evaluator["gold_visible_to_runtime"] is False
+    raw = (trial_files / "cve.json").read_bytes()
+    assert report["input"]["cve_record"] == json.loads(raw)
+    assert report["input"]["cve_record_sha256"] == hashlib.sha256(raw).hexdigest()
     for request in requests:
         assert evaluator["model"] not in json.dumps(request)
         assert "NOT FOR MODELS" not in json.dumps(request)
         context = json.loads(request["messages"][1]["content"])
-        assert context["case"]["vulnerability"] == report["case"]["vulnerability"]
-        assert context["case"]["vulnerability"]["id"] == "CVE-2099-12345"
-        assert context["case"]["vulnerability"]["publication_date"] == "2099-01-02"
-        assert "synthetic public description" in context["case"]["vulnerability"]["description"]
+        assert context["cve_record"] == json.loads(raw)
     assert report["usage"]["model_calls"] == 10
     assert report["usage"]["tool_calls"] == 3
     assert len(report["completed_outputs"]) == 7
@@ -311,11 +323,16 @@ async def test_whole_graph_tools_attribution_hash_and_interrupt(
     assert "latency_seconds" in trace
     assert "requested_model" in trace and "returned_model" in trace
     with pytest.raises(FileExistsError):
-        await run_trial(trial_files / "input", trial_files / "config.toml", trial_files / "output")
+        await run_trial(
+            trial_files / "cve.json",
+            trial_files / "repo",
+            trial_files / "config.toml",
+            trial_files / "output",
+        )
 
 
 async def test_mcp_tools_are_manifest_only_and_structured(trial_files):
-    store = EvidenceStore(trial_files / "input")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
     async with Client(build_evidence_server(store)) as client:
         listed = await client.call_tool("code.list_files", {})
         assert listed.structured_content["data"]["files"][0]["path"] == "module.py"
@@ -342,7 +359,7 @@ async def test_mcp_tools_are_manifest_only_and_structured(trial_files):
 
 
 async def test_scoped_search_keeps_the_manifest_boundary(trial_files):
-    store = EvidenceStore(trial_files / "input")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
     async with Client(build_evidence_server(store)) as client:
         found = await client.call_tool("code.search", {"query": "return", "path": "module.py"})
         assert found.structured_content["data"]["matches"][0]["path"] == "module.py"
@@ -374,7 +391,10 @@ async def test_read_range_error_can_be_corrected_without_relaxing_path_permissio
     assert report["status"] == "awaiting_human_review"
     assert report["usage"]["tool_calls"] == 2
     context = json.loads(requests[0]["messages"][1]["content"])
-    assert context["source_line_counts"] == {"module.py": 2}
+    assert context["repository"] == {
+        "text_file_count": 1,
+        "top_level_entries": [{"name": "module.py", "text_files": 1}],
+    }
     error = json.loads(requests[1]["messages"][-1]["content"])
     assert error["untrusted_tool_result"] == {"error": "line_range_outside_file"}
 
@@ -452,7 +472,8 @@ async def test_payment_error_records_only_redacted_structured_diagnostics(trial_
         )
 
     report = await run_trial(
-        trial_files / "input",
+        trial_files / "cve.json",
+        trial_files / "repo",
         trial_files / "config.toml",
         trial_files / "output",
         transport=httpx.MockTransport(handle),
@@ -529,7 +550,8 @@ async def test_only_explicit_inflight_reservations_get_bounded_retries(
         return provider(request, actions.pop(0))
 
     report = await run_trial(
-        trial_files / "input",
+        trial_files / "cve.json",
+        trial_files / "repo",
         trial_files / "config.toml",
         trial_files / "output",
         transport=httpx.MockTransport(handle),
@@ -567,7 +589,8 @@ async def test_explicit_token_allowance_adjusts_once_and_reuses_the_smaller_cap(
         return provider(request, actions.pop(0))
 
     report = await run_trial(
-        trial_files / "input",
+        trial_files / "cve.json",
+        trial_files / "repo",
         trial_files / "config.toml",
         trial_files / "output",
         transport=httpx.MockTransport(handle),
@@ -595,7 +618,8 @@ async def test_token_allowance_below_stage_minimum_is_not_retried(trial_files):
         )
 
     report = await run_trial(
-        trial_files / "input",
+        trial_files / "cve.json",
+        trial_files / "repo",
         trial_files / "config.toml",
         trial_files / "output",
         transport=httpx.MockTransport(handle),
@@ -605,15 +629,12 @@ async def test_token_allowance_below_stage_minimum_is_not_retried(trial_files):
     assert calls == 1
 
 
-async def test_prefetch_and_context_selection_preserve_full_report(trial_files):
+async def test_context_selection_preserves_full_report(trial_files):
     path = trial_files / "config.toml"
-    text = (
-        'initial_reads = [{path = "module.py", start_line = 1, end_line = 2}]\n' + path.read_text()
-    )
+    text = path.read_text()
     text = text.replace(
         'id = "assess-compatibility"',
-        'id = "assess-compatibility"\ncontext_contracts = ["proposal"]\n'
-        "compact_context = true\ninclude_initial_evidence = false",
+        'id = "assess-compatibility"\ncontext_contracts = ["proposal"]',
     )
     text = text.replace(
         'id = "rank-options"',
@@ -622,14 +643,10 @@ async def test_prefetch_and_context_selection_preserve_full_report(trial_files):
     path.write_text(text)
     report, requests = await run(trial_files, outputs())
     assert report["status"] == "awaiting_human_review"
-    assert report["usage"]["tool_calls"] == 1
-    proposal_context = json.loads(requests[1]["messages"][1]["content"])
-    assert proposal_context["untrusted_initial_evidence"][0]["lines"][0]["text"] == (
-        "def check(value):"
-    )
+    assert report["usage"]["tool_calls"] == 0
+    assert "initial_evidence" not in report
     selected = json.loads(requests[3]["messages"][1]["content"])
-    assert "untrusted_initial_evidence" not in selected
-    assert selected["verified_manifest"] == {"files": [{"path": "module.py"}]}
+    assert set(selected) == {"cve_record", "repository", "unattributed_contributions"}
     assert [entry["contract"] for entry in selected["unattributed_contributions"]] == ["proposal"]
     final = json.loads(requests[-1]["messages"][1]["content"])
     for entry in final["unattributed_contributions"]:
@@ -741,7 +758,8 @@ async def test_rpc_resume_keeps_evidence_and_correction_state(trial_files, bad_q
         return provider(request, actions.pop(0))
 
     first = await run_trial(
-        trial_files / "input",
+        trial_files / "cve.json",
+        trial_files / "repo",
         trial_files / "config.toml",
         trial_files / "first",
         transport=httpx.MockTransport(handle),
@@ -765,7 +783,7 @@ async def test_rpc_resume_keeps_evidence_and_correction_state(trial_files, bad_q
 
 
 def test_citation_layout_normalization_restores_only_actual_source_bytes(trial_files):
-    store = EvidenceStore(trial_files / "input")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
     candidate = Proposal.model_validate(proposal())
     citation = candidate.options[0].change.citations[0]
     citation.start_line = 1
@@ -785,7 +803,7 @@ def test_citation_layout_normalization_restores_only_actual_source_bytes(trial_f
     ["def check(value):\n...", "def check(value):\nreturn value == 'unsafe'"],
 )
 def test_citation_layout_never_invents_or_changes_code(trial_files, quote):
-    store = EvidenceStore(trial_files / "input")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
     candidate = Proposal.model_validate(proposal())
     citation = candidate.options[0].change.citations[0]
     citation.start_line = 1
@@ -801,9 +819,9 @@ async def test_resume_rejects_mismatched_provenance_before_model_calls(trial_fil
     previous = trial_files / "first" / "report.json"
     report = json.loads(previous.read_bytes())
     if change in {"hash", "case"}:
-        report["case"]["question"] = "Changed."
+        report["input"]["cve_record_sha256"] = "0" * 64
     elif change == "source":
-        report["verified_manifest"]["files"][0]["sha256"] = "0" * 64
+        report["input"]["repository"]["manifest_sha256"] = "0" * 64
     elif change == "model":
         report["completed_outputs"][0]["requested_model"] = "openai/gpt-4o-mini"
     else:
@@ -844,25 +862,24 @@ def test_invalid_manifest_paths(path):
         relative_path(path)
 
 
-@pytest.mark.parametrize("change", ["hash", "size", "extra_case", "case_size", "duplicate"])
+@pytest.mark.parametrize(
+    "change", ["cve_not_json", "cve_without_id", "cve_size", "empty_repo", "file_limit"]
+)
 async def test_input_validation_stops_before_http(trial_files, change):
-    root = trial_files / "input"
-    if change == "hash":
-        (root / "source" / "module.py").write_text("changed", encoding="utf-8")
-    elif change == "size":
-        manifest = json.loads((root / "manifest.json").read_text())
-        manifest["files"][0]["size_bytes"] = 262145
-        (root / "manifest.json").write_text(json.dumps(manifest))
-    elif change == "extra_case":
-        case = json.loads((root / "case.json").read_text())
-        case["fix_commit"] = "not-allowed"
-        (root / "case.json").write_text(json.dumps(case))
-    elif change == "case_size":
-        (root / "case.json").write_text(" " * 98305)
+    if change == "cve_not_json":
+        (trial_files / "cve.json").write_text("not json", encoding="utf-8")
+    elif change == "cve_without_id":
+        record = cve_record()
+        del record["cveMetadata"]["cveId"]
+        (trial_files / "cve.json").write_text(json.dumps(record), encoding="utf-8")
+    elif change == "cve_size":
+        (trial_files / "cve.json").write_text(" " * 1048577, encoding="utf-8")
+    elif change == "empty_repo":
+        (trial_files / "repo" / "module.py").unlink()
     else:
-        manifest = json.loads((root / "manifest.json").read_text())
-        manifest["files"].append(manifest["files"][0])
-        (root / "manifest.json").write_text(json.dumps(manifest))
+        (trial_files / "repo" / "second.py").write_text("x = 1\n", encoding="utf-8")
+        path = trial_files / "config.toml"
+        path.write_text(path.read_text().replace("max_files = 20000", "max_files = 1"))
     report, calls = await run(trial_files, [])
     assert report["status"] == "failed"
     assert calls == []
@@ -871,41 +888,107 @@ async def test_input_validation_stops_before_http(trial_files, change):
     assert report["assessment_scope"]["checkpoint_backend"] == "InMemorySaver"
 
 
-def test_source_symlink_rejected(trial_files):
-    source = trial_files / "input" / "source" / "module.py"
-    source.unlink()
+def test_repository_scan_is_generic_and_skips_unsafe_entries(trial_files):
+    repo = trial_files / "repo"
+    (repo / ".git").mkdir()
+    (repo / ".git" / "config").write_text("[remote]", encoding="utf-8")
+    (repo / ".env").write_text("SECRET=1", encoding="utf-8")
+    (repo / "node_modules" / "lib").mkdir(parents=True)
+    (repo / "node_modules" / "lib" / "index.js").write_text("x", encoding="utf-8")
+    (repo / "image.png").write_bytes(b"\x89PNG\x00\x01")
+    (repo / "big.txt").write_text("x" * 2048, encoding="utf-8")
+    (repo / "src" / "deep").mkdir(parents=True)
+    (repo / "src" / "deep" / "view.html").write_text("<p>{{ v }}</p>\n", encoding="utf-8")
+    from capstone.modules.deliberation.models.source import RepositoryLimits
+
+    store = EvidenceStore(
+        trial_files / "cve.json",
+        repo,
+        RepositoryLimits(max_file_bytes=1024, exclude_dirs=["node_modules"]),
+    )
+    assert [entry.path for entry in store.manifest.files] == ["module.py", "src/deep/view.html"]
+    assert store.skipped == {
+        "hidden": 2,
+        "excluded_directory": 1,
+        "non_text": 1,
+        "oversized": 1,
+    }
+    listing = store.list_files()
+    assert listing.total == 2 and listing.next_offset is None
+    assert listing.files[1].line_count == 1
+    nested = store.list_files(ListArguments(directory="src"))
+    assert [item.path for item in nested.files] == ["src/deep/view.html"]
+    with pytest.raises(EvidenceError):
+        store.list_files(ListArguments(directory="../evaluator"))
+
+
+def test_repository_listing_is_paginated(trial_files):
+    for index in range(250):
+        (trial_files / "repo" / f"file{index:03}.txt").write_text("line\n", encoding="utf-8")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
+    first = store.list_files()
+    assert len(first.files) == 200 and first.total == 251 and first.next_offset == 200
+    second = store.list_files(ListArguments(offset=200))
+    assert len(second.files) == 51 and second.next_offset is None
+
+
+def test_raw_cve_record_is_preserved_byte_for_byte(trial_files):
+    raw = b'{"cveMetadata": {"cveId": "CVE-2099-12345"}, "unknownField": [1, 2.50, null]}'
+    (trial_files / "cve.json").write_bytes(raw)
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
+    assert store.cve_record == json.loads(raw)
+    assert store.cve_record_sha256 == hashlib.sha256(raw).hexdigest()
+    assert store.cve_id == "CVE-2099-12345"
+
+
+def test_source_symlink_skipped_and_link_root_rejected(trial_files):
+    link = trial_files / "repo" / "linked.py"
     try:
-        source.symlink_to(trial_files / "evaluator" / "held-out.txt")
+        link.symlink_to(trial_files / "evaluator" / "held-out.txt")
     except OSError:
         pytest.skip("This Windows account cannot create symbolic links.")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
+    assert "linked.py" not in store.texts and store.skipped["link"] == 1
+    root_link = trial_files / "repo-link"
+    root_link.symlink_to(trial_files / "repo", target_is_directory=True)
     with pytest.raises(EvidenceError, match="links_not_allowed"):
-        EvidenceStore(trial_files / "input")
+        EvidenceStore(trial_files / "cve.json", root_link)
 
 
 @pytest.mark.parametrize("attribute", [2, 1024])
-def test_hidden_or_reparse_source_rejected_without_link_privileges(
+def test_hidden_or_reparse_source_skipped_without_link_privileges(
     trial_files, monkeypatch, attribute
 ):
-    original = Path.lstat
+    from capstone.modules.tools.controllers import source_evidence
 
-    def file_attributes(path, *args, **kwargs):
-        if path.name == "module.py":
-            return SimpleNamespace(st_mode=stat.S_IFREG, st_file_attributes=attribute)
-        return original(path, *args, **kwargs)
+    (trial_files / "repo" / "other.py").write_text("y = 2\n", encoding="utf-8")
+    real_lstat = os.lstat
 
-    monkeypatch.setattr(Path, "lstat", file_attributes)
-    with pytest.raises(EvidenceError):
-        EvidenceStore(trial_files / "input")
+    def lstat(path, *args, **kwargs):
+        info = real_lstat(path, *args, **kwargs)
+        if os.path.basename(path) != "module.py":
+            return info
+        return SimpleNamespace(
+            st_mode=info.st_mode,
+            st_size=info.st_size,
+            st_dev=info.st_dev,
+            st_ino=info.st_ino,
+            st_file_attributes=attribute,
+        )
+
+    monkeypatch.setattr(source_evidence.os, "lstat", lstat)
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
+    assert "module.py" not in store.texts and "other.py" in store.texts
 
 
 def test_verified_corpus_is_frozen_in_memory(trial_files):
-    store = EvidenceStore(trial_files / "input")
-    (trial_files / "input" / "source" / "module.py").write_text("changed")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
+    (trial_files / "repo" / "module.py").write_text("changed")
     assert store.texts["module.py"] == SOURCE
 
 
 def test_tool_response_and_query_bounds(trial_files):
-    store = EvidenceStore(trial_files / "input")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
     result = store.search(SearchArguments(query="value", limit=1))
     assert result.truncated and len(result.matches) == 1
     store.lines["module.py"] = ["x" * 40001]
@@ -920,7 +1003,7 @@ def test_tool_response_and_query_bounds(trial_files):
     "mutation", ["quote", "range", "path", "ranking", "selection", "objections"]
 )
 def test_programmatic_output_checks(trial_files, mutation):
-    store = EvidenceStore(trial_files / "input")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
     previous = [Proposal.model_validate(proposal()), Critique.model_validate(critique())]
     value = decision()
     if mutation == "quote":
@@ -994,7 +1077,8 @@ async def test_provider_failures_are_safe_and_not_retried(trial_files, error):
         )
 
     report = await run_trial(
-        trial_files / "input",
+        trial_files / "cve.json",
+        trial_files / "repo",
         trial_files / "config.toml",
         trial_files / "output",
         transport=httpx.MockTransport(handle),
@@ -1089,11 +1173,12 @@ async def test_missing_key_is_honest(trial_files, monkeypatch):
 async def test_output_must_not_pollute_input(trial_files):
     with pytest.raises(TrialFailure, match="output_must_be_outside_input"):
         await run_trial(
-            trial_files / "input",
+            trial_files / "cve.json",
+            trial_files / "repo",
             trial_files / "config.toml",
-            trial_files / "input" / "output",
+            trial_files / "repo" / "output",
         )
-    assert not (trial_files / "input" / "output").exists()
+    assert not (trial_files / "repo" / "output").exists()
 
 
 def test_contracts_and_configuration_are_not_tied_to_agent_names():
@@ -1133,63 +1218,138 @@ def test_external_evaluator_is_declaration_only_with_no_gold_access(change):
         TrialConfig.model_validate(value)
 
 
-def test_case_metadata_is_bounded():
-    with pytest.raises(ValidationError):
-        TrialCase(
-            case_id="case",
-            question="x" * 12001,
-            architecture=[],
-            constraints=[],
-            weakness_summary="summary",
-        )
+def test_prompts_and_configs_contain_no_case_or_count_specific_text():
+    for path in [
+        *(ROOT / "configs" / "trial-prompts").glob("*.txt"),
+        *(ROOT / "configs").glob("trial*.toml"),
+    ]:
+        text = path.read_text(encoding="utf-8").casefold()
+        for forbidden in (
+            "fossbilling",
+            "twig",
+            "admin/",
+            "initial_reads",
+            "constraints",
+            "three",
+            "five",
+        ):
+            assert forbidden not in text, (path.name, forbidden)
 
 
-def test_public_metadata_is_optional_and_missing_values_are_not_invented():
-    metadata = VulnerabilityMetadata(id="CVE-2099-12345")
-    assert metadata.model_dump(mode="json") == {
-        "id": "CVE-2099-12345",
-        "publication_date": None,
-        "description": None,
-        "cwes": None,
-        "severity": None,
-        "affected_versions": None,
-    }
-    case = TrialCase(
-        case_id="case",
-        question="Question",
-        architecture=[],
-        constraints=[],
-        weakness_summary="Summary",
+@pytest.mark.parametrize("compact", [False, True])
+async def test_any_cve_and_any_repository_run_without_modification(trial_files, compact):
+    """Swap both inputs; the same config, prompts, and code run unchanged."""
+    if compact:
+        shutil.copyfile(ROOT / "configs" / "trial-compact.toml", trial_files / "config.toml")
+    other_repo = trial_files / "other-repo"
+    (other_repo / "web" / "views").mkdir(parents=True)
+    (other_repo / "web" / "views" / "page.js").write_text(
+        "function render(el, html) {\n  el.innerHTML = html;\n}\n", encoding="utf-8"
     )
-    assert case.vulnerability is None
+    (other_repo / "README.md").write_text("# Other project\n", encoding="utf-8")
+    other_cve = trial_files / "other-cve.json"
+    record = cve_record("CVE-2098-0001", "Cross-site scripting in page rendering.")
+    record["containers"]["adp"] = [{"metrics": [{"other": {"type": "ssvc"}}]}]
+    other_cve.write_text(json.dumps(record), encoding="utf-8")
+    citation = {
+        "path": "web/views/page.js",
+        "start_line": 2,
+        "end_line": 2,
+        "quote": "el.innerHTML = html;",
+    }
+    actions = json.loads(json.dumps(outputs()).replace('"module.py"', '"web/views/page.js"'))
+    actions = json.loads(
+        json.dumps(actions).replace(
+            json.dumps(
+                {
+                    "path": "web/views/page.js",
+                    "start_line": 1,
+                    "end_line": 2,
+                    "quote": "return value",
+                }
+            ),
+            json.dumps(citation),
+        )
+    )
+    requests = []
+
+    def handle(request):
+        requests.append(json.loads(request.content))
+        return provider(request, actions.pop(0))
+
+    report = await run_trial(
+        other_cve,
+        other_repo,
+        trial_files / "config.toml",
+        trial_files / "swapped",
+        transport=httpx.MockTransport(handle),
+    )
+    assert report["status"] == "awaiting_human_review", report.get("failure")
+    assert report["input"]["cve_id"] == "CVE-2098-0001"
+    assert report["input"]["cve_record"] == record
+    assert report["input"]["repository"]["text_file_count"] == 2
+    context = json.loads(requests[0]["messages"][1]["content"])
+    assert context["cve_record"] == record
+    assert "module.py" not in json.dumps(requests)
+    manifest = json.loads((trial_files / "swapped" / "manifest.json").read_text())
+    assert [entry["path"] for entry in manifest["files"]] == ["README.md", "web/views/page.js"]
 
 
-@pytest.mark.parametrize(
-    "field,value",
-    [
-        ("id", "not-a-cve"),
-        ("publication_date", "2099-02-31"),
-        ("description", "x" * 12001),
-        ("cwes", ["not-a-cwe"]),
-        ("severity", "x" * 121),
-        ("affected_versions", ["x" * 2001]),
-        ("fixing_commit", "not-allowed"),
-        ("patch", "not-allowed"),
-        ("fixed_version", "not-allowed"),
-        ("solution", "not-allowed"),
-        ("rubric", "not-allowed"),
-    ],
-)
-def test_vulnerability_metadata_is_bounded_and_excludes_fix_material(field, value):
-    with pytest.raises(ValidationError):
-        VulnerabilityMetadata.model_validate({"id": "CVE-2099-12345", field: value})
+async def test_cve_id_is_fetched_from_the_official_api_unchanged(trial_files):
+    raw = (trial_files / "cve.json").read_bytes()
+    actions = outputs()
+    seen = []
+
+    def handle(request):
+        seen.append(str(request.url))
+        if request.url.host == "cveawg.mitre.org":
+            return httpx.Response(200, content=raw)
+        return provider(request, actions.pop(0))
+
+    report = await run_trial(
+        "CVE-2099-12345",
+        trial_files / "repo",
+        trial_files / "config.toml",
+        trial_files / "output",
+        transport=httpx.MockTransport(handle),
+    )
+    assert report["status"] == "awaiting_human_review"
+    assert seen[0] == "https://cveawg.mitre.org/api/cve/CVE-2099-12345"
+    assert (trial_files / "output" / "cve-record.json").read_bytes() == raw
+    assert report["input"]["cve_record_sha256"] == hashlib.sha256(raw).hexdigest()
+
+
+async def test_cve_fetch_failure_is_reported_without_model_calls(trial_files):
+    calls = []
+
+    def handle(request):
+        calls.append(str(request.url))
+        return httpx.Response(404, json={"error": "not found"})
+
+    report = await run_trial(
+        "CVE-2099-99999",
+        trial_files / "repo",
+        trial_files / "config.toml",
+        trial_files / "output",
+        transport=httpx.MockTransport(handle),
+    )
+    assert report["status"] == "failed"
+    assert report["failure"]["code"] == "cve_fetch_failed"
+    assert calls == ["https://cveawg.mitre.org/api/cve/CVE-2099-99999"]
 
 
 def test_cli_trial_does_not_read_dotenv(trial_files, monkeypatch, capsys):
     async def fake_run(
-        input_dir, config_path, output_dir, *, resume_report=None, restart_pending_node=False
+        cve,
+        repository,
+        config_path,
+        output_dir,
+        *,
+        resume_report=None,
+        restart_pending_node=False,
     ):
-        assert input_dir == trial_files / "input"
+        assert cve == "CVE-2099-12345"
+        assert repository == trial_files / "repo"
         assert config_path == trial_files / "config.toml"
         assert resume_report is None
         assert restart_pending_node is False
@@ -1206,8 +1366,10 @@ def test_cli_trial_does_not_read_dotenv(trial_files, monkeypatch, capsys):
         [
             "capstone",
             "trial",
-            "--input",
-            str(trial_files / "input"),
+            "--cve",
+            "cve-2099-12345",
+            "--repo",
+            str(trial_files / "repo"),
             "--trial-config",
             str(trial_files / "config.toml"),
             "--output",
@@ -1230,7 +1392,8 @@ async def test_single_main_engine_call_returns_typed_recommendation(trial_files)
         return provider(request, actions.pop(0))
 
     result = await run_case(
-        trial_files / "input",
+        trial_files / "cve.json",
+        trial_files / "repo",
         trial_files / "config.toml",
         trial_files / "output",
         transport=httpx.MockTransport(handle),
@@ -1260,12 +1423,16 @@ async def test_evaluation_delegates_to_engine_exactly_once(trial_files, monkeypa
 
     monkeypatch.setattr("capstone.core.runtime.run_case", engine)
     result = await run_trial(
-        trial_files / "input", trial_files / "config.toml", trial_files / "output"
+        trial_files / "cve.json",
+        trial_files / "repo",
+        trial_files / "config.toml",
+        trial_files / "output",
     )
     assert result == report
     assert len(calls) == 1
     assert calls[0][0] == (
-        trial_files / "input",
+        trial_files / "cve.json",
+        trial_files / "repo",
         trial_files / "config.toml",
         trial_files / "output",
     )
@@ -1354,7 +1521,10 @@ async def test_main_engine_returns_explicit_failure_without_invented_output(
 
     monkeypatch.delenv("CAPSTONE_MODEL_KEY")
     result = await run_case(
-        trial_files / "input", trial_files / "config.toml", trial_files / "output"
+        trial_files / "cve.json",
+        trial_files / "repo",
+        trial_files / "config.toml",
+        trial_files / "output",
     )
     assert result.status == "failed"
     assert result.failure == {"code": "missing_model_key"}

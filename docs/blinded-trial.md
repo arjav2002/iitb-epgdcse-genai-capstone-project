@@ -1,4 +1,4 @@
-# Fix-withheld recommendation trial
+# CVE and repository recommendation trial
 
 Evaluation calls the main engine once. The engine executes the configured source
 profile and returns a typed result. It does not read `.env`; set
@@ -58,14 +58,24 @@ through the new main entry point returned the same recommendation hash.
 That replay used no model service and is not another model trial.
 
 
+The live result also predates the two-input contract below. It used a curated
+`case.json`, selected files, and compact-profile source windows. The current code
+does not accept that input shape. The frozen artifacts stay unchanged.
+
+
 ## One engine entry point
+
+The system takes only two inputs: one raw public CVE record and one repository
+folder. Change either input without a change to code, config, or prompts.
+
 
 ```python
 from pathlib import Path
 from capstone.core.runtime import run_case
 
 result = await run_case(
-    input_dir=Path("prepared-case") / "input",
+    cve="CVE-2026-111048",  # or Path("saved-cve-record.json")
+    repository=Path("prepared-case") / "repo",
     config_path=Path("configs") / "trial.toml",
     output_dir=Path("artifacts") / "new-run",
 )
@@ -97,7 +107,7 @@ ends at read-only human review; it does not expose those production actions.
 ## Configured architecture
 
 ```text
-Evaluator -> run_case(input, config, output)
+Evaluator -> run_case(cve, repository, config, output)
                   |
              shared GraphEngine
                   |
@@ -158,129 +168,110 @@ to the human with `revision_limit_reached`; it is not silently accepted.
 Schema corrections and provider retries are not substantive revision rounds.
 
 
-## Prepare a public case
+## Input contract
+
+The system receives exactly two inputs. It needs no case file, manifest, question,
+architecture, constraint list, weakness summary, or selected file list.
+
+
+1. **CVE record.** Give a CVE ID or a saved raw JSON record. For an ID, the runner
+   gets `https://cveawg.mitre.org/api/cve/<CVE-ID>` and saves the exact bytes as
+   `cve-record.json` in the output directory.
+2. **Repository folder.** Give the path of a source folder, for example a pre-fix
+   checkout. The runner makes the file list itself.
+
+
+The CVE record is not changed, filtered, or summarized. Every model stage receives
+the full parsed record as `cve_record`. The only field that the code reads is
+`cveMetadata.cveId`; a record without a valid ID is rejected before a model call.
+
+
+The report keeps the full record and the SHA-256 hash of the exact input bytes.
+Resume compares that hash. The configured record limit is 1 MiB by default.
+
+
+**Contamination risk.** An official record can contain fix references, fixed
+versions, and a precise description. This trial gives that text to every role.
+It does not claim fix isolation. The report states this limit.
+
+
+The runner scans the repository folder once, before a model call. It reads text
+files only and keeps an in-memory copy. Later changes on disk have no effect.
+
+
+The scan skips these entries and counts them in the report:
+
+- hidden names, such as `.git` and `.env`, and Windows hidden entries;
+- symbolic links, junctions, and other reparse points;
+- names in `[repository].exclude_dirs`;
+- files that are not UTF-8 text or contain NUL bytes;
+- files larger than `max_file_bytes`;
+- paths that are not portable relative paths.
+
+
+The run fails when the text-file count exceeds `max_files` or the total text size
+exceeds `max_total_bytes`. A repository root that is a link is rejected.
+The scan never selects a file by name and never executes repository code.
+
+
+```toml
+[repository]
+max_files = 20000
+max_file_bytes = 1048576
+max_total_bytes = 268435456
+exclude_dirs = ["node_modules", "vendor"]
+max_cve_record_bytes = 1048576
+```
+
+These are generic size and dependency-folder rules. They are not tuned to a case.
+
+
+The output directory receives `manifest.json` with each path, size, and SHA-256.
+The report records the manifest hash, the text-file count, and the skip counts.
+Models receive only the file count and top-level entries; they list and search
+for other files with tools.
+
+
+Keep the fixing commit, the patch, and the rubric outside the repository folder.
+The runner has no tool or configuration path to evaluator-only storage.
+
+
+## Prepare a pre-fix folder
 
 ```powershell
 python scripts\prepare_blinded_case.py --spec <private-spec.json> --destination <new-case-dir>
 ```
 
 Keep the specification outside version control. It contains `repo`, `cve`,
-`fix_commit`, `parent_commit`, `license_path`, `files`, `case`, and `expected`.
-Each file maps an `original` path to an `anonymous` evidence path.
-
-
-The legacy `anonymous` field can retain the original path. No identity masking
-is required. Optional `identity_tokens` must not change security-relevant code.
-The supplied `case` follows the input contract below.
+`fix_commit`, `parent_commit`, `temporal_holdout`, and `expected`.
 
 
 `temporal_holdout` requires ISO dates for `latest_agent_cutoff`,
-`cve_published_on`, and `fix_public_on`. Include the supporting documentation
-and public-fix evidence in that object.
+`cve_published_on`, and `fix_public_on`.
 
 
-The preparer checks dates and the sole fixing parent, retains the licence and
-fix under `evaluator`, and removes the new clone's Git history and remote.
-It exposes 1 to 16 selected files of at most 100 KB each under `input`.
+The preparer checks dates and the sole fixing parent. It writes the complete
+pre-fix checkout to `<new-case-dir>\repo` and removes its Git history and remote.
+The withheld fix and provenance go to `<new-case-dir>\evaluator`.
 
 
-Unrelated source links are stored as inert text and recorded in provenance.
-Selected evidence cannot be a link. Cases with submodules are rejected.
+It does not choose files, write a case file, or change source text.
+Source links are stored as inert text. Submodules are rejected.
 The destination must be new; existing data is not overwritten.
+
+
+Any other folder also works. The preparer is only one way to get a pre-fix folder.
 
 
 ## Run a trial
 
 ```powershell
-capstone trial --input <input-dir> --trial-config configs\trial.toml --output <new-output-dir>
+capstone trial --cve CVE-2026-111048 --repo <repo-folder> --trial-config configs\trial.toml --output <new-output-dir>
+capstone trial --cve <saved-record.json> --repo <repo-folder> --trial-config configs\trial-compact.toml --output <new-output-dir>
 ```
 
 For an inherited environment, set `PYTHONPATH` to this worktree's `src` directory.
 Then use its Python interpreter with `-m capstone.cli` in place of `capstone`.
-
-
-## Input contract
-
-The input directory must contain `case.json`, `manifest.json`, and `source`.
-Do not put evaluator material in `source`. It is never required by the runner.
-Use UTF-8 without a BOM. Extra JSON fields are rejected.
-
-
-`case.json` accepts the shape below. Include the supplied public CVE information.
-Do not include the fixing commit, actual patch, fixed-version or solution text,
-or evaluator rubric. The question and summary each have a 12,000-character limit.
-
-
-```json
-{
-  "case_id": "single-trial",
-  "question": "Compare remediation options for the supplied weakness.",
-  "architecture": ["Describe the architecture."],
-  "constraints": ["Recommendations only. Do not execute code."],
-  "weakness_summary": "Describe the weakness without the later fix.",
-  "vulnerability": {
-    "id": "CVE-2099-12345",
-    "publication_date": "2099-01-02",
-    "description": "A synthetic public vulnerability description.",
-    "cwes": ["CWE-20"],
-    "severity": "High",
-    "affected_versions": ["1.0 through 1.2"]
-  }
-}
-```
-
-The CVE values above are synthetic examples, not facts about a selected case.
-`vulnerability` is optional for compatibility. If present, `id` is required.
-Other fields can be omitted or set to `null`; do not invent missing values.
-
-
-The identifier must use `CVE-YYYY-NNNN` form, with 4 to 19 digits after the year.
-The publication date uses `YYYY-MM-DD`. The description has a 12,000-character limit.
-Severity is the supplied text, with at most 120 characters.
-
-
-`cwes` can list at most 30 `CWE-<number>` identifiers. `affected_versions` can list
-at most 30 supplied strings, each with at most 2,000 characters. These are affected
-versions, not fixed versions or remediation instructions.
-
-
-Every model stage receives the same CVE metadata in its case context.
-The report keeps the supplied identifier and public description. No CVE redaction occurs.
-
-
-The case ID has at most 120 characters. Each array has at most 30 entries.
-Architecture and constraint entries have at most 2,000 characters.
-The complete case file, including CVE metadata, is at most 96 KiB.
-
-
-`manifest.json` has this exact shape. Supply the actual byte size and SHA-256 hash.
-Hash the exact UTF-8 bytes that you put in `source`.
-
-
-```json
-{
-  "files": [
-    {
-      "path": "src/module.py",
-      "size_bytes": 123,
-      "sha256": "<64 lowercase hexadecimal characters>"
-    }
-  ]
-}
-```
-
-Manifest paths use `/`, including on Windows. The corresponding disk path is
-`<input-dir>\source\src\module.py`. Tool responses contain only relative paths.
-
-
-The manifest can list 1 to 100 files. Each file is at most 256 KiB.
-The full corpus is at most 2 MiB. The manifest file is at most 64 KiB.
-
-
-Absolute paths, traversal, hidden path components, links, and junctions are rejected.
-All listed files are checked before a model call. The tools then use an in-memory copy.
-Files outside the manifest cannot be read. Subject code is never executed.
-
 
 ## Configuration and evidence
 
@@ -303,9 +294,8 @@ pilot. Its planner uses GPT-4.1; proposer, security, compatibility, and decider 
 GPT-4.1-mini; operations and critic use GPT-4o-mini.
 
 
-The compact profile has case-specific shared source windows. They are read once
-through MCP and reused. Change or remove these windows for another case; the
-reference profile has no FOSSBilling-specific prefetch.
+Neither profile has case-specific source windows, file lists, or option counts.
+The proposer finds source with the tools. The schema accepts 2 to 8 options.
 
 
 Context selection and summaries reduce repeated source text. The compact decider
@@ -334,13 +324,13 @@ The only tools are `code.list_files`, `code.read_file`, and literal `code.search
 The tools use an in-process FastMCP client. No shell, Git, browser, or network tool exists.
 
 
-`code.search` can restrict a literal search to one manifest-listed `path`.
+`code.list_files` returns 200 files per page, with line counts. It accepts an
+optional `directory` and `offset`. `code.search` can restrict a search to one `path`.
 Each request states the remaining tool budget. When it reaches zero, the model
 must give its final output with explicit evidence gaps rather than request more reads.
 At zero reads, the provider receives a final-only JSON schema as well.
-The initial context and file listing include source line counts.
-An out-of-range or oversized local read can be corrected within the same budget.
-Forbidden paths and malformed tool results still stop the run.
+An unknown path, an out-of-range read, or an oversized read can be corrected within
+the same budget. Traversal paths and malformed tool results still stop the run.
 
 
 Each substantive field is a claim with `text`, `citations`, and `evidence_gaps`.
@@ -365,11 +355,11 @@ The decider must rank every generated option once and address every objection on
 
 The critic and decider receive author-unattributed payloads, not contributor metadata.
 Each stage starts a new conversation. Provenance remains in the evaluator trace.
-The same public CVE information is visible to the critic and decider.
+The same raw CVE record is visible to the critic and decider.
 
 
-This is a fix-withheld trial, not a repository-anonymous trial.
-A CVE can identify the project or cause a model to recall a known fix.
+This is not a repository-anonymous or fix-isolated trial. The raw CVE record can
+identify the project, describe the fix, or cause a model to recall a known fix.
 Source isolation cannot remove prior model knowledge.
 
 
@@ -404,7 +394,7 @@ Usage and charges for a failed provider request can be unknown.
 The report does not count an unknown charge as a confirmed zero charge.
 
 
-The output directory must be new and outside the input directory.
+The output directory must be new and outside the repository folder.
 `trace.jsonl` records redacted requests, results, usage, models, request IDs, and latency.
 Provider errors retain safe codes and bounded, redacted structured messages.
 Raw bodies, provider metadata, and exception messages are not recorded.
@@ -430,10 +420,10 @@ This is not a persistent LangGraph checkpoint or human-approval resume.
 
 
 ```powershell
-capstone trial --input <input-dir> --trial-config configs\trial.toml --output <new-output-dir> --resume-report <failed-report.json>
+capstone trial --cve <same-record.json> --repo <same-repo-folder> --trial-config configs\trial.toml --output <new-output-dir> --resume-report <failed-report.json>
 ```
 
-The report hash, case, manifest, completed stage identities, prompts, tools,
+The report hash, CVE record hash, manifest hash, completed stage identities, prompts, tools,
 contracts, and typed outputs are checked before reuse. No completed model stage
 is called again merely to restore it.
 

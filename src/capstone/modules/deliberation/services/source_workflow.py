@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError, model_valid
 
 from capstone.core.engine import GraphEngine
 from capstone.modules.deliberation.models.source import (
+    CVE_ID_PATTERN,
     OUTPUT_MODELS,
     Citation,
     Critique,
@@ -46,6 +47,7 @@ from capstone.modules.tools.controllers.source_evidence import (
 )
 
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+CVE_API = "https://cveawg.mitre.org/api/cve/{}"
 FINAL_BUDGET_MESSAGE = (
     "The source-read budget for this stage is exhausted. "
     "Return kind=final now, using only evidence already retrieved. "
@@ -108,9 +110,10 @@ def recommendation_hash(value: Any) -> str:
 def pilot_disclosure() -> dict[str, Any]:
     return {
         "assessment_scope": {
-            "kind": "single_case_fix_withheld_pilot",
+            "kind": "single_case_cve_repository_pilot",
             "repository_anonymity_claimed": False,
-            "public_cve_metadata_policy": "visible_to_all_roles_when_supplied",
+            "public_cve_metadata_policy": "raw_official_record_visible_to_all_roles",
+            "fix_isolation_claimed": False,
             "full_instructor_compliance_claimed": False,
             "checkpoint_backend": "InMemorySaver",
             "persistent_checkpoint_requirement_met": False,
@@ -131,12 +134,13 @@ def pilot_disclosure() -> dict[str, Any]:
             "No full security suite or judge calibration is demonstrated.",
             "No baseline, ablation, or multi-run experiment is demonstrated.",
             "The external judge runs separately, after the report and expected rubric are frozen.",
-            "No evaluator-only data is loaded. Input preparation must keep gold and rubric out.",
+            "No evaluator-only data is loaded. Keep gold patches outside the repository folder.",
             "Quote existence is checked; semantic support and security are not proved.",
             "Explicit evidence gaps are permitted and require human assessment.",
             "Dollar limits use configured rates, not a verified billing quotation.",
             "Usage or charges for failed requests can be unknown.",
             "Public CVE metadata can identify the project. Repository anonymity is not claimed.",
+            "The raw CVE record is supplied unmodified. Its text and references can name the fix.",
             "A model can recall a known fix. Source isolation cannot remove prior knowledge.",
         ],
     }
@@ -237,7 +241,6 @@ class SourceWorkflow:
         self.valid_outputs: list[StrictModel] = []
         self.review: dict[str, Any] | None = None
         self.effective_output_limits: dict[str, int] = {}
-        self.initial_evidence: list[dict[str, Any]] = []
         self.restored: dict[str, tuple[StrictModel, dict[str, Any]]] = {}
         self.resume_metadata: dict[str, Any] | None = None
         self.pending_node: dict[str, Any] | None = None
@@ -265,9 +268,11 @@ class SourceWorkflow:
             raise TrialFailure("resume_report_invalid")
         if previous.get("status") != "failed":
             raise TrialFailure("only_failed_trials_can_resume")
-        if previous.get("case") != self.evidence.case.model_dump(mode="json"):
+        if previous.get("input", {}).get("cve_record_sha256") != self.evidence.cve_record_sha256:
             raise TrialFailure("resume_case_mismatch")
-        if previous.get("verified_manifest") != self.evidence.manifest.model_dump():
+        if previous.get("input", {}).get("repository", {}).get("manifest_sha256") != (
+            self.evidence.manifest_sha256
+        ):
             raise TrialFailure("resume_source_mismatch")
         entries = previous.get("active_completed_outputs", previous.get("completed_outputs"))
         nodes = [node for node in self.config.execution_nodes if isinstance(node, ModelNode)]
@@ -394,12 +399,9 @@ class SourceWorkflow:
                     "task",
                     "allowed_tools",
                     "context_contracts",
-                    "compact_context",
-                    "include_initial_evidence",
                     "summarize_reviews",
                     "proposal_overview",
                     "text_only_handoffs",
-                    "context_case_fields",
                     "system_prompt",
                 )
             ):
@@ -472,20 +474,12 @@ class SourceWorkflow:
         if parsed.error is not None and parsed.error not in {
             "line_range_outside_file",
             "tool_response_too_large",
+            "path_not_in_manifest",
         }:
             raise TrialFailure("evidence_tool_failed", tool=name, reason=parsed.error)
         if parsed.error is not None:
             self.trace("recoverable_tool_error", node=origin, tool=name, code=parsed.error)
         return parsed.data.model_dump() if parsed.data is not None else {"error": parsed.error}
-
-    async def prefetch(self, tools: Client) -> None:
-        for read in self.config.initial_reads:
-            result = await self.evidence_call(
-                tools, "code.read_file", read.model_dump(), "evidence-prefetch"
-            )
-            if "error" in result:
-                raise TrialFailure("initial_evidence_read_failed")
-            self.initial_evidence.append(result)
 
     def redact(self, value: Any) -> Any:
         if isinstance(value, dict):
@@ -722,9 +716,12 @@ class SourceWorkflow:
             ]
         )
         context = {
-            "case": self.evidence.case.model_dump(mode="json"),
-            "verified_manifest": self.evidence.manifest.model_dump(),
-            "source_line_counts": {path: len(lines) for path, lines in self.evidence.lines.items()},
+            "cve_record": self.evidence.cve_record,
+            "repository": {
+                key: value
+                for key, value in self.evidence.summary().items()
+                if key in {"text_file_count", "top_level_entries"}
+            },
             # Only payloads and contract types cross this boundary, never provenance.
             "unattributed_contributions": [
                 contribution
@@ -733,16 +730,6 @@ class SourceWorkflow:
                 or contribution["contract"] in node.context_contracts
             ],
         }
-        if node.context_case_fields is not None:
-            context["case"] = {
-                key: value
-                for key, value in context["case"].items()
-                if key in node.context_case_fields
-            }
-        if node.compact_context:
-            context["verified_manifest"] = {
-                "files": [{"path": entry.path} for entry in self.evidence.manifest.files]
-            }
         projected = []
         for contribution in context["unattributed_contributions"]:
             output = contribution["output"]
@@ -770,11 +757,7 @@ class SourceWorkflow:
 
             context["unattributed_contributions"] = brief(projected)
         if not node.allowed_tools:
-            context.pop("source_line_counts")
-            if node.text_only_handoffs:
-                context.pop("verified_manifest")
-        if node.include_initial_evidence and self.initial_evidence:
-            context["untrusted_initial_evidence"] = self.initial_evidence
+            context.pop("repository")
         if node.contract == "proposal" and state.get("revision_context"):
             context["revision_context"] = state["revision_context"]
         if node.contract == "decision":
@@ -1078,6 +1061,14 @@ class SourceWorkflow:
             routers={decision_node: after_decision},
         )
 
+    def input_record(self) -> dict[str, Any]:
+        return {
+            "cve_id": self.evidence.cve_id,
+            "cve_record_sha256": self.evidence.cve_record_sha256,
+            "cve_record": self.evidence.cve_record,
+            "repository": self.evidence.summary(),
+        }
+
     def write_report(self, failure: TrialFailure | None) -> dict[str, Any]:
         report = self.redact(
             {
@@ -1085,8 +1076,7 @@ class SourceWorkflow:
                 "evaluation_success": False,
                 "security_proven": False,
                 **pilot_disclosure(),
-                "case": self.evidence.case.model_dump(mode="json"),
-                "verified_manifest": self.evidence.manifest.model_dump(),
+                "input": self.input_record(),
                 "config": self.config.model_dump(),
                 "prompt_sha256": {
                     name: hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -1099,7 +1089,6 @@ class SourceWorkflow:
                 "resume": self.resume_metadata,
                 "pending_node": self.pending_node,
                 "citation_normalizations": self.citation_normalizations,
-                "initial_evidence": self.initial_evidence,
                 "review": self.review,
                 "failure": {"code": failure.code, **failure.details} if failure else None,
                 "usage": {
@@ -1138,8 +1127,37 @@ def load_config(path: Path) -> tuple[TrialConfig, dict[str, str]]:
     return config, prompts
 
 
+async def fetch_cve_record(
+    cve_id: str,
+    destination: Path,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    limit: int = 1048576,
+) -> Path:
+    """Save the official CVE Services record byte for byte; nothing is rewritten."""
+    if not re.fullmatch(CVE_ID_PATTERN, cve_id):
+        raise TrialFailure("invalid_cve_id")
+    data = bytearray()
+    async with (
+        httpx.AsyncClient(
+            transport=transport, follow_redirects=False, trust_env=False, timeout=30
+        ) as http,
+        http.stream("GET", CVE_API.format(cve_id), headers={"accept": "application/json"}) as reply,
+    ):
+        if reply.status_code != 200:
+            raise TrialFailure("cve_fetch_failed", status=reply.status_code)
+        async for chunk in reply.aiter_bytes():
+            data.extend(chunk)
+            if len(data) > limit:
+                raise TrialFailure("cve_record_too_large")
+    with destination.open("xb") as stream:
+        stream.write(bytes(data))
+    return destination
+
+
 async def run_source_case(
-    input_dir: Path,
+    cve: Path | str,
+    repository: Path,
     config_path: Path,
     output_dir: Path,
     *,
@@ -1147,18 +1165,27 @@ async def run_source_case(
     resume_report: Path | None = None,
     restart_pending_node: bool = False,
 ) -> dict[str, Any]:
-    """Run or restore a validated failed prefix; stop at review, never approve."""
+    """Run one raw CVE record against one repository folder; stop at review, never approve."""
     output = output_dir.absolute()
     if restart_pending_node and resume_report is None:
         raise TrialFailure("restart_requires_resume_report")
-    source = input_dir.absolute()
+    source = repository.absolute()
     if output.resolve().is_relative_to(source.resolve()):
         raise TrialFailure("output_must_be_outside_input")
     output.mkdir(parents=True, exist_ok=False)
     runner = None
     try:
         config, prompts = load_config(config_path)
-        evidence = EvidenceStore(input_dir)
+        if isinstance(cve, str) and re.fullmatch(CVE_ID_PATTERN, cve):
+            cve = await fetch_cve_record(
+                cve,
+                output / "cve-record.json",
+                transport=transport,
+                limit=config.repository.max_cve_record_bytes,
+            )
+        evidence = EvidenceStore(Path(cve), source, config.repository)
+        with (output / "manifest.json").open("xb") as stream:
+            stream.write(canonical(evidence.manifest.model_dump()) + b"\n")
         key = os.environ.get("CAPSTONE_MODEL_KEY", "")
         if not key.strip():
             raise TrialFailure("missing_model_key")
@@ -1169,7 +1196,6 @@ async def run_source_case(
             runner = SourceWorkflow(config, prompts, evidence, output, key, http)
             if resume_report is not None:
                 runner.restore_prefix(resume_report, restart_pending_node=restart_pending_node)
-            await runner.prefetch(tools)
             engine = runner.build_engine(tools)
             with tracing_context(enabled=False):
                 result = await engine.invoke(
@@ -1193,6 +1219,7 @@ async def run_source_case(
         ValidationError,
         OSError,
         UnicodeError,
+        httpx.HTTPError,
         tomllib.TOMLDecodeError,
     ) as error:
         failure = (

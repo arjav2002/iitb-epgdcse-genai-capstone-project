@@ -9,6 +9,14 @@ max_usd = 2.0
 timeout_seconds = 90
 reservation_retry_delays_seconds = [5, 15, 30]
 
+# Generic bounds for any repository folder. No file is chosen by name.
+[repository]
+max_files = 20000
+max_file_bytes = 1048576
+max_total_bytes = 268435456
+exclude_dirs = ["node_modules", "vendor"]
+max_cve_record_bytes = 1048576
+
 [graph]
 start = "plan-work"
 
@@ -75,7 +83,7 @@ kind = "model"
 contract = "proposal"
 model = "openai/gpt-4.1-mini"
 prompt = "trial-prompts/proposal.txt"
-task = "Generate three to five distinct remediation options from the supplied source and constraints."
+task = "Locate the relevant source with the tools, then generate distinct remediation options."
 max_output_tokens = 6000
 min_output_tokens = 2500
 input_usd_per_million = 0.4

@@ -1,6 +1,6 @@
-Inspect source evidence before you propose changes.
-Generate three to five distinctly named options with stable descriptive IDs.
-Prefer three well-supported options for this single case; do not pad the output.
+Find and inspect the relevant source before you propose changes.
+Generate distinctly named remediation options with stable descriptive IDs.
+Include only options that the evidence supports. Do not pad the output.
 Do not just rename the same change. Do not assume a preferred technical solution.
 
 

@@ -25,7 +25,8 @@ from capstone.modules.tools.services.tools import ToolRouter, ToolServices
 
 
 async def run_case(
-    input_dir: Path,
+    cve: Path | str,
+    repository: Path,
     config_path: Path,
     output_dir: Path,
     *,
@@ -33,7 +34,7 @@ async def run_case(
     resume_report: Path | None = None,
     restart_pending_node: bool = False,
 ) -> CaseResult:
-    """Run the configured source profile once and return the validated review result."""
+    """Run one raw CVE record (file path or CVE ID) against one repository folder."""
     from capstone.modules.deliberation.services.source_workflow import (
         TrialFailure,
         recommendation_hash,
@@ -41,7 +42,8 @@ async def run_case(
     )
 
     report = await run_source_case(
-        input_dir,
+        cve,
+        repository,
         config_path,
         output_dir,
         transport=transport,

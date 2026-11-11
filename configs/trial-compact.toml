@@ -1,14 +1,22 @@
 system_prompt = "trial-prompts/system.txt"
 schema_correction_message = "Output rejected: {code}. Correct it once. Match the schema. Use exact source quotes or explicit evidence gaps."
-max_model_calls = 32
-max_tool_calls = 20
-max_tool_turns_per_node = 2
+max_model_calls = 60
+max_tool_calls = 40
+max_tool_turns_per_node = 6
 max_revision_rounds = 2
 max_total_output_tokens = 20000
-max_usd = 0.1
+max_usd = 0.25
 timeout_seconds = 90
 reservation_retry_delays_seconds = [30, 30, 30]
 normalize_citation_layout = true
+
+# Generic bounds for any repository folder. No file is chosen by name.
+[repository]
+max_files = 20000
+max_file_bytes = 1048576
+max_total_bytes = 268435456
+exclude_dirs = ["node_modules", "vendor"]
+max_cve_record_bytes = 1048576
 
 [graph]
 start = "plan-work"
@@ -58,36 +66,6 @@ name = "human-review"
 kind = "human_review"
 next = "__end__"
 
-[[initial_reads]]
-path = "src/modules/Support/Api/Admin.php"
-start_line = 559
-end_line = 567
-
-[[initial_reads]]
-path = "src/modules/Support/Service.php"
-start_line = 1428
-end_line = 1441
-
-[[initial_reads]]
-path = "src/modules/Support/Service.php"
-start_line = 444
-end_line = 453
-
-[[initial_reads]]
-path = "src/modules/Support/Service.php"
-start_line = 821
-end_line = 833
-
-[[initial_reads]]
-path = "src/modules/Support/templates/admin/mod_support_tickets.html.twig"
-start_line = 407
-end_line = 418
-
-[[initial_reads]]
-path = "src/themes/default/admin/assets/js/ui/modals.ts"
-start_line = 205
-end_line = 217
-
 [[nodes]]
 id = "plan-work"
 kind = "model"
@@ -99,7 +77,6 @@ max_output_tokens = 700
 min_output_tokens = 100
 input_usd_per_million = 2.0
 output_usd_per_million = 8.0
-include_initial_evidence = false
 
 [[nodes]]
 id = "generate-options"
@@ -107,18 +84,15 @@ kind = "model"
 contract = "proposal"
 model = "openai/gpt-4.1-mini"
 prompt = "trial-prompts/proposal.txt"
-task = "Use the supplied source evidence to generate exactly three distinct options. Keep each claim to one short sentence and each quote minimal. Mark unmeasured cost, availability, and proposed tests as evidence gaps. Use more reads only for missing material facts."
+task = "Locate the relevant source with the tools, then generate distinct remediation options. Keep each claim to one short sentence and each quote minimal. Mark unmeasured cost, availability, and proposed tests as evidence gaps."
 max_output_tokens = 2600
 min_output_tokens = 512
 input_usd_per_million = 0.4
 output_usd_per_million = 1.6
 context_contracts = []
-compact_context = true
 
 [[nodes]]
 id = "assess-security"
-include_initial_evidence = false
-context_case_fields = ["case_id", "vulnerability", "constraints"]
 kind = "model"
 contract = "analysis"
 model = "openai/gpt-4.1-mini"
@@ -129,27 +103,22 @@ min_output_tokens = 128
 input_usd_per_million = 0.4
 output_usd_per_million = 1.6
 context_contracts = ["proposal"]
-compact_context = true
 
 [[nodes]]
 id = "assess-compatibility"
-context_case_fields = ["case_id", "vulnerability", "constraints"]
 kind = "model"
 contract = "analysis"
 model = "openai/gpt-4.1-mini"
 prompt = "trial-prompts/analysis.txt"
-task = "Assess compatibility and historical data. Give one short finding per option. In the conclusion name the preferred option and material compatibility risks; cite existing quotes or mark missing evidence."
+task = "Assess compatibility with callers and existing stored data. Give one short finding per option. In the conclusion name the preferred option and material compatibility risks; cite existing quotes or mark missing evidence."
 max_output_tokens = 750
 min_output_tokens = 128
 input_usd_per_million = 0.4
 output_usd_per_million = 1.6
 context_contracts = ["proposal"]
-compact_context = true
-include_initial_evidence = false
 
 [[nodes]]
 id = "assess-operations"
-context_case_fields = ["case_id", "vulnerability", "constraints"]
 kind = "model"
 contract = "analysis"
 model = "openai/gpt-4o-mini"
@@ -160,14 +129,10 @@ min_output_tokens = 128
 input_usd_per_million = 0.15
 output_usd_per_million = 0.6
 context_contracts = ["proposal"]
-compact_context = true
-include_initial_evidence = false
 
 [[nodes]]
 id = "challenge-evidence"
-include_initial_evidence = false
 summarize_reviews = true
-context_case_fields = ["case_id", "vulnerability", "constraints"]
 kind = "model"
 contract = "critique"
 model = "openai/gpt-4o-mini"
@@ -178,11 +143,9 @@ min_output_tokens = 128
 input_usd_per_million = 0.15
 output_usd_per_million = 0.6
 context_contracts = ["proposal", "analysis"]
-compact_context = true
 
 [[nodes]]
 id = "rank-options"
-context_case_fields = ["case_id", "vulnerability"]
 kind = "model"
 contract = "decision"
 model = "openai/gpt-4.1-mini"
@@ -194,8 +157,6 @@ min_output_tokens = 128
 input_usd_per_million = 0.4
 output_usd_per_million = 1.6
 context_contracts = ["proposal", "analysis", "critique"]
-compact_context = true
-include_initial_evidence = false
 allowed_tools = []
 summarize_reviews = true
 proposal_overview = true

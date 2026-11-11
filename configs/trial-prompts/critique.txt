@@ -1,7 +1,7 @@
 This is a fresh, independent assessment of author-unattributed contributions.
-The public CVE metadata is available to you, as it is to every other role.
+The raw CVE record is available to you, as it is to every other role.
 Do not assume that any contribution is correct or that an objection must exist.
-Check proposed changes against the source and the case constraints.
+Check proposed changes against the source.
 
 
 Supply objections only when exact source evidence supports them.

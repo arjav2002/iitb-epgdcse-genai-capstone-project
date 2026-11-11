@@ -192,8 +192,13 @@ def main():
     evaluate.add_argument("cases", type=Path)
     evaluate.add_argument("--output", type=Path, required=True)
     evaluate.add_argument("--threshold", type=float, default=1)
-    trial = commands.add_parser("trial", help="Run an isolated, fix-withheld recommendation trial.")
-    trial.add_argument("--input", type=Path, required=True)
+    trial = commands.add_parser(
+        "trial", help="Run one raw CVE record against one repository folder."
+    )
+    trial.add_argument(
+        "--cve", required=True, help="A CVE ID to fetch, or a saved raw CVE JSON record."
+    )
+    trial.add_argument("--repo", type=Path, required=True, help="The repository folder.")
     trial.add_argument("--trial-config", type=Path, required=True)
     trial.add_argument("--output", type=Path, required=True)
     trial.add_argument("--resume-report", type=Path)
@@ -204,10 +209,12 @@ def main():
 
         if args.restart_pending_node and args.resume_report is None:
             parser.error("--restart-pending-node requires --resume-report")
+        cve = Path(args.cve) if Path(args.cve).is_file() else args.cve.strip().upper()
         try:
             result = asyncio.run(
                 run_trial(
-                    args.input,
+                    cve,
+                    args.repo,
                     args.trial_config,
                     args.output,
                     resume_report=args.resume_report,

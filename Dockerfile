@@ -1,6 +1,6 @@
 # Optional container image. The local `capstone` command is still the default way to run.
 # Build on a network that allows PyPI; dependencies come from the committed uv.lock.
-FROM ghcr.io/astral-sh/uv:0.9 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.7 AS uv
 
 FROM python:3.13-slim
 

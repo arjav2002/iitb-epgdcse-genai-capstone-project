@@ -190,9 +190,26 @@ The report keeps the full record and the SHA-256 hash of the exact input bytes.
 Resume compares that hash. The configured record limit is 1 MiB by default.
 
 
-**Contamination risk.** An official record can contain fix references, fixed
-versions, and a precise description. This trial gives that text to every role.
-It does not claim fix isolation. The report states this limit.
+**Historical trials.** A new CVE in real use has no published fix. A historical
+record can contain fix references, fixed versions, and a fix statement.
+
+
+Before a historical trial, the evaluator stores an edited copy of the record and
+gives that file to `--cve`. The engine does not edit the record.
+
+
+The edited record for this pilot is `cases\CVE-2026-111048\cve-record.json`.
+These changes were made to the official record from 2026-11-11:
+
+- `containers.cna.references` is removed. It had the advisory page, fix pull
+  request, fix commit, and release links.
+- The affected range `>= 0.1.0, < 0.8.9` is changed to `>= 0.1.0`.
+- In the description, `From 0.1.0 until 0.8.9` is changed to `Since 0.1.0`, and
+  the sentence `This issue is fixed in version 0.8.9.` is removed.
+
+
+All other fields are unchanged, including the advisory ID in `source.advisory`.
+A model can still recall a known fix from training data.
 
 
 The runner scans the repository folder once, before a model call. It reads text
@@ -266,9 +283,13 @@ Any other folder also works. The preparer is only one way to get a pre-fix folde
 ## Run a trial
 
 ```powershell
-capstone trial --cve CVE-2026-111048 --repo <repo-folder> --trial-config configs\trial.toml --output <new-output-dir>
-capstone trial --cve <saved-record.json> --repo <repo-folder> --trial-config configs\trial-compact.toml --output <new-output-dir>
+capstone trial --cve cases\CVE-2026-111048\cve-record.json --repo <repo-folder> --trial-config configs\trial-compact.toml --output <new-output-dir>
+capstone trial --cve <CVE-ID> --repo <repo-folder> --trial-config configs\trial.toml --output <new-output-dir>
 ```
+
+
+Use the first form for historical trials. The second form gets the current official
+record and is for new CVEs that have no published fix.
 
 For an inherited environment, set `PYTHONPATH` to this worktree's `src` directory.
 Then use its Python interpreter with `-m capstone.cli` in place of `capstone`.

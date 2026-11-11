@@ -44,6 +44,7 @@ from capstone.modules.tools.controllers.source_evidence import (
     EvidenceError,
     EvidenceStore,
     build_evidence_server,
+    load_cve_record,
     relative_path,
 )
 
@@ -260,7 +261,7 @@ async def test_whole_graph_tools_attribution_hash_and_interrupt(
     scope = report["assessment_scope"]
     assert scope["kind"] == "single_case_cve_repository_pilot"
     assert scope["repository_anonymity_claimed"] is False
-    assert scope["public_cve_metadata_policy"] == "raw_official_record_visible_to_all_roles"
+    assert scope["public_cve_metadata_policy"] == "supplied_record_visible_to_all_roles"
     assert scope["fix_isolation_claimed"] is False
     assert scope["checkpoint_backend"] == "InMemorySaver"
     for field in (
@@ -1602,3 +1603,14 @@ def test_source_graph_command_exports_real_config_without_environment(
     else:
         assert "rank-options -->|revise| revise-options" in rendered
         assert "revise-options --> generate-options" in rendered
+
+
+def test_stored_historical_case_record_has_no_fix_details():
+    path = ROOT / "cases" / "CVE-2026-111048" / "cve-record.json"
+    record, _ = load_cve_record(path, 1048576)
+    assert record["cveMetadata"]["cveId"] == "CVE-2026-111048"
+    for container in [record["containers"]["cna"], *record["containers"].get("adp", [])]:
+        assert "references" not in container
+    text = path.read_text("utf-8")
+    for leaked in ("0.8.9", "/commit/", "/pull/", "/releases/", "fixed in", "patched"):
+        assert leaked not in text

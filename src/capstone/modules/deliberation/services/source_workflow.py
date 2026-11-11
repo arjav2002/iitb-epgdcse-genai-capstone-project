@@ -112,7 +112,7 @@ def pilot_disclosure() -> dict[str, Any]:
         "assessment_scope": {
             "kind": "single_case_cve_repository_pilot",
             "repository_anonymity_claimed": False,
-            "public_cve_metadata_policy": "raw_official_record_visible_to_all_roles",
+            "public_cve_metadata_policy": "supplied_record_visible_to_all_roles",
             "fix_isolation_claimed": False,
             "full_instructor_compliance_claimed": False,
             "checkpoint_backend": "InMemorySaver",
@@ -140,7 +140,8 @@ def pilot_disclosure() -> dict[str, Any]:
             "Dollar limits use configured rates, not a verified billing quotation.",
             "Usage or charges for failed requests can be unknown.",
             "Public CVE metadata can identify the project. Repository anonymity is not claimed.",
-            "The raw CVE record is supplied unmodified. Its text and references can name the fix.",
+            "The engine passes the supplied CVE record through unchanged. Remove fix details "
+            "from it before a historical trial.",
             "A model can recall a known fix. Source isolation cannot remove prior knowledge.",
         ],
     }

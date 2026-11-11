@@ -28,3 +28,19 @@ The agent cutoff is 2026-10-15. Each CVE and decision is later than that date.
 
 Target: 60 cases, with at most 2 upgrade-only cases. `zaghlol-transitive-pin` is
 the first upgrade-only case.
+
+
+## Run a case
+
+One generic runner works for every case. It prepares the pre-fix folder once,
+then runs the system on it.
+
+```powershell
+$env:PYTHONPATH = "$PWD\src"
+python scripts\run_case.py <case-id> --run-name <name> --env-file .env
+python scripts\run_case.py <case-id> --run-name <new-name> --resume <earlier-name> --env-file .env
+```
+
+
+Output goes to `artifacts\runs\<case-id>-<name>`. The default profile is
+`configs\trial-free.toml`; use `--trial-config` to change it.

@@ -2,7 +2,7 @@
 
 The case folder `cases/<id>` supplies the CVE record and the specification.
 The pre-fix folder is prepared once into `<work>/cases/<id>` and then reused.
-Each run writes to a new folder `<work>/runs/<id>-<run-name>`.
+Each run writes `<work>/runs/<id>-<run-name>.sqlite` (checkpoints) and `.json` (report).
 """
 
 import argparse
@@ -28,9 +28,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", help="A folder name under cases/.")
     parser.add_argument("--run-name", required=True)
-    parser.add_argument("--trial-config", type=Path, default=ROOT / "configs" / "trial-free.toml")
     parser.add_argument("--work", type=Path, default=ROOT / "artifacts")
-    parser.add_argument("--resume", help="An earlier run name for this case to continue.")
+    parser.add_argument("--resume", action="store_true", help="Continue this run after a failure.")
     parser.add_argument(
         "--env-file", type=Path, help="Load variables from this file into this process only."
     )
@@ -45,22 +44,14 @@ def main():
         from dotenv import dotenv_values
 
         os.environ.update({k: v for k, v in dotenv_values(args.env_file).items() if v})
-    runs = args.work / "runs"
-    command = [
-        "capstone",
-        "trial",
-        "--cve",
-        str(case / "cve-record.json"),
-        "--repo",
-        str(prepared / "repo"),
-        "--trial-config",
-        str(args.trial_config),
-        "--output",
-        str(runs / f"{args.case}-{args.run_name}"),
-    ]
+    run = args.work / "runs" / f"{args.case}-{args.run_name}"
+    if run.with_suffix(".sqlite").exists() and not args.resume:
+        parser.error(f"{run}.sqlite exists. Use a new --run-name, or --resume.")
+    command = ["capstone", "run", "--db", f"{run}.sqlite", "--report", f"{run}.json"]
     if args.resume:
-        report = runs / f"{args.case}-{args.resume}" / "report.json"
-        command += ["--resume-report", str(report), "--restart-pending-node"]
+        command.append("--resume")
+    else:
+        command += ["--cve", str(case / "cve-record.json"), "--repo", str(prepared / "repo")]
     sys.argv = command
     runpy.run_module("capstone.cli", run_name="__main__")
 

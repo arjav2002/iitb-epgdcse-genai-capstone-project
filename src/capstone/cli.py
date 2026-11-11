@@ -164,6 +164,32 @@ async def smoke(
         return result
 
 
+async def run_workflow(
+    cve: str | None, repo: Path | None, db: Path, thread: str, resume: bool
+) -> dict:
+    """Run or resume one thread of the CVE remediation workflow with a SQLite checkpointer."""
+    from langchain_core.callbacks import UsageMetadataCallbackHandler
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+    from capstone.workflow.context import Context
+    from capstone.workflow.graph import builder
+
+    usage = UsageMetadataCallbackHandler()
+    config = {"configurable": {"thread_id": thread}, "callbacks": [usage]}
+    start = None if resume else {"cve": cve.strip(), "repo": str(repo.absolute())}
+    db.parent.mkdir(parents=True, exist_ok=True)
+    async with AsyncSqliteSaver.from_conn_string(str(db)) as saver:
+        app = builder.compile(checkpointer=saver)
+        await app.ainvoke(start, config, context=Context())
+        snapshot = await app.aget_state(config)
+    return {
+        "next": list(snapshot.next),
+        "review": snapshot.interrupts[0].value if snapshot.interrupts else None,
+        "state": snapshot.values,
+        "usage": usage.usage_metadata,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Domain-neutral governed agent scaffold.")
     parser.add_argument("--config", default=os.environ.get("CAPSTONE_CONFIG"))
@@ -174,7 +200,9 @@ def main():
     serve.add_argument("--memory", action="store_true", help="Explicit ephemeral test mode.")
     graph = commands.add_parser("graph")
     graph.add_argument("--format", choices=["json", "mermaid"], default="mermaid")
-    graph.add_argument("--source-config", type=Path, help="Export the source profile's graph.")
+    graph.add_argument(
+        "--workflow", action="store_true", help="Draw the CVE remediation workflow instead."
+    )
     test = commands.add_parser("smoke")
     test.add_argument(
         "--approve", action="store_true", help="Approve the isolated memory-only test."
@@ -192,47 +220,31 @@ def main():
     evaluate.add_argument("cases", type=Path)
     evaluate.add_argument("--output", type=Path, required=True)
     evaluate.add_argument("--threshold", type=float, default=1)
-    trial = commands.add_parser(
-        "trial", help="Run one raw CVE record against one repository folder."
+    run = commands.add_parser(
+        "run", help="Run the CVE remediation workflow until it stops for human review."
     )
-    trial.add_argument(
-        "--cve", required=True, help="A CVE ID to fetch, or a saved raw CVE JSON record."
-    )
-    trial.add_argument("--repo", type=Path, required=True, help="The repository folder.")
-    trial.add_argument("--trial-config", type=Path, required=True)
-    trial.add_argument("--output", type=Path, required=True)
-    trial.add_argument("--resume-report", type=Path)
-    trial.add_argument("--restart-pending-node", action="store_true")
+    run.add_argument("--cve", help="A CVE ID to fetch, or a saved raw CVE JSON record.")
+    run.add_argument("--repo", type=Path, help="The repository folder.")
+    run.add_argument("--db", type=Path, required=True, help="The SQLite checkpoint file.")
+    run.add_argument("--thread", default="run", help="The checkpoint thread ID.")
+    run.add_argument("--resume", action="store_true", help="Continue the thread after a failure.")
+    run.add_argument("--report", type=Path, help="Write the final state to this JSON file.")
     args = parser.parse_args()
-    if args.command == "trial":
-        from capstone.modules.evaluation.services.trial import TrialFailure, run_trial
-
-        if args.restart_pending_node and args.resume_report is None:
-            parser.error("--restart-pending-node requires --resume-report")
-        cve = Path(args.cve) if Path(args.cve).is_file() else args.cve.strip().upper()
-        try:
-            result = asyncio.run(
-                run_trial(
-                    cve,
-                    args.repo,
-                    args.trial_config,
-                    args.output,
-                    resume_report=args.resume_report,
-                    restart_pending_node=args.restart_pending_node,
-                )
-            )
-        except (TrialFailure, OSError) as error:
-            code = error.code if isinstance(error, TrialFailure) else type(error).__name__
-            parser.exit(1, f"Trial failed: {code}.\n")
-        print(json.dumps({key: result[key] for key in ("status", "evaluation_success")}))
-        if result["status"] == "failed":
-            parser.exit(1, "Trial failed. Read the redacted report.\n")
+    if args.command == "run":
+        if not args.resume and not (args.cve and args.repo):
+            parser.error("--cve and --repo are required unless --resume is given")
+        load_dotenv()
+        report = asyncio.run(run_workflow(args.cve, args.repo, args.db, args.thread, args.resume))
+        text = json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\n"
+        if args.report:
+            args.report.parent.mkdir(parents=True, exist_ok=True)
+            args.report.write_text(text, encoding="utf-8")
+        print(json.dumps({"next": report["next"], "awaiting_review": bool(report["review"])}))
         return
-    if args.command == "graph" and args.source_config is not None:
-        from capstone.modules.deliberation.services.source_workflow import load_config
+    if args.command == "graph" and args.workflow:
+        from capstone.workflow.graph import graph as workflow
 
-        configuration, _ = load_config(args.source_config)
-        _print_graph(configuration.graph, args.format)
+        print(workflow.get_graph().draw_mermaid())
         return
     load_dotenv()
     if args.config:

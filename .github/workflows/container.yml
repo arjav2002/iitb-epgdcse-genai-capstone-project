@@ -27,27 +27,21 @@ jobs:
           docker run --rm --read-only --tmpfs /tmp --cap-drop ALL \
             --security-opt no-new-privileges capstone --help
           docker run --rm --read-only --tmpfs /tmp --cap-drop ALL \
-            --security-opt no-new-privileges capstone graph --source-config configs/trial-free.toml
+            --security-opt no-new-privileges capstone graph --workflow
       - name: Scan mounted inputs inside the container (no model call)
         run: |
           mkdir -p "$RUNNER_TEMP/out" && chmod 777 "$RUNNER_TEMP/out"
-          echo '{"cveMetadata": {"cveId": "CVE-2000-0001"}}' > "$RUNNER_TEMP/cve.json"
           docker run --rm --read-only --tmpfs /tmp --cap-drop ALL \
             --security-opt no-new-privileges --network none \
-            -v "$RUNNER_TEMP/cve.json:/input/cve.json:ro" \
             -v "$PWD/src:/input/repo:ro" \
             -v "$RUNNER_TEMP/out:/output" \
             --entrypoint python capstone -c '
           from pathlib import Path
-          from capstone.modules.deliberation.services.source_workflow import load_config
           from capstone.modules.tools.controllers.source_evidence import EvidenceStore
-          config, _ = load_config(Path("configs/trial-free.toml"))
-          store = EvidenceStore(Path("/input/cve.json"), Path("/input/repo"), config.repository)
-          assert store.cve_id == "CVE-2000-0001"
-          summary = store.summary()
+          summary = EvidenceStore(Path("/input/repo")).summary()
           assert summary["text_file_count"] > 0
           Path("/output/probe.txt").write_text("ok")
-          print(store.cve_id, summary["text_file_count"], summary["skipped"])
+          print(summary["text_file_count"], summary["skipped"])
           '
           test "$(cat "$RUNNER_TEMP/out/probe.txt")" = ok
       - name: Image must not contain local secrets or data

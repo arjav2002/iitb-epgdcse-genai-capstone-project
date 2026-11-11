@@ -361,12 +361,12 @@ Runtime budgets do not include a later external judge call.
 Each model returns a `response` envelope containing a typed final object or tool request.
 Every request uses provider-enforced JSON Schema with `strict: true`.
 The code still checks the returned schema, citations, permissions, and budgets.
-The only tools are `code.list_files`, `code.read_file`, and literal `code.search`.
+The only tools are `code_list_files`, `code_read_file`, and literal `code_search`.
 The tools use an in-process FastMCP client. No shell, Git, browser, or network tool exists.
 
 
-`code.list_files` returns 200 files per page, with line counts. It accepts an
-optional `directory` and `offset`. `code.search` can restrict a search to one file or
+`code_list_files` returns 200 files per page, with line counts. It accepts an
+optional `directory` and `offset`. `code_search` can restrict a search to one file or
 one directory with `path`.
 Each request states the remaining tool budget. When it reaches zero, the model
 must give its final output with explicit evidence gaps rather than request more reads.

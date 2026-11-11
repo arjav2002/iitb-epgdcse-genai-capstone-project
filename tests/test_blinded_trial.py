@@ -44,7 +44,6 @@ from capstone.modules.tools.controllers.source_evidence import (
     EvidenceError,
     EvidenceStore,
     build_evidence_server,
-    load_cve_record,
     relative_path,
 )
 
@@ -1616,14 +1615,3 @@ def test_source_graph_command_exports_real_config_without_environment(
     else:
         assert "rank-options -->|revise| revise-options" in rendered
         assert "revise-options --> generate-options" in rendered
-
-
-def test_stored_historical_case_record_has_no_fix_details():
-    path = ROOT / "cases" / "CVE-2026-111048" / "cve-record.json"
-    record, _ = load_cve_record(path, 1048576)
-    assert record["cveMetadata"]["cveId"] == "CVE-2026-111048"
-    for container in [record["containers"]["cna"], *record["containers"].get("adp", [])]:
-        assert "references" not in container
-    text = path.read_text("utf-8")
-    for leaked in ("0.8.9", "/commit/", "/pull/", "/releases/", "fixed in", "patched"):
-        assert leaked not in text

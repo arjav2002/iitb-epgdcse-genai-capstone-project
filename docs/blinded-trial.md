@@ -5,7 +5,7 @@ profile and returns a typed result. It does not read `.env`; set
 `CAPSTONE_MODEL_KEY` in the process environment.
 
 
-This single-case pilot does not meet all assessed capstone requirements.
+This trial setup does not meet all assessed capstone requirements yet.
 It follows the configured runtime model mapping, but it does not claim full
 instructor compliance.
 
@@ -50,92 +50,6 @@ when the CVE is published, and a real downstream team can also see it. The
 record does not contain the target repository's own fix.
 
 
-The FOSSBilling case below does not meet rules 1 and 2. The record names the
-target product. It is kept as a first pilot only.
-
-
-## Current live pilot status
-
-The selected case is FOSSBilling support-note stored XSS, `CVE-2026-111048`.
-Its financial-software purpose is public; no actual bank deployment is claimed.
-The source fix and public disclosure are from October 2026.
-
-
-Seven model stages reached `awaiting_human_review` in the frozen `instructor-23`
-report. The critic reported no substantiated flaw; the decider requested no revision.
-Zero live revision rounds occurred, with a maximum of two enabled.
-
-
-The three options were creation-time sanitization, rendering-time sanitization,
-and rendering-time escaping. The decider ranked them in that order and selected
-creation-time sanitization.
-
-
-**The selected remedy failed the static completeness assessment.** It does not
-protect historical notes. A suitable display-time remedy was present, but the
-compatibility analysis falsely said display-time controls leave old notes unsafe.
-
-
-That false claim was present in the critic's actual input and repeated by the
-decider. The critic returned no objection. Correct syntax, verified quotes, and
-multiple agent stages did not ensure a correct recommendation.
-
-
-No option reproduced the complete upstream layering. This was a curated development
-pilot, with adaptive technical retries and compressed decision context, not an
-independently authored held-out benchmark or a controlled model comparison.
-
-
-No patch was applied, subject code executed, approval given, or calibrated external
-judge run. No credit was purchased. Model-profile changes were declared before
-the affected stages completed; there was no automatic model fallback.
-
-
-The final report SHA-256 is
-`974255eb0ca78e39053171a60fe2f6b3719526add4f998457bf711206946f79e`.
-Raw traces, source snapshots, and evaluator-only material remain in ignored
-`artifacts`. The frozen result is not rerun or changed to obtain a better ranking.
-
-
-The live result predates the shared-kernel refactor. A recorded-output replay
-through the new main entry point returned the same recommendation hash.
-That replay used no model service and is not another model trial.
-
-
-The live result also predates the two-input contract below. It used a curated
-`case.json`, selected files, and compact-profile source windows. The current code
-does not accept that input shape. The frozen artifacts stay unchanged.
-
-
-## Free-model run with the edited record
-
-On 2026-11-11 the paid account had no credits left. The run used
-`configs\trial-free.toml`, with `nvidia/nemotron-3.5-super-vl:free` for each stage.
-
-
-Inputs: `cases\CVE-2026-111048\cve-record.json` and the full pre-fix checkout.
-The run reached `awaiting_human_review` with 29 model calls, 18 tool calls,
-and no charge. The output is in `artifacts\runs\historical-redacted-free-03`.
-
-
-The model found the sink without help: `div.innerHTML = entry.note;` in
-`mod_support_tickets.html.twig`, and the store path in `Support/Service.php`.
-
-
-The three options were sanitize on storage, render with `textContent`, and both
-together with a CSP. The decider selected `textContent` rendering.
-
-
-The withheld upstream patch makes the same template change. It also cleans the
-note to plain text in `Support/Api/Admin.php` and rejects an empty result. The
-third option is closest to the full patch. The selected option fixes the sink
-and also protects notes that are already stored.
-
-
-The upstream patch also changes a mass-mailer preview. The run did not find this
-second sink, because the record does not name it.
-
-
 ## One engine entry point
 
 The system takes only two inputs: one raw public CVE record and one repository
@@ -147,7 +61,7 @@ from pathlib import Path
 from capstone.core.runtime import run_case
 
 result = await run_case(
-    cve="CVE-2026-111048",  # or Path("saved-cve-record.json")
+    cve="CVE-2026-0001",  # or Path("saved-cve-record.json")
     repository=Path("prepared-case") / "repo",
     config_path=Path("configs") / "trial.toml",
     output_dir=Path("artifacts") / "new-run",
@@ -267,22 +181,9 @@ Resume compares that hash. The configured record limit is 1 MiB by default.
 record can contain fix references, fixed versions, and a fix statement.
 
 
-Before a historical trial, the evaluator stores an edited copy of the record and
-gives that file to `--cve`. The engine does not edit the record.
-
-
-The edited record for this pilot is `cases\CVE-2026-111048\cve-record.json`.
-These changes were made to the official record from 2026-11-11:
-
-- `containers.cna.references` is removed. It had the advisory page, fix pull
-  request, fix commit, and release links.
-- The affected range `>= 0.1.0, < 0.8.9` is changed to `>= 0.1.0`.
-- In the description, `From 0.1.0 until 0.8.9` is changed to `Since 0.1.0`, and
-  the sentence `This issue is fixed in version 0.8.9.` is removed.
-
-
-All other fields are unchanged, including the advisory ID in `source.advisory`.
-A model can still recall a known fix from training data.
+For a dependency case, the record can stay unchanged (see the selection rules).
+If a record must change, the evaluator stores an edited copy and gives that file
+to `--cve`. The engine does not edit the record.
 
 
 The runner scans the repository folder once, before a model call. It reads text
@@ -359,7 +260,7 @@ Any other folder also works. The preparer is only one way to get a pre-fix folde
 ## Run a trial
 
 ```powershell
-capstone trial --cve cases\CVE-2026-111048\cve-record.json --repo <repo-folder> --trial-config configs\trial-compact.toml --output <new-output-dir>
+capstone trial --cve <saved-cve-record.json> --repo <repo-folder> --trial-config configs\trial-compact.toml --output <new-output-dir>
 capstone trial --cve <CVE-ID> --repo <repo-folder> --trial-config configs\trial.toml --output <new-output-dir>
 ```
 
@@ -387,7 +288,7 @@ Mount the inputs read-only and give the key as an environment variable:
 $env:CAPSTONE_MODEL_KEY = "<your key>"
 docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges `
   -e CAPSTONE_MODEL_KEY `
-  -v "${PWD}\cases\CVE-2026-111048\cve-record.json:/input/cve.json:ro" `
+  -v "<saved-cve-record.json>:/input/cve.json:ro" `
   -v "<repo-folder>:/input/repo:ro" `
   -v "${PWD}\artifacts\runs:/output" `
   capstone trial --cve /input/cve.json --repo /input/repo `
@@ -418,8 +319,8 @@ The planner and decider use `openai/gpt-4.1`. The proposer and three specialists
 No model fallback is configured.
 
 
-`configs\trial-compact.toml` records the lower-cost profile used for the completed
-pilot. Its planner uses GPT-4.1; proposer, security, compatibility, and decider use
+`configs\trial-compact.toml` is the lower-cost paid
+profile. Its planner uses GPT-4.1; proposer, security, compatibility, and decider use
 GPT-4.1-mini; operations and critic use GPT-4o-mini.
 
 
@@ -567,7 +468,7 @@ The profile does not approve a recommendation, write to a production decision
 register, apply a patch, execute subject code, or call the external judge.
 
 
-## Requirements not demonstrated by this pilot
+## Requirements not demonstrated yet
 
 The instructor's persistent PostgreSQL/SQLite checkpoint requirement is not met here.
 The existing engine's PostgreSQL path is unchanged. Durable JSON files do not replace
@@ -582,7 +483,7 @@ The source profile has a decider-driven revision loop. It does not demonstrate
 separate contradictory-tool replanning or cross-case Reflexion lesson promotion.
 
 
-This pilot does not demonstrate a RAG corpus or RAG evaluation, a 60+ case benchmark,
+The trial does not yet demonstrate a RAG corpus or RAG evaluation, a 60+ case benchmark,
 a 30-attack suite, 20-labelled-case judge calibration, or a full security suite.
 It does not demonstrate baseline, ablation, or multi-run experiments.
 

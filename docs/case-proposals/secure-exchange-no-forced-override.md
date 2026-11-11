@@ -6,4 +6,4 @@
 - Status: Open: waits for upstream.
 - My view: Possible. Good deliberation, but no code fix yet.
 - Source: https://github.com/LowcountryDigitalWorks/secure-exchange/issues/32
-- Decision:
+- Decision: included, see `cases/secure-exchange-no-forced-override`

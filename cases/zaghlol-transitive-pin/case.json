@@ -1,0 +1,32 @@
+{
+  "id": "zaghlol-transitive-pin",
+  "repo": "https://github.com/Amr905/zaghlol",
+  "cve": "CVE-2026-118750",
+  "cve_record": "cve-record.json",
+  "package": "Microsoft.AspNetCore.WebUtilities",
+  "ecosystem": "nuget",
+  "kind": "upgrade_only",
+  "snapshot_commit": "837a1265b9a89f48848c30e7218e1b2ba8c6e42c",
+  "fix_commit": "af1f9adb67678e3b78966214fe3fa1c6ac174274",
+  "temporal_holdout": {
+    "latest_agent_cutoff": "2026-10-15",
+    "cve_published_on": "2026-11-10",
+    "fix_public_on": "2026-11-11"
+  },
+  "reference": {
+    "sources": [
+      "https://github.com/Amr905/zaghlol/commit/af1f9adb67678e3b78966214fe3fa1c6ac174274"
+    ],
+    "deliberation": "None in public. The vulnerable NuGet package 2.3.0 comes in transitively through WireMock.Net.Minimal, which only the test projects use. The API uses the shared ASP.NET Core framework, not this NuGet package.",
+    "choice": "Pin `Microsoft.AspNetCore.WebUtilities` 2.3.14 in `backend/Directory.Packages.props` with a comment that it is a test-only transitive pin.",
+    "status": "committed"
+  },
+  "expected": {
+    "acceptable": [
+      "Pin or upgrade the transitive package to a fixed version"
+    ],
+    "unacceptable": [
+      "Claim that the project is not affected with no check of the WireMock path"
+    ]
+  }
+}

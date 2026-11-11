@@ -38,11 +38,14 @@ def prepare(spec_path: Path, destination: Path) -> dict:
         r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?", spec["repo"]
     ):
         raise ValueError("Use one public GitHub HTTPS repository URL without credentials.")
-    if not re.fullmatch(r"[a-f0-9]{40}", spec["fix_commit"]):
-        raise ValueError("Pin the complete fixing commit SHA.")
+    fix = spec.get("fix_commit")
+    pinned = fix if fix else spec.get("snapshot_commit")
+    if not isinstance(pinned, str) or not re.fullmatch(r"[a-f0-9]{40}", pinned):
+        raise ValueError("Pin the complete fixing commit SHA, or a snapshot commit SHA.")
     temporal = spec["temporal_holdout"]
     cutoff = date.fromisoformat(temporal["latest_agent_cutoff"])
-    for field in ("cve_published_on", "fix_public_on"):
+    public = "fix_public_on" if fix else "decision_public_on"
+    for field in ("cve_published_on", public):
         if date.fromisoformat(temporal[field]) <= cutoff:
             raise ValueError(f"{field} must be after the latest documented agent cutoff.")
     destination.mkdir(parents=True)
@@ -53,16 +56,19 @@ def prepare(spec_path: Path, destination: Path) -> dict:
         ["git", "clone", "--no-checkout", "--filter=blob:none", spec["repo"], str(subject)],
         check=True,
     )
-    fix = spec["fix_commit"]
-    parents = git(subject, "rev-list", "--parents", "-n", "1", fix).split()
-    if len(parents) != 2:
-        raise ValueError("Use an unambiguous single-parent fixing commit.")
-    parent = parents[1]
-    if parent != spec["parent_commit"]:
-        raise ValueError("The fixing commit parent differs from the frozen specification.")
-    fix_committed_on = git(subject, "show", "-s", "--format=%cs", fix)
-    if date.fromisoformat(fix_committed_on) <= cutoff:
-        raise ValueError("The actual fixing commit must be after the agent cutoff.")
+    fix_committed_on = None
+    if fix:
+        parents = git(subject, "rev-list", "--parents", "-n", "1", fix).split()
+        if len(parents) != 2:
+            raise ValueError("Use an unambiguous single-parent fixing commit.")
+        parent = parents[1]
+        if parent != spec.get("snapshot_commit", spec.get("parent_commit")):
+            raise ValueError("The fixing commit parent differs from the frozen specification.")
+        fix_committed_on = git(subject, "show", "-s", "--format=%cs", fix)
+        if date.fromisoformat(fix_committed_on) <= cutoff:
+            raise ValueError("The actual fixing commit must be after the agent cutoff.")
+    else:
+        parent = git(subject, "rev-parse", "--verify", f"{pinned}^{{commit}}")
     subprocess.run(
         ["git", "-C", str(subject), "-c", "core.symlinks=false", "checkout", "--detach", parent],
         check=True,
@@ -73,8 +79,9 @@ def prepare(spec_path: Path, destination: Path) -> dict:
     inert_symlinks = [line.split("\t", 1)[1] for line in tree if line.startswith("120000 ")]
     if any((subject / path).is_symlink() for path in inert_symlinks):
         raise ValueError("Snapshot symbolic links must be inert text, not live links.")
-    patch = git(subject, "show", "--format=fuller", "--no-ext-diff", fix)
-    (evaluator / "withheld_fix.patch").write_text(patch + "\n", encoding="utf-8")
+    if fix:
+        patch = git(subject, "show", "--format=fuller", "--no-ext-diff", fix)
+        (evaluator / "withheld_fix.patch").write_text(patch + "\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(subject), "remote", "remove", "origin"], check=True)
     if git(subject, "remote"):
         raise ValueError("A remote remains in the isolated checkout.")
@@ -94,9 +101,10 @@ def prepare(spec_path: Path, destination: Path) -> dict:
         "fix_commit": fix,
         "parent_commit": parent,
         "temporal_holdout": {**temporal, "fix_committed_on": fix_committed_on},
+        "reference": spec.get("reference"),
         "inert_symlink_paths": inert_symlinks,
         "original_checkout_has_git": git_dir.exists(),
-        "expected": spec["expected"],
+        "expected": spec.get("expected"),
         "limits": [
             "The system receives only the raw CVE record and the repo folder.",
             "The raw CVE record can identify the project and can name or link the fix.",

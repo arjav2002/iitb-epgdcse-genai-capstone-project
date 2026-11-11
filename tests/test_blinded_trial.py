@@ -380,6 +380,10 @@ async def test_search_can_be_scoped_to_a_directory(trial_files):
             assert [match["path"] for match in matches] == ["pkg/inner.py"]
         missing = await client.call_tool("code.search", {"query": "return", "path": "pk"})
         assert missing.structured_content["error"] == "path_not_in_manifest"
+        whole = await client.call_tool("code.search", {"query": "return", "path": "."})
+        assert len(whole.structured_content["data"]["matches"]) > 1
+        escape = await client.call_tool("code.search", {"query": "return", "path": "../x"})
+        assert escape.structured_content["error"] == "invalid_relative_path"
 
 
 async def test_read_range_error_can_be_corrected_without_relaxing_path_permissions(trial_files):

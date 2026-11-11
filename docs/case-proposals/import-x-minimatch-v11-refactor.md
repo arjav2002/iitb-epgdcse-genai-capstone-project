@@ -6,4 +6,4 @@
 - Status: Merged (PR 570).
 - My view: Include. Strong case: code change, plus a support-range tradeoff.
 - Source: https://github.com/un-ts/eslint-plugin-import-x/issues/569, https://github.com/un-ts/eslint-plugin-import-x/pull/570
-- Decision:
+- Decision: included, see `cases/import-x-minimatch-v11-refactor`

@@ -6,4 +6,4 @@
 - Not part of the CVE fix: A compose environment variable.
 - My view: Include as a control.
 - Source: https://github.com/Amr905/zaghlol/commit/af1f9adb67
-- Decision:
+- Decision: included, see `cases/zaghlol-transitive-pin`

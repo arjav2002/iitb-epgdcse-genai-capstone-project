@@ -6,4 +6,4 @@
 - Status: Open: patch not merged.
 - My view: Possible later. Rich options, but the outcome is not final.
 - Source: https://github.com/DollhouseMCP/mcp-server/issues/3065
-- Decision:
+- Decision: included, see `cases/dollhouse-runtime-npm-bundle`

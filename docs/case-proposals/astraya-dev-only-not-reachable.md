@@ -6,4 +6,4 @@
 - Status: Decided; waits for a release scan.
 - My view: Include. Tests the not-affected path.
 - Source: https://github.com/nrosier/astraya/issues/990
-- Decision:
+- Decision: included, see `cases/astraya-dev-only-not-reachable`

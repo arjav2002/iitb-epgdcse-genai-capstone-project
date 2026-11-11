@@ -151,3 +151,55 @@ def test_pre_cutoff_or_same_day_case_is_rejected(preparer, tmp_path, field, publ
         preparer.prepare(spec_path, destination)
 
     assert not destination.exists()
+
+
+def test_snapshot_case_without_fix_commit(preparer, tmp_path, monkeypatch):
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    subprocess.run(["git", "init", "-q", str(upstream)], check=True)
+    for key, value in [("user.name", "Fixture Author"), ("user.email", "fixture@example.invalid")]:
+        subprocess.run(["git", "-C", str(upstream), "config", key, value], check=True)
+    (upstream / "package.json").write_text('{"dependencies": {"lib": "1.0.0"}}', encoding="utf-8")
+    subprocess.run(["git", "-C", str(upstream), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(upstream), "commit", "-qm", "Snapshot"], check=True)
+    snapshot = preparer.git(upstream, "rev-parse", "HEAD")
+    (upstream / "package.json").write_text('{"dependencies": {"lib": "2.0.0"}}', encoding="utf-8")
+    subprocess.run(["git", "-C", str(upstream), "commit", "-qam", "Later"], check=True)
+    spec = {
+        "repo": "https://github.com/original/project",
+        "cve": "CVE-2099-9999",
+        "snapshot_commit": snapshot,
+        "temporal_holdout": {
+            "latest_agent_cutoff": "2024-06-01",
+            "cve_published_on": "2025-01-03",
+            "decision_public_on": "2025-01-04",
+        },
+        "reference": {"choice": "documented as not reachable"},
+    }
+    spec_path = tmp_path / "spec.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    original_run = subprocess.run
+
+    def local_clone(command, **kwargs):
+        if command[:2] == ["git", "clone"]:
+            command = [
+                "git",
+                "clone",
+                "--no-checkout",
+                "--no-hardlinks",
+                str(upstream),
+                command[-1],
+            ]
+        return original_run(command, **kwargs)
+
+    monkeypatch.setattr(preparer.subprocess, "run", local_clone)
+    destination = tmp_path / "trial"
+    preparer.prepare(spec_path, destination)
+
+    assert "1.0.0" in (destination / "repo" / "package.json").read_text(encoding="utf-8")
+    assert not (destination / "repo" / ".git").exists()
+    assert not (destination / "evaluator" / "withheld_fix.patch").exists()
+    provenance = json.loads((destination / "evaluator" / "provenance.json").read_text("utf-8"))
+    assert provenance["fix_commit"] is None
+    assert provenance["parent_commit"] == snapshot
+    assert provenance["reference"] == {"choice": "documented as not reachable"}

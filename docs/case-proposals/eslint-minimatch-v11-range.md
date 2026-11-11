@@ -6,4 +6,4 @@
 - Status: Merged (PR 21492).
 - My view: Include. The decision depends on a usage check, which the system must also do.
 - Source: https://github.com/eslint/eslint/issues/21463, https://github.com/eslint/eslint/pull/21492
-- Decision:
+- Decision: included, see `cases/eslint-minimatch-v11-range`

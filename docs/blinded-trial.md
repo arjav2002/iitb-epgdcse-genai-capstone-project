@@ -236,12 +236,18 @@ The runner has no tool or configuration path to evaluator-only storage.
 python scripts\prepare_blinded_case.py --spec <private-spec.json> --destination <new-case-dir>
 ```
 
-Keep the specification outside version control. It contains `repo`, `cve`,
-`fix_commit`, `parent_commit`, `temporal_holdout`, and `expected`.
+The evaluation set keeps one specification in each `cases\<id>\case.json`.
+It contains `repo`, `cve`, `snapshot_commit`, `fix_commit` (or `null`),
+`temporal_holdout`, `reference`, and `expected`. See `cases\README.md`.
+
+
+Some cases have no fix commit, because the team decided "not reachable" or
+"wait for upstream". For these, the preparer checks out `snapshot_commit` and
+needs `decision_public_on` in place of `fix_public_on`.
 
 
 `temporal_holdout` requires ISO dates for `latest_agent_cutoff`,
-`cve_published_on`, and `fix_public_on`.
+`cve_published_on`, and `fix_public_on` or `decision_public_on`.
 
 
 The preparer checks dates and the sole fixing parent. It writes the complete

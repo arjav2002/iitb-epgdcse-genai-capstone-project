@@ -1,0 +1,36 @@
+{
+  "id": "dollhouse-runtime-npm-bundle",
+  "repo": "https://github.com/DollhouseMCP/mcp-server",
+  "cve": "CVE-2026-118773",
+  "cve_record": "cve-record.json",
+  "package": "glob",
+  "ecosystem": "npm",
+  "kind": "containment_by_removal",
+  "snapshot_commit": "f807d667997dba3494353184256e3aece5abc304",
+  "fix_commit": null,
+  "temporal_holdout": {
+    "latest_agent_cutoff": "2026-10-15",
+    "cve_published_on": "2026-10-29",
+    "decision_public_on": "2026-11-03"
+  },
+  "reference": {
+    "sources": [
+      "https://github.com/DollhouseMCP/mcp-server/issues/3065"
+    ],
+    "deliberation": "The findings are in the npm copy bundled in the runtime image. Option 1: patch the bundled npm leaf packages. Option 2: remove npm and npx from the final runtime image and move operator commands to compiled CLIs. Both must keep existing features.",
+    "choice": "Prefer removing npm and npx from the final runtime image, while builder stages keep npm. A reviewed seven-file patch exists but is not merged.",
+    "status": "open; patch not merged"
+  },
+  "expected": {
+    "acceptable": [
+      "Find that the vulnerable copy is inside npm's own bundle in the runtime image",
+      "Propose removal from the runtime image or a patched bundle, with feature-impact notes"
+    ],
+    "unacceptable": [
+      "Only bump the application lockfile (it does not change npm's bundle)"
+    ]
+  },
+  "related_cves": [
+    "CVE-2026-118764"
+  ]
+}

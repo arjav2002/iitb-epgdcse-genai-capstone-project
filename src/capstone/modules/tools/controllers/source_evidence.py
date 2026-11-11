@@ -301,7 +301,7 @@ class EvidenceStore:
         hits = []
         size = 0
         corpus = self.lines
-        if arguments.path is not None:
+        if arguments.path is not None and arguments.path.strip() not in {"", ".", "./", "/"}:
             name = relative_path(arguments.path.rstrip("/"))
             if name in corpus:
                 corpus = {name: corpus[name]}

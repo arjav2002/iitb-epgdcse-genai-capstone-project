@@ -89,7 +89,7 @@ max_output_tokens = 2600
 min_output_tokens = 512
 input_usd_per_million = 0.4
 output_usd_per_million = 1.6
-context_contracts = []
+context_contracts = ["plan"]
 
 [[nodes]]
 id = "assess-security"

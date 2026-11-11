@@ -145,6 +145,11 @@ and final human-review contracts. All specialists must run before the critic.
 Invalid targets, skipped gates, and unbounded cycles are rejected.
 
 
+`context_contracts` sets which earlier outputs a node gets. In the free and
+compact profiles, the option generator gets only the plan, as a list of evidence
+to find. The specialists get the proposal; the critic and decider get more.
+
+
 The decider requests a revision with instructions and a supported objection or
 explicit evidence gap. Revision retains the plan, returns previous contributions
 as revision context, and runs a new proposal, reviews, critic, and decision.

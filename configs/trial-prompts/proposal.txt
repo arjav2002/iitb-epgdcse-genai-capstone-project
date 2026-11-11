@@ -1,4 +1,5 @@
 Find and inspect the relevant source before you propose changes.
+Use any plan in the context as a list of evidence to find. The plan does not choose the fix.
 Generate distinctly named remediation options with stable descriptive IDs.
 Include only options that the evidence supports. Do not pad the output.
 Do not just rename the same change. Do not assume a preferred technical solution.

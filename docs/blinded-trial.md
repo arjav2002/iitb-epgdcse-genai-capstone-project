@@ -320,6 +320,38 @@ capstone trial --cve <CVE-ID> --repo <repo-folder> --trial-config configs\trial.
 Use the first form for historical trials. The second form gets the current official
 record and is for new CVEs that have no published fix.
 
+
+### Optional: run in a container
+
+Docker is optional. The local command above does the same work. The image holds
+only the code, configs, and locked dependencies. It holds no key, case, or output.
+
+
+Build it on a network that allows PyPI:
+
+```powershell
+docker build -t capstone .
+```
+
+
+Mount the inputs read-only and give the key as an environment variable:
+
+```powershell
+$env:CAPSTONE_MODEL_KEY = "<your key>"
+docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges `
+  -e CAPSTONE_MODEL_KEY `
+  -v "${PWD}\cases\CVE-2026-111048\cve-record.json:/input/cve.json:ro" `
+  -v "<repo-folder>:/input/repo:ro" `
+  -v "${PWD}\artifacts\runs:/output" `
+  capstone trial --cve /input/cve.json --repo /input/repo `
+  --trial-config configs/trial-free.toml --output /output/<new-run-name>
+```
+
+
+The container runs as user ID 10001. On Linux, that user must be able to write to
+the output folder, or add `--user "$(id -u)"`. The container needs network access
+only for the model provider and, for a CVE ID input, the CVE API.
+
 For an inherited environment, set `PYTHONPATH` to this worktree's `src` directory.
 Then use its Python interpreter with `-m capstone.cli` in place of `capstone`.
 

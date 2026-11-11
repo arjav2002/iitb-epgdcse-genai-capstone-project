@@ -1,0 +1,175 @@
+# Zero-cost profile: one free OpenRouter model with structured output support.
+# The model uses hidden reasoning tokens, so output limits are larger.
+# Prices are nominal values above zero so the budget checks stay active.
+system_prompt = "trial-prompts/system.txt"
+schema_correction_message = "Output rejected: {code}. Correct it once. Match the schema. Use exact source quotes or explicit evidence gaps."
+max_model_calls = 60
+max_tool_calls = 40
+max_tool_turns_per_node = 6
+max_revision_rounds = 2
+max_total_output_tokens = 150000
+max_usd = 0.25
+timeout_seconds = 90
+reservation_retry_delays_seconds = [30, 30, 30]
+normalize_citation_layout = true
+
+# Generic bounds for any repository folder. No file is chosen by name.
+[repository]
+max_files = 20000
+max_file_bytes = 1048576
+max_total_bytes = 268435456
+exclude_dirs = ["node_modules", "vendor"]
+max_cve_record_bytes = 1048576
+
+[graph]
+start = "plan-work"
+
+[[graph.nodes]]
+name = "plan-work"
+kind = "model"
+next = "generate-options"
+
+[[graph.nodes]]
+name = "generate-options"
+kind = "model"
+next = "assess-security"
+
+[[graph.nodes]]
+name = "assess-security"
+kind = "model"
+next = "assess-compatibility"
+
+[[graph.nodes]]
+name = "assess-compatibility"
+kind = "model"
+next = "assess-operations"
+
+[[graph.nodes]]
+name = "assess-operations"
+kind = "model"
+next = "challenge-evidence"
+
+[[graph.nodes]]
+name = "challenge-evidence"
+kind = "model"
+next = "rank-options"
+
+[[graph.nodes]]
+name = "rank-options"
+kind = "model"
+routes = { revise = "revise-options", review = "human-review" }
+
+[[graph.nodes]]
+name = "revise-options"
+kind = "revision"
+next = "generate-options"
+
+[[graph.nodes]]
+name = "human-review"
+kind = "human_review"
+next = "__end__"
+
+[[nodes]]
+id = "plan-work"
+kind = "model"
+contract = "plan"
+model = "nvidia/nemotron-3.5-super-vl:free"
+prompt = "trial-prompts/plan.txt"
+task = "Plan a source-grounded assessment. Identify the evidence that each later analysis needs."
+max_output_tokens = 8000
+min_output_tokens = 100
+input_usd_per_million = 0.0001
+output_usd_per_million = 0.0001
+
+[[nodes]]
+id = "generate-options"
+kind = "model"
+contract = "proposal"
+model = "nvidia/nemotron-3.5-super-vl:free"
+prompt = "trial-prompts/proposal.txt"
+task = "Locate the relevant source with the tools, then generate distinct remediation options. Keep each claim to one short sentence and each quote minimal. Mark unmeasured cost, availability, and proposed tests as evidence gaps."
+max_output_tokens = 8000
+min_output_tokens = 512
+input_usd_per_million = 0.0001
+output_usd_per_million = 0.0001
+context_contracts = []
+
+[[nodes]]
+id = "assess-security"
+kind = "model"
+contract = "analysis"
+model = "nvidia/nemotron-3.5-super-vl:free"
+prompt = "trial-prompts/analysis.txt"
+task = "Assess security correctness. Give one short finding per option. In the conclusion name the preferred option and the most important unresolved risk; use source quotes or explicit gaps."
+max_output_tokens = 8000
+min_output_tokens = 128
+input_usd_per_million = 0.0001
+output_usd_per_million = 0.0001
+context_contracts = ["proposal"]
+
+[[nodes]]
+id = "assess-compatibility"
+kind = "model"
+contract = "analysis"
+model = "nvidia/nemotron-3.5-super-vl:free"
+prompt = "trial-prompts/analysis.txt"
+task = "Assess compatibility with callers and existing stored data. Give one short finding per option. In the conclusion name the preferred option and material compatibility risks; cite existing quotes or mark missing evidence."
+max_output_tokens = 8000
+min_output_tokens = 128
+input_usd_per_million = 0.0001
+output_usd_per_million = 0.0001
+context_contracts = ["proposal"]
+
+[[nodes]]
+id = "assess-operations"
+kind = "model"
+contract = "analysis"
+model = "nvidia/nemotron-3.5-super-vl:free"
+prompt = "trial-prompts/analysis.txt"
+task = "Assess deployment and rollback. Give one short finding per option. In the conclusion name the preferred option and material operating risks. No measured deployment or test result is supplied; mark these gaps."
+max_output_tokens = 8000
+min_output_tokens = 128
+input_usd_per_million = 0.0001
+output_usd_per_million = 0.0001
+context_contracts = ["proposal"]
+
+[[nodes]]
+id = "challenge-evidence"
+summarize_reviews = true
+kind = "model"
+contract = "critique"
+model = "nvidia/nemotron-3.5-super-vl:free"
+prompt = "trial-prompts/critique.txt"
+task = "Independently check the anonymous contributions. Give only material supported objections, otherwise no_substantiated_flaw. Use short exact source quotes. Do not invent objections or request tests as though they ran."
+max_output_tokens = 8000
+min_output_tokens = 128
+input_usd_per_million = 0.0001
+output_usd_per_million = 0.0001
+context_contracts = ["proposal", "analysis"]
+
+[[nodes]]
+id = "rank-options"
+kind = "model"
+contract = "decision"
+model = "nvidia/nemotron-3.5-super-vl:free"
+system_prompt = "trial-prompts/compact-decision-system.txt"
+prompt = "trial-prompts/compact-decision.txt"
+task = "Rank reviewed options."
+max_output_tokens = 8000
+min_output_tokens = 128
+input_usd_per_million = 0.0001
+output_usd_per_million = 0.0001
+context_contracts = ["proposal", "analysis", "critique"]
+allowed_tools = []
+summarize_reviews = true
+proposal_overview = true
+text_only_handoffs = true
+
+[[nodes]]
+id = "human-review"
+kind = "human_review"
+
+[evaluator]
+model = "google/gemini-3.1-flash-lite"
+execution = "external_after_report_and_rubric_frozen"
+gold_visible_to_runtime = false

@@ -20,7 +20,7 @@ The task and allowed tools follow these instructions.
 Tool calls are local MCP requests. They are not vendor functions or web searches.
 code.list_files takes an optional directory and an offset. It returns 200 files per page,
 with each file's line count. code.search takes a case-sensitive literal query,
-an optional limit, and an optional file path. Search first to find relevant files.
+an optional limit, and an optional file or directory path. Search first to find relevant files.
 code.read_file takes path, start_line, and end_line. Keep reads within the line count.
 For a local path, line-range, or response-size error, correct the request within the budget.
 Read ranges must contain at most 100 lines. Search queries must be one line.

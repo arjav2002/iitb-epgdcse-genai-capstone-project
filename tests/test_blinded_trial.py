@@ -370,6 +370,19 @@ async def test_scoped_search_keeps_the_manifest_boundary(trial_files):
             assert denied.structured_content["data"] is None
 
 
+async def test_search_can_be_scoped_to_a_directory(trial_files):
+    (trial_files / "repo" / "pkg").mkdir()
+    (trial_files / "repo" / "pkg" / "inner.py").write_text("return 2\n", encoding="utf-8")
+    store = EvidenceStore(trial_files / "cve.json", trial_files / "repo")
+    async with Client(build_evidence_server(store)) as client:
+        for path in ("pkg", "pkg/"):
+            found = await client.call_tool("code.search", {"query": "return", "path": path})
+            matches = found.structured_content["data"]["matches"]
+            assert [match["path"] for match in matches] == ["pkg/inner.py"]
+        missing = await client.call_tool("code.search", {"query": "return", "path": "pk"})
+        assert missing.structured_content["error"] == "path_not_in_manifest"
+
+
 async def test_read_range_error_can_be_corrected_without_relaxing_path_permissions(trial_files):
     actions = outputs()
     actions[0:0] = [

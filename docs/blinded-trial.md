@@ -63,6 +63,35 @@ The live result also predates the two-input contract below. It used a curated
 does not accept that input shape. The frozen artifacts stay unchanged.
 
 
+## Free-model run with the edited record
+
+On 2026-11-11 the paid account had no credits left. The run used
+`configs\trial-free.toml`, with `nvidia/nemotron-3.5-super-vl:free` for each stage.
+
+
+Inputs: `cases\CVE-2026-111048\cve-record.json` and the full pre-fix checkout.
+The run reached `awaiting_human_review` with 29 model calls, 18 tool calls,
+and no charge. The output is in `artifacts\runs\historical-redacted-free-03`.
+
+
+The model found the sink without help: `div.innerHTML = entry.note;` in
+`mod_support_tickets.html.twig`, and the store path in `Support/Service.php`.
+
+
+The three options were sanitize on storage, render with `textContent`, and both
+together with a CSP. The decider selected `textContent` rendering.
+
+
+The withheld upstream patch makes the same template change. It also cleans the
+note to plain text in `Support/Api/Admin.php` and rejects an empty result. The
+third option is closest to the full patch. The selected option fixes the sink
+and also protects notes that are already stored.
+
+
+The upstream patch also changes a mass-mailer preview. The run did not find this
+second sink, because the record does not name it.
+
+
 ## One engine entry point
 
 The system takes only two inputs: one raw public CVE record and one repository
@@ -346,7 +375,8 @@ The tools use an in-process FastMCP client. No shell, Git, browser, or network t
 
 
 `code.list_files` returns 200 files per page, with line counts. It accepts an
-optional `directory` and `offset`. `code.search` can restrict a search to one `path`.
+optional `directory` and `offset`. `code.search` can restrict a search to one file or
+one directory with `path`.
 Each request states the remaining tool budget. When it reaches zero, the model
 must give its final output with explicit evidence gaps rather than request more reads.
 At zero reads, the provider receives a final-only JSON schema as well.

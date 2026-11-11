@@ -302,10 +302,14 @@ class EvidenceStore:
         size = 0
         corpus = self.lines
         if arguments.path is not None:
-            name = relative_path(arguments.path)
-            if name not in corpus:
-                raise EvidenceError("path_not_in_manifest")
-            corpus = {name: corpus[name]}
+            name = relative_path(arguments.path.rstrip("/"))
+            if name in corpus:
+                corpus = {name: corpus[name]}
+            else:
+                prefix = name + "/"
+                corpus = {key: value for key, value in corpus.items() if key.startswith(prefix)}
+                if not corpus:
+                    raise EvidenceError("path_not_in_manifest")
         for path, lines in corpus.items():
             for number, line in enumerate(lines, 1):
                 if arguments.query in line:
@@ -355,7 +359,7 @@ def build_evidence_server(store: EvidenceStore) -> FastMCP:
 
     @server.tool(name="code.search")
     def search(query: str, limit: int = 30, path: str | None = None) -> ToolResult[SearchResult]:
-        """Search a literal, case-sensitive string in the corpus. No regex or execution."""
+        """Search a literal, case-sensitive string in all files, one file, or one directory."""
         try:
             return ToolResult[SearchResult](
                 data=store.search(SearchArguments(query=query, limit=limit, path=path))

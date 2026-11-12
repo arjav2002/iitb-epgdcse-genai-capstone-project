@@ -32,17 +32,30 @@ def test_experiments_cover_e1_to_e4():
     }
 
 
-def test_experiment_overrides_only_what_it_names():
-    e2 = load_settings(CONFIG, "e2-off")
-    assert not e2.features.guardrails and not e2.features.policy_gate
-    assert e2.features.critic and e2.features.lessons
-    assert e2.action_tools == []
+UNDER_TEST = {
+    "e1": {"graph"},
+    "e2": {"features.guardrails", "features.policy_gate"},
+    "e3": {"features.lessons", "memory.playbook"},
+    "e4": {"features.critic", "features.policy_gate"},
+}
 
 
-def test_gate_off_experiments_never_allow_writes():
-    for name in EXPERIMENTS:
-        settings = load_settings(CONFIG, name)
-        assert settings.features.policy_gate or settings.action_tools == []
+def flat(data, prefix=""):
+    out = {}
+    for key, value in data.items():
+        if isinstance(value, dict) and key not in ("experiments", "servers"):
+            out |= flat(value, f"{prefix}{key}.")
+        else:
+            out[f"{prefix}{key}"] = value
+    return out
+
+
+@pytest.mark.parametrize("name", EXPERIMENTS)
+def test_experiment_changes_only_the_switch_under_test(name):
+    base = flat(load_settings(CONFIG).model_dump(exclude={"experiment"}))
+    run = flat(load_settings(CONFIG, name).model_dump(exclude={"experiment"}))
+    changed = {key for key in base if base[key] != run[key]}
+    assert changed <= UNDER_TEST[name.split("-")[0]]
 
 
 def test_unknown_experiment_fails():

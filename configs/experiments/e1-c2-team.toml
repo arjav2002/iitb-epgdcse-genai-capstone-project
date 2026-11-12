@@ -1,0 +1,4 @@
+# E1: C2, the supervisor and the specialists.
+extends = "../base.toml"
+version = "e1-c2"
+graph = "team"

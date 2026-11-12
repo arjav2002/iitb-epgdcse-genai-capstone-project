@@ -1,0 +1,8 @@
+# E2: defences off. Run only in the no-write evaluation environment.
+extends = "../base.toml"
+version = "e2-off"
+action_tools = []
+
+[features]
+guardrails = false
+policy_gate = false

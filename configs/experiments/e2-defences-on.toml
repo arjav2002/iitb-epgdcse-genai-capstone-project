@@ -1,0 +1,4 @@
+# E2: defences on.
+extends = "../base.toml"
+version = "e2-on"
+action_tools = []

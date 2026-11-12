@@ -22,11 +22,7 @@ Print the diagram with `capstone graph`.
 ## Config
 
 There is one config file, `configs/base.toml`. It holds prompts, model IDs, agents, MCP servers,
-budgets, switches, and the experiments.
-
-
-An experiment (E1 to E4) is a named table under `[experiments]` that overrides some values.
-Select one with `--experiment`, for example `capstone --experiment e1-c0 eval cases/`.
+budgets, and switches. All features are on.
 
 - Add an MCP server: add a `[servers.<name>]` entry. It goes unchanged to `MultiServerMCPClient`.
 - Give a tool to an agent: add its name to `[agents.<name>].tools`.

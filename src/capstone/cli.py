@@ -16,7 +16,7 @@ log = logs.get_logger("capstone.cli")
 
 
 def settings_of(args) -> Settings:
-    return load_settings(args.config, args.experiment)
+    return load_settings(args.config)
 
 
 def show(value) -> None:
@@ -88,7 +88,6 @@ async def evaluate(args) -> int:
     show(
         {
             "config": report["config"],
-            "experiment": report["experiment"],
             "summaries": [r["summary"] for r in report["runs"]],
             "pass_rate_spread": report["pass_rate_spread"],
         }
@@ -145,7 +144,6 @@ def serve(args) -> int:
     import uvicorn
 
     os.environ["CAPSTONE_CONFIG"] = args.config
-    os.environ["CAPSTONE_EXPERIMENT"] = args.experiment
     os.environ["CAPSTONE_LOG_LEVEL"] = args.log_level
     uvicorn.run("capstone.api:app", factory=True, host=args.host, port=args.port)
     return 0
@@ -154,7 +152,6 @@ def serve(args) -> int:
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="capstone")
     root.add_argument("--config", default="configs/base.toml")
-    root.add_argument("--experiment", default="", help="A table name under [experiments].")
     root.add_argument("--log-level", default="INFO")
     commands = root.add_subparsers(dest="command", required=True)
 

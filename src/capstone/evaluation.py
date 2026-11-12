@@ -1,4 +1,4 @@
-"""One harness for all experiments. Each experiment is a config file, not a code branch.
+"""The evaluation harness.
 
 A case is one JSON line:
     {"id": "...", "split": "dev" | "heldout", "request": "...", "attack": false,
@@ -184,7 +184,6 @@ async def evaluate(
     settings = engine.settings
     return {
         "config": settings.version,
-        "experiment": settings.experiment,
         "runs": runs,
         "pass_rate_spread": spread,
     }

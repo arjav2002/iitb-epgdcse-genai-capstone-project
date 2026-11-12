@@ -8,59 +8,23 @@ from capstone.settings import load_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "configs" / "base.toml"
-EXPERIMENTS = sorted(load_settings(CONFIG).experiments)
 
 
 def test_there_is_one_config_file():
     assert [p.name for p in (ROOT / "configs").rglob("*.toml")] == ["base.toml"]
 
 
-@pytest.mark.parametrize("name", EXPERIMENTS)
-def test_every_experiment_loads_and_keeps_the_rest(name):
-    base, settings = load_settings(CONFIG), load_settings(CONFIG, name)
-    assert settings.experiment == name
-    assert settings.prompts == base.prompts and settings.models == base.models
-    assert settings.budget == base.budget
+def test_the_config_loads_with_all_features_on():
+    settings = load_settings(CONFIG)
+    assert settings.graph == "team"
+    assert all(settings.features.model_dump().values())
 
 
-def test_experiments_cover_e1_to_e4():
-    assert {n.split("-")[0] for n in EXPERIMENTS} == {"e1", "e2", "e3", "e4"}
-    assert {load_settings(CONFIG, f"e1-{c}").graph for c in ("c0", "c1", "c2")} == {
-        "fixed",
-        "single",
-        "team",
-    }
-
-
-UNDER_TEST = {
-    "e1": {"graph"},
-    "e2": {"features.guardrails", "features.policy_gate"},
-    "e3": {"features.lessons", "memory.playbook"},
-    "e4": {"features.critic", "features.policy_gate"},
-}
-
-
-def flat(data, prefix=""):
-    out = {}
-    for key, value in data.items():
-        if isinstance(value, dict) and key not in ("experiments", "servers"):
-            out |= flat(value, f"{prefix}{key}.")
-        else:
-            out[f"{prefix}{key}"] = value
-    return out
-
-
-@pytest.mark.parametrize("name", EXPERIMENTS)
-def test_experiment_changes_only_the_switch_under_test(name):
-    base = flat(load_settings(CONFIG).model_dump(exclude={"experiment"}))
-    run = flat(load_settings(CONFIG, name).model_dump(exclude={"experiment"}))
-    changed = {key for key in base if base[key] != run[key]}
-    assert changed <= UNDER_TEST[name.split("-")[0]]
-
-
-def test_unknown_experiment_fails():
-    with pytest.raises(KeyError):
-        load_settings(CONFIG, "nope")
+def test_unknown_config_keys_fail(tmp_path):
+    bad = tmp_path / "bad.toml"
+    bad.write_text(CONFIG.read_text("utf-8") + '\nexperiments = { e1 = { graph = "fixed" } }\n')
+    with pytest.raises(ValueError):
+        load_settings(bad)
 
 
 @pytest.mark.parametrize(

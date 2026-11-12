@@ -1,5 +1,4 @@
-"""One versioned config file holds prompts, model IDs, agents, MCP servers, switches, and
-the experiments. An experiment is a named table of overrides in the same file."""
+"""One versioned config file holds prompts, model IDs, agents, MCP servers, and switches."""
 
 import tomllib
 from pathlib import Path
@@ -69,10 +68,6 @@ class Agent(Strict):
 
 class Settings(Strict):
     version: str
-    experiment: str = ""
-    """The experiment applied by `load_settings`. Empty: the base values."""
-    experiments: dict[str, dict[str, Any]] = {}
-    """Named overrides in the same file, for example E1 to E4. Select one with --experiment."""
     graph: Literal["fixed", "single", "team"] = "team"
     """C0 fixed workflow, C1 single agent, or C2 supervisor and specialists."""
     database: str = "artifacts/capstone.sqlite"
@@ -98,25 +93,5 @@ class Settings(Strict):
     write server can check it again."""
 
 
-def merge(base: dict, override: dict) -> dict:
-    merged = dict(base)
-    for key, value in override.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = merge(merged[key], value)
-        else:
-            merged[key] = value
-    return merged
-
-
-def load_settings(path: Path | str = "configs/base.toml", experiment: str = "") -> Settings:
-    """Load the one config. An experiment applies its named override table on top."""
-    data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    if experiment:
-        experiments = data.get("experiments", {})
-        if experiment not in experiments:
-            raise KeyError(f"unknown experiment {experiment!r}; known: {sorted(experiments)}")
-        override = experiments[experiment]
-        if "experiments" in override:
-            raise ValueError("an experiment cannot define experiments")
-        data = merge(data, override)
-    return Settings.model_validate({**data, "experiment": experiment})
+def load_settings(path: Path | str = "configs/base.toml") -> Settings:
+    return Settings.model_validate(tomllib.loads(Path(path).read_text(encoding="utf-8")))

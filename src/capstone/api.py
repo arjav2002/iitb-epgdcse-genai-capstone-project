@@ -60,10 +60,7 @@ def create_app(engine_factory=None) -> FastAPI:
         logs.configure(os.environ.get("CAPSTONE_LOG_LEVEL", "INFO"))
         factory = engine_factory or (
             lambda: open_engine(
-                load_settings(
-                    os.environ.get("CAPSTONE_CONFIG", "configs/base.toml"),
-                    os.environ.get("CAPSTONE_EXPERIMENT", ""),
-                )
+                load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.toml"))
             )
         )
         async with factory() as engine:

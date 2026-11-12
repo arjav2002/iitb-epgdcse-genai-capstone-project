@@ -3,21 +3,22 @@
 import json
 import os
 import secrets
+import time
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from prometheus_client import make_asgi_app
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from capstone import memory
+from capstone import logs, memory
 from capstone.runtime import Engine, open_engine
 from capstone.settings import load_settings
 
 bearer = HTTPBearer(auto_error=False)
+log = logs.get_logger("capstone.api")
 
 
 def authorize(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]):
@@ -28,6 +29,7 @@ def authorize(credentials: Annotated[HTTPAuthorizationCredentials | None, Depend
         or credentials is None
         or not secrets.compare_digest(credentials.credentials, token)
     ):
+        log.warning("auth_failed", token_configured=bool(token), token_sent=credentials is not None)
         raise HTTPException(401, "invalid or missing bearer token")
 
 
@@ -55,9 +57,13 @@ def create_app(engine_factory=None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        logs.configure(os.environ.get("CAPSTONE_LOG_LEVEL", "INFO"))
         factory = engine_factory or (
             lambda: open_engine(
-                load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.toml"))
+                load_settings(
+                    os.environ.get("CAPSTONE_CONFIG", "configs/base.toml"),
+                    os.environ.get("CAPSTONE_EXPERIMENT", ""),
+                )
             )
         )
         async with factory() as engine:
@@ -65,8 +71,20 @@ def create_app(engine_factory=None) -> FastAPI:
             yield
 
     app = FastAPI(title="capstone", lifespan=lifespan)
-    app.mount("/metrics", make_asgi_app())
     protected = [Depends(authorize)]
+
+    @app.middleware("http")
+    async def log_requests(request: Request, call_next):
+        started = time.monotonic()
+        response = await call_next(request)
+        log.info(
+            "http_request",
+            method=request.method,
+            path=request.url.path,
+            status=response.status_code,
+            seconds=round(time.monotonic() - started, 3),
+        )
+        return response
 
     def engine_of(request: Request) -> Engine:
         return request.app.state.engine

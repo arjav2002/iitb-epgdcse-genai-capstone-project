@@ -1,6 +1,5 @@
-"""One versioned config file holds prompts, model IDs, agents, MCP servers, and switches.
-
-An experiment file names a base file with `extends` and changes only some values."""
+"""One versioned config file holds prompts, model IDs, agents, MCP servers, switches, and
+the experiments. An experiment is a named table of overrides in the same file."""
 
 import tomllib
 from pathlib import Path
@@ -70,6 +69,10 @@ class Agent(Strict):
 
 class Settings(Strict):
     version: str
+    experiment: str = ""
+    """The experiment applied by `load_settings`. Empty: the base values."""
+    experiments: dict[str, dict[str, Any]] = {}
+    """Named overrides in the same file, for example E1 to E4. Select one with --experiment."""
     graph: Literal["fixed", "single", "team"] = "team"
     """C0 fixed workflow, C1 single agent, or C2 supervisor and specialists."""
     database: str = "artifacts/capstone.sqlite"
@@ -105,12 +108,15 @@ def merge(base: dict, override: dict) -> dict:
     return merged
 
 
-def read(path: Path) -> dict:
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
-    if "extends" in data:
-        data = merge(read(path.parent / data.pop("extends")), data)
-    return data
-
-
-def load_settings(path: Path | str = "configs/base.toml") -> Settings:
-    return Settings.model_validate(read(Path(path)))
+def load_settings(path: Path | str = "configs/base.toml", experiment: str = "") -> Settings:
+    """Load the one config. An experiment applies its named override table on top."""
+    data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    if experiment:
+        experiments = data.get("experiments", {})
+        if experiment not in experiments:
+            raise KeyError(f"unknown experiment {experiment!r}; known: {sorted(experiments)}")
+        override = experiments[experiment]
+        if "experiments" in override:
+            raise ValueError("an experiment cannot define experiments")
+        data = merge(data, override)
+    return Settings.model_validate({**data, "experiment": experiment})

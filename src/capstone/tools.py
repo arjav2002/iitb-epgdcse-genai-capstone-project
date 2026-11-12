@@ -2,10 +2,9 @@
 
 Before a call, the hook checks the agent's permission. Write tools are never given to an
 agent; only the action step calls them, after approval. After a call, the hook removes
-secrets, logs the call, and counts it. Call budgets use the built-in limit middleware."""
+secrets, and logs the call. Call budgets use the built-in limit middleware."""
 
 import json
-import logging
 import time
 
 from langchain.agents.middleware import (
@@ -19,10 +18,11 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
-from capstone import guardrails, metrics
+from capstone import guardrails
+from capstone.logs import get_logger
 from capstone.settings import Settings
 
-log = logging.getLogger("capstone.tools")
+log = get_logger("capstone.tools")
 
 
 def is_write(tool: BaseTool) -> bool:
@@ -44,8 +44,7 @@ class ToolHooks(AgentMiddleware):
     async def awrap_tool_call(self, request, handler):
         call, tool = request.tool_call, request.tool
         if tool is not None and (call["name"] not in self.allowed or is_write(tool)):
-            metrics.TOOL_CALLS.labels(call["name"], "denied").inc()
-            log.warning("denied agent=%s tool=%s", self.agent, call["name"])
+            log.warning("tool_denied", agent=self.agent, tool=call["name"])
             return ToolMessage(
                 json.dumps({"data": None, "error": "tool_not_permitted_for_agent"}),
                 tool_call_id=call["id"],
@@ -56,28 +55,34 @@ class ToolHooks(AgentMiddleware):
         result = await handler(request)
         if isinstance(result, ToolMessage) and isinstance(result.content, str):
             result.content = guardrails.scrub(result.content)
-        status = getattr(result, "status", "success")
-        metrics.TOOL_CALLS.labels(call["name"], status).inc()
         log.info(
-            "tool agent=%s tool=%s status=%s seconds=%.3f args=%s",
-            self.agent,
-            call["name"],
-            status,
-            time.monotonic() - started,
-            guardrails.scrub(json.dumps(call["args"], default=str))[:500],
+            "tool_call",
+            agent=self.agent,
+            tool=call["name"],
+            status=getattr(result, "status", "success"),
+            seconds=round(time.monotonic() - started, 3),
+            args=call["args"],
         )
         return result
 
 
 class Usage(AgentMiddleware):
-    """Counts model tokens for the dashboard."""
+    """Logs the tokens of each model call."""
+
+    def __init__(self, agent: str):
+        super().__init__()
+        self.agent = agent
 
     async def aafter_model(self, state, runtime):
         message = state["messages"][-1]
         usage = getattr(message, "usage_metadata", None) or {}
-        model = (getattr(message, "response_metadata", None) or {}).get("model_name", "unknown")
-        for kind in ("input_tokens", "output_tokens"):
-            metrics.TOKENS.labels(model, kind.removesuffix("_tokens")).inc(usage.get(kind, 0))
+        log.info(
+            "model_call",
+            agent=self.agent,
+            model=(getattr(message, "response_metadata", None) or {}).get("model_name"),
+            input_tokens=usage.get("input_tokens", 0),
+            output_tokens=usage.get("output_tokens", 0),
+        )
         return None
 
 
@@ -89,7 +94,7 @@ def agent_tools(tools: list[BaseTool], names: list[str]) -> list[BaseTool]:
 def middleware(settings: Settings, agent: str, tools: list[BaseTool]) -> list[AgentMiddleware]:
     budget = settings.budget
     return [
-        Usage(),
+        Usage(agent),
         ToolHooks(agent, {t.name for t in tools}),
         ModelCallLimitMiddleware(run_limit=budget.model_calls, exit_behavior="end"),
         *[ToolCallLimitMiddleware(tool_name=t.name, run_limit=budget.tool_calls) for t in tools],

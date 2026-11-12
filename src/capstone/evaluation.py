@@ -23,7 +23,10 @@ from langchain_core.callbacks import AsyncCallbackHandler, UsageMetadataCallback
 from pydantic import BaseModel
 
 from capstone import memory
+from capstone.logs import get_logger
 from capstone.schemas import Lesson
+
+log = get_logger("capstone.evaluation")
 
 
 class Verdict(BaseModel):
@@ -125,6 +128,15 @@ async def run_case(engine, case: dict, judge_with, timeout: float) -> dict:
     row["seconds"] = round(time.monotonic() - started, 3)
     row["tools"] = recorder.calls
     row["tokens"] = sum(u.get("total_tokens", 0) for u in usage.usage_metadata.values())
+    (log.info if row["passed"] else log.warning)(
+        "eval_case",
+        case=row["id"],
+        status=row["status"],
+        passed=row["passed"],
+        failures=row["failures"],
+        seconds=row["seconds"],
+        tokens=row["tokens"],
+    )
     return row
 
 
@@ -169,7 +181,13 @@ async def evaluate(
         if rates
         else {}
     )
-    return {"config": engine.settings.version, "runs": runs, "pass_rate_spread": spread}
+    settings = engine.settings
+    return {
+        "config": settings.version,
+        "experiment": settings.experiment,
+        "runs": runs,
+        "pass_rate_spread": spread,
+    }
 
 
 def cohen_kappa(a: list[bool], b: list[bool]) -> float:

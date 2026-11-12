@@ -1,4 +1,0 @@
-# E1: C1, one agent with all the tools and the same budget.
-extends = "../base.toml"
-version = "e1-c1"
-graph = "single"

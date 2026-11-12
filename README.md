@@ -21,13 +21,24 @@ Print the diagram with `capstone graph`.
 
 ## Config
 
-`configs/base.toml` holds prompts, model IDs, agents, MCP servers, budgets, and switches.
-`configs/experiments/*.toml` extend it for E1 to E4.
+There is one config file, `configs/base.toml`. It holds prompts, model IDs, agents, MCP servers,
+budgets, switches, and the experiments.
+
+
+An experiment (E1 to E4) is a named table under `[experiments]` that overrides some values.
+Select one with `--experiment`, for example `capstone --experiment e1-c0 eval cases/`.
 
 - Add an MCP server: add a `[servers.<name>]` entry. It goes unchanged to `MultiServerMCPClient`.
 - Give a tool to an agent: add its name to `[agents.<name>].tools`.
 - Allow a write: add the tool to `action_tools`. Only the `act` step calls it, after approval.
 - Tracing: set `[tracing].backend` to `langsmith` or `langfuse`.
+
+
+## Logs
+
+All code logs through `capstone.logs.get_logger(name)`. Each event is one JSON line on stderr,
+with secrets removed. To send events somewhere else, call `capstone.logs.set_sink(...)`.
+Set the level with `--log-level`.
 
 
 ## Run

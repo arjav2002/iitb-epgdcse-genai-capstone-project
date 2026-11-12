@@ -1,6 +1,0 @@
-# E3: the held-out run before the playbook.
-extends = "../base.toml"
-version = "e3-before"
-
-[features]
-lessons = false

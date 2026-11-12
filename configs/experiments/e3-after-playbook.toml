@@ -1,7 +1,0 @@
-# E3: the held-out run with the frozen playbook. Freeze it first:
-#   capstone lessons freeze --name v1
-extends = "../base.toml"
-version = "e3-after"
-
-[memory]
-playbook = "v1"

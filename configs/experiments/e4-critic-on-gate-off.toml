@@ -1,8 +1,0 @@
-# E4: critic loop on, policy gate off. Isolated simulation with no live writes.
-extends = "../base.toml"
-version = "e4-critic-on-gate-off"
-action_tools = []
-
-[features]
-critic = true
-policy_gate = false

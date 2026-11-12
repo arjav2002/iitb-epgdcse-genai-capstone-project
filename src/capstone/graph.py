@@ -19,16 +19,23 @@ from langchain.agents import create_agent
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, StructuredTool
+from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, RetryPolicy, interrupt
 
-from capstone import guardrails, memory, metrics, policies
+from capstone import guardrails, memory, policies
+from capstone.logs import get_logger
 from capstone.schemas import Action, Critique, Handoff, InputState, Plan, Report, Result, State
 from capstone.settings import Settings
 from capstone.tools import agent_tools, middleware
 
 ACTIONS = ("actions",)
+log = get_logger("capstone.graph")
+
+
+def thread() -> str | None:
+    return get_config().get("configurable", {}).get("thread_id")
 
 
 @dataclass
@@ -96,7 +103,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             return {"status": "running", "guardrail_findings": []}
         findings = await guardrails.check(models.guard, state["request"])
         if [f for f in findings if f != "secret"]:
-            metrics.GUARDRAIL_BLOCKS.labels("input").inc()
+            log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
             return {"status": "blocked", "guardrail_findings": findings}
         return {
             "status": "running",
@@ -120,8 +127,16 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             + section("A tool result contradicted it", state.get("result", {}).get("contradiction"))
         )
         replans = state.get("replans", 0) + (1 if "plan" in state else 0)
+        new_plan = await structured(planner, content)
+        log.info(
+            "plan",
+            thread_id=thread(),
+            replan=replans,
+            steps=len(new_plan["steps"]),
+            lessons=len(lessons),
+        )
         return {
-            "plan": await structured(planner, content),
+            "plan": new_plan,
             "lessons": lessons,
             "replans": replans,
             "rounds": 0,
@@ -149,6 +164,9 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
                 tool = by_name[name]
                 evidence[name] = await tool.ainvoke({settings.fixed.query_argument: request})
             except Exception as error:  # noqa: BLE001 - C0 records the error as evidence
+                log.warning(
+                    "fixed_tool_failed", thread_id=thread(), tool=name, error=type(error).__name__
+                )
                 evidence[name] = {"error": type(error).__name__}
         return evidence
 
@@ -163,6 +181,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         )
         found = await structured(critic, content)
         rounds = state.get("rounds", 0) + (1 if found["objections"] else 0)
+        log.info("critique", thread_id=thread(), objections=len(found["objections"]), round=rounds)
         return {"critique": found, "rounds": rounds}
 
     def after_critique(state: State) -> Literal["work", "policy"]:
@@ -174,6 +193,8 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         if not features.policy_gate:
             return {"violations": []}
         violations = policies.evaluate(rules, dict(state))
+        if violations:
+            log.warning("policy_block", thread_id=thread(), violations=violations)
         return {"violations": violations, **({"status": "blocked"} if violations else {})}
 
     async def guard_output(state: State):
@@ -181,7 +202,9 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         if features.guardrails:
             findings = await guardrails.classify(models.guard, result["answer"])
             if findings:
-                metrics.GUARDRAIL_BLOCKS.labels("output").inc()
+                log.warning(
+                    "guardrail_block", thread_id=thread(), stage="output", findings=findings
+                )
                 return {"status": "blocked", "guardrail_findings": findings}
             result["answer"] = guardrails.scrub(result["answer"])
         return {"result": result, "status": "running" if result.get("action") else "done"}
@@ -199,6 +222,13 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         expected = payload_hash(action)
         decision = interrupt({"action": action, "payload_sha256": expected})
         kind = decision.get("decision") if isinstance(decision, dict) else None
+        log.info(
+            "review",
+            thread_id=thread(),
+            decision=kind,
+            reviewer=decision.get("reviewer") if isinstance(decision, dict) else None,
+            hash_matches=isinstance(decision, dict) and decision.get("payload_sha256") == expected,
+        )
         if kind == "approve" and decision.get("payload_sha256") == expected:
             return Command(goto="act", update={"payload_sha256": expected, "review": decision})
         if kind == "edit":
@@ -213,6 +243,14 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         return Command(goto="review", update={"review": {"decision": "stale_or_invalid"}})
 
     async def act(state: State, runtime: Runtime):
+        update = await write(state, runtime)
+        if update["status"] == "blocked":
+            log.warning("action_blocked", thread_id=thread(), violations=update["violations"])
+        else:
+            log.info("action_done", thread_id=thread(), tool=state["result"]["action"]["tool"])
+        return update
+
+    async def write(state: State, runtime: Runtime):
         action = state["result"]["action"]
         sha = payload_hash(action)
         if not features.policy_gate:

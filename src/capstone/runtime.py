@@ -12,10 +12,13 @@ from langchain_core.tools import BaseTool
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from capstone import metrics, tracing
+from capstone import tracing
 from capstone.graph import Models, build
+from capstone.logs import get_logger
 from capstone.settings import Settings
 from capstone.tools import load_tools
+
+log = get_logger("capstone.runtime")
 
 
 def chat_model(settings: Settings, name: str):
@@ -96,14 +99,26 @@ class Engine:
         else:
             payload = None
         started = time.monotonic()
+        kind = "start" if request is not None else "review" if decision is not None else "resume"
+        log.info("run_start", thread_id=thread_id, kind=kind, config=self.settings.version)
+        failed = None
         try:
             async for update in self.graph.astream(
                 payload, self.config(thread_id, callbacks), stream_mode="updates"
             ):
                 yield jsonable(update)
+        except BaseException as error:
+            failed = type(error).__name__
+            raise
         finally:
-            metrics.RUN_SECONDS.observe(time.monotonic() - started)
-            metrics.RUNS.labels((await self.status(thread_id))["status"]).inc()
+            status = (await self.status(thread_id))["status"]
+            fields = {
+                "thread_id": thread_id,
+                "status": status,
+                "error": failed,
+                "seconds": round(time.monotonic() - started, 3),
+            }
+            (log.error if failed else log.info)("run_end", **fields)
             tracing.flush(self.settings)
 
     async def run(
@@ -139,6 +154,13 @@ async def open_engine(
     async with AsyncExitStack() as stack:
         saver, store = await stack.enter_async_context(persistence(settings.database))
         tools = await load_tools(settings) if tools is None else tools
+        log.info(
+            "engine_open",
+            config=settings.version,
+            graph=settings.graph,
+            servers=sorted(settings.servers),
+            tools=[t.name for t in tools],
+        )
         graph = build(settings, models or default_models(settings), tools).compile(
             checkpointer=saver, store=store
         )

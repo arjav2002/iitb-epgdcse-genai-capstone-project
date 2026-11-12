@@ -1,4 +1,0 @@
-# E1: C0, a fixed workflow with no agent decisions.
-extends = "../base.toml"
-version = "e1-c0"
-graph = "fixed"

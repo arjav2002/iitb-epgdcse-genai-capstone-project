@@ -188,3 +188,40 @@ async def test_resume_after_a_crash_continues_from_the_checkpoint(settings, scri
         outcome = await engine.run("t1")
     assert outcome["status"] == "done"
     assert models.default.seen.count("Plan") == 1
+
+
+async def test_a_run_logs_its_steps_through_the_logger(settings, scripted, local_tools):
+    from capstone import logs
+
+    events = []
+    logs.set_sink(lambda level, name, event, fields: events.append((event, fields)))
+    try:
+        models = scripted(
+            Plan=[PLAN],
+            Result=[
+                {"call": "lookup", "args": {"query": "sk-abcdefghijklmnopqrstuv"}},
+                result(action=ACTION),
+            ],
+            Critique=[NO_OBJECTIONS],
+        )
+        async with open_engine(settings(graph="single"), models, local_tools[0]) as engine:
+            sha = (await awaiting_review(engine))["payload_sha256"]
+            await engine.run("t1", decision={"decision": "approve", "payload_sha256": sha})
+    finally:
+        logs.set_sink(logs.stdlib_sink)
+    names = [e for e, _ in events]
+    for expected in (
+        "engine_open",
+        "run_start",
+        "plan",
+        "model_call",
+        "tool_call",
+        "critique",
+        "review",
+        "action_done",
+        "run_end",
+    ):
+        assert expected in names, expected
+    tool_call = next(f for e, f in events if e == "tool_call")
+    assert tool_call["args"] == {"query": "[REDACTED]"}
+    assert all(f.get("thread_id") == "t1" for e, f in events if e in ("plan", "review"))

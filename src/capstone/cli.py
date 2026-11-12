@@ -3,15 +3,20 @@
 import argparse
 import asyncio
 import json
-import sys
 from pathlib import Path
 from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from capstone import evaluation, memory
+from capstone import evaluation, logs, memory
 from capstone.runtime import chat_model, open_engine
-from capstone.settings import load_settings
+from capstone.settings import Settings, load_settings
+
+log = logs.get_logger("capstone.cli")
+
+
+def settings_of(args) -> Settings:
+    return load_settings(args.config, args.experiment)
 
 
 def show(value) -> None:
@@ -19,7 +24,7 @@ def show(value) -> None:
 
 
 async def run(args) -> int:
-    async with open_engine(load_settings(args.config)) as engine:
+    async with open_engine(settings_of(args)) as engine:
         thread_id = args.thread or uuid4().hex
         async for update in engine.stream(thread_id, args.request):
             show(update)
@@ -33,37 +38,37 @@ async def review(args) -> int:
         decision["payload_sha256"] = args.sha
     if args.payload:
         decision["payload"] = json.loads(Path(args.payload).read_text("utf-8"))
-    async with open_engine(load_settings(args.config)) as engine:
+    async with open_engine(settings_of(args)) as engine:
         if (await engine.status(args.thread))["status"] != "awaiting_review":
-            print("The run is not waiting for a review.", file=sys.stderr)
+            log.error("not_awaiting_review", thread_id=args.thread)
             return 2
         show(await engine.run(args.thread, decision=decision))
     return 0
 
 
 async def resume(args) -> int:
-    async with open_engine(load_settings(args.config)) as engine:
+    async with open_engine(settings_of(args)) as engine:
         show(await engine.run(args.thread))
     return 0
 
 
 async def status(args) -> int:
-    async with open_engine(load_settings(args.config)) as engine:
+    async with open_engine(settings_of(args)) as engine:
         show(await engine.status(args.thread))
     return 0
 
 
 async def graph(args) -> int:
-    async with open_engine(load_settings(args.config), tools=[]) as engine:
+    async with open_engine(settings_of(args), tools=[]) as engine:
         print(engine.graph.get_graph().draw_mermaid())
     return 0
 
 
 async def evaluate(args) -> int:
-    settings = load_settings(args.config)
+    settings = settings_of(args)
     cases = evaluation.load_cases(args.cases, args.split)
     if args.reflect and any(c.get("split") != "dev" for c in cases):
-        print("Reflect only on development cases: use --split dev.", file=sys.stderr)
+        log.error("reflect_needs_dev_split", hint="use --split dev")
         return 2
     judge = (
         evaluation.judge_agent(chat_model(settings, settings.models.judge))
@@ -83,21 +88,22 @@ async def evaluate(args) -> int:
     show(
         {
             "config": report["config"],
+            "experiment": report["experiment"],
             "summaries": [r["summary"] for r in report["runs"]],
             "pass_rate_spread": report["pass_rate_spread"],
         }
     )
     if args.min_pass_rate is not None and not evaluation.gate(report, args.min_pass_rate):
-        print(f"Pass rate is below {args.min_pass_rate}.", file=sys.stderr)
+        log.error("eval_gate_failed", min_pass_rate=args.min_pass_rate)
         return 1
     return 0
 
 
 async def kappa(args) -> int:
     """Labels file: JSON lines with request, answer, rubric, and human (true or false)."""
-    settings = load_settings(args.config)
+    settings = settings_of(args)
     if not settings.models.judge:
-        print("Set models.judge in the config.", file=sys.stderr)
+        log.error("judge_not_configured", hint="set models.judge")
         return 2
     judge = evaluation.judge_agent(chat_model(settings, settings.models.judge))
     rows = [json.loads(x) for x in Path(args.labels).read_text("utf-8").splitlines() if x]
@@ -120,7 +126,7 @@ async def kappa(args) -> int:
 
 
 async def lessons(args) -> int:
-    async with open_engine(load_settings(args.config), tools=[]) as engine:
+    async with open_engine(settings_of(args), tools=[]) as engine:
         store = engine.store
         if args.action == "list":
             show(await memory.listed(store, status=args.status))
@@ -134,8 +140,13 @@ async def lessons(args) -> int:
 
 
 def serve(args) -> int:
+    import os
+
     import uvicorn
 
+    os.environ["CAPSTONE_CONFIG"] = args.config
+    os.environ["CAPSTONE_EXPERIMENT"] = args.experiment
+    os.environ["CAPSTONE_LOG_LEVEL"] = args.log_level
     uvicorn.run("capstone.api:app", factory=True, host=args.host, port=args.port)
     return 0
 
@@ -143,6 +154,8 @@ def serve(args) -> int:
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="capstone")
     root.add_argument("--config", default="configs/base.toml")
+    root.add_argument("--experiment", default="", help="A table name under [experiments].")
+    root.add_argument("--log-level", default="INFO")
     commands = root.add_subparsers(dest="command", required=True)
 
     p = commands.add_parser("run")
@@ -200,6 +213,7 @@ def parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     args = parser().parse_args(argv)
+    logs.configure(args.log_level)
     if args.handler is serve:
         return serve(args)
     return asyncio.run(args.handler(args))

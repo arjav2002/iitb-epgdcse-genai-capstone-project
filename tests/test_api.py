@@ -30,10 +30,9 @@ def events(body: str) -> list[tuple[str, dict]]:
     return found
 
 
-def test_health_and_metrics_are_open(client):
+def test_health_is_open(client):
     http, _ = client
     assert http.get("/health").json() == {"status": "ok"}
-    assert "capstone_runs_total" in http.get("/metrics/").text
 
 
 def test_protected_routes_need_the_token(client):

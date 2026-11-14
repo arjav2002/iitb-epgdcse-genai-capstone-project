@@ -1,70 +1,58 @@
-from contextlib import asynccontextmanager
+"""Routes that LangGraph does not have: review lessons and freeze a playbook.
 
-from fastapi import Depends, FastAPI
-from fastapi.responses import JSONResponse, Response
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+The LangGraph server mounts this app (`langgraph.json` -> `http.app`) and applies
+`capstone.auth` to it. Runs, threads, streaming, reviews (`interrupt` and
+`Command(resume=...)`), and resume come from the LangGraph server itself."""
 
-from capstone.core.config import Settings, load_settings, require_env
-from capstone.core.dependencies import authenticate
-from capstone.core.runtime import create_runtime
-from capstone.core.security import DomainError
-from capstone.modules.deliberation.controllers.cases import router as case_router
-from capstone.modules.knowledge.controllers.passages import router as knowledge_router
-from capstone.modules.memory.controllers.memory import router as memory_router
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException
+from langgraph.config import get_store
+from langgraph.store.base import BaseStore
+from pydantic import BaseModel, Field
+
+from capstone import memory
 
 
-def create_app(settings: Settings | None = None, *, memory: bool = False) -> FastAPI:
-    settings = settings or load_settings()
+def store() -> BaseStore:
+    """The LangGraph server's store. The server makes it available to custom routes."""
+    return get_store()
 
-    @asynccontextmanager
-    async def lifespan(app):
-        require_env("CAPSTONE_API_TOKEN")
-        async with create_runtime(settings, memory=memory) as runtime:
-            app.state.runtime = runtime
-            yield
 
-    app = FastAPI(title="Governed Deliberation Scaffold", lifespan=lifespan)
-    app.include_router(case_router)
-    app.include_router(knowledge_router)
-    app.include_router(memory_router)
+Store = Annotated[BaseStore, Depends(store)]
 
-    @app.exception_handler(DomainError)
-    async def domain_error(request, error):
-        status = 403 if error.code == "ACCESS_DENIED" else 404 if error.code == "NOT_FOUND" else 409
-        return JSONResponse(
-            status_code=status, content={"error": {"code": error.code, "message": str(error)}}
-        )
 
-    @app.get("/health")
-    async def health():
-        return {"status": "ok"}
+class LessonReview(BaseModel):
+    approve: bool
+    reviewer: Annotated[str, Field(min_length=1, max_length=100)]
+    reason: Annotated[str, Field(min_length=1, max_length=2000)]
 
-    @app.get("/metrics")
-    async def metrics(tenant: str = Depends(authenticate)):
-        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
-    @app.get("/api/config")
-    async def configuration(tenant: str = Depends(authenticate)):
-        return {
-            "graph": settings.graph.model_dump(),
-            "roles": [
-                {"name": name, **agent.model_dump()} for name, agent in settings.agents.items()
-            ],
-            "features": settings.features.model_dump(),
-            "contracts": {name: value.model_dump() for name, value in settings.contracts.items()},
-            "roots": list(settings.files.roots),
-            "demo": settings.provider == "mock",
-        }
+app = FastAPI(title="capstone")
 
-    @app.get("/api/tools")
-    async def tool_catalog(tenant: str = Depends(authenticate)):
-        return {
-            name: {
-                "server": spec.server,
-                "mode": spec.mode,
-                "input": spec.schema.model_json_schema(),
-            }
-            for name, spec in app.state.runtime.tools.services.specs.items()
-        }
 
-    return app
+@app.get("/lessons")
+async def lessons(store: Store, status: str | None = None):
+    return await memory.listed(store, status=status)
+
+
+@app.post("/lessons/{key}/review")
+async def review_lesson(key: str, body: LessonReview, store: Store):
+    try:
+        return await memory.review(store, key, body.approve, body.reviewer, body.reason)
+    except KeyError:
+        raise HTTPException(404, "unknown lesson") from None
+
+
+@app.delete("/lessons/{key}")
+async def delete_lesson(key: str, store: Store):
+    await memory.delete(store, key)
+    return {"deleted": key}
+
+
+@app.post("/playbooks/{name}/freeze")
+async def freeze(name: str, store: Store):
+    try:
+        return {"playbook": name, "lessons": await memory.freeze(store, name)}
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None

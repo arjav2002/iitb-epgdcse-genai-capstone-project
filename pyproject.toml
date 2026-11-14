@@ -5,32 +5,34 @@ build-backend = "hatchling.build"
 [project]
 name = "governed-deliberation"
 version = "0.1.0"
-description = "A domain-neutral, configurable governed agent workflow."
+description = "A use-case-neutral, configurable multi-agent engine on LangGraph."
 requires-python = ">=3.13"
 dependencies = [
   "fastapi>=0.115,<1",
-  "uvicorn>=0.34,<1",
   "langgraph>=1,<2",
+  "langgraph-sdk>=0.3.5,<1",
   "langgraph-checkpoint-postgres>=3,<4",
+  "langgraph-checkpoint-sqlite>=3,<4",
+  "langchain>=1.4,<2",
+  "langchain-openrouter>=0.2.9,<1",
   "fastmcp>=3,<4",
+  "mcp>=1.10,<2",
   "langchain-mcp-adapters>=0.2,<1",
   "psycopg[binary,pool]>=3.2,<4",
   "pydantic>=2.11,<3",
-  "httpx>=0.28,<1",
-  "prometheus-client>=0.22,<1",
-  "rank-bm25>=0.2.2,<1",
-  "pypdf>=6,<7",
-  "python-docx>=1.2,<2",
-  "alembic>=1.16,<2",
-  "sqlalchemy>=2,<3",
+  "langsmith>=0.4,<1",
+  "langfuse>=5,<6",
   "python-dotenv>=1,<2",
 ]
 
-[project.optional-dependencies]
-retrieval = ["sentence-transformers>=5,<6"]
-
 [dependency-groups]
-dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12,<1"]
+dev = [
+  "pytest>=8,<10",
+  "pytest-asyncio>=1,<2",
+  "ruff>=0.12,<1",
+  "httpx>=0.28,<1",
+  "langgraph-cli[inmem]>=0.4,<1",
+]
 
 [project.scripts]
 capstone = "capstone.cli:main"

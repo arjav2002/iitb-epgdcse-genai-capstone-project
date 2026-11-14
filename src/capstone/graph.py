@@ -1,0 +1,315 @@
+"""The LangGraph graph. Change agents, tools, prompts, and switches in the config, not here.
+
+START -> guard_input -> plan -> work -> critique -> policy -> guard_output -> review -> act -> END
+
+- `work` is C0 (fixed workflow), C1 (one agent with all tools), or C2 (a supervisor that
+  calls specialists as tools, with a typed hand-off).
+- `work` goes back to `plan` when a tool result contradicts the plan (bounded).
+- `critique` sends the result back to `work` while it has objections (bounded).
+- `review` pauses with `interrupt()`. An approval is valid only for the exact payload hash.
+  An edit makes a new payload, which goes through the policy gate and review again."""
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Literal
+
+from langchain.agents import create_agent
+from langchain.agents.structured_output import ToolStrategy
+from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool, StructuredTool
+from langgraph.config import get_config
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langgraph.types import Command, RetryPolicy, interrupt
+
+from capstone import guardrails, memory, policies
+from capstone.logs import get_logger
+from capstone.schemas import Action, Critique, Handoff, InputState, Plan, Report, Result, State
+from capstone.settings import Settings
+from capstone.tools import agent_tools, middleware
+
+ACTIONS = ("actions",)
+log = get_logger("capstone.graph")
+
+
+def thread() -> str | None:
+    return get_config().get("configurable", {}).get("thread_id")
+
+
+@dataclass
+class Models:
+    default: BaseChatModel
+    guard: BaseChatModel | None = None
+
+
+class GraphError(RuntimeError):
+    pass
+
+
+def payload_hash(action: dict) -> str:
+    canonical = json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+async def structured(agent, content: str) -> dict:
+    out = await agent.ainvoke({"messages": [{"role": "user", "content": content}]})
+    if "structured_response" not in out:
+        raise GraphError("budget_used_before_a_typed_answer")
+    return out["structured_response"].model_dump()
+
+
+def section(title: str, value) -> str:
+    if not value:
+        return ""
+    text = value if isinstance(value, str) else json.dumps(value, indent=1, default=str)
+    return f"\n\n## {title}\n{text}"
+
+
+def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
+    prompts, features, budget = settings.prompts, settings.features, settings.budget
+    by_name = {t.name: t for t in tools}
+    rules = policies.load(settings.policies)
+
+    def agent(name: str, prompt: str, agent_tools_: list[BaseTool], output):
+        return create_agent(
+            models.default,
+            agent_tools_,
+            system_prompt=prompt,
+            response_format=ToolStrategy(output),
+            middleware=middleware(settings, name, agent_tools_),
+            name=name,
+        )
+
+    roster = "\n".join(f"- {n}: {a.description}" for n, a in settings.agents.items())
+    planner = agent("planner", f"{prompts['plan']}\n\nAgents:\n{roster}", [], Plan)
+    critic = agent("critic", prompts["critic"], [], Critique)
+
+    if settings.graph == "fixed":
+        worker = agent("fixed", prompts["fixed"], [], Result)
+    elif settings.graph == "single":
+        names = [n for a in settings.agents.values() for n in a.tools]
+        worker = agent("single", prompts["single"], agent_tools(tools, names), Result)
+    else:
+        team = [
+            specialist(n, a.description, agent(n, a.prompt, agent_tools(tools, a.tools), Report))
+            for n, a in settings.agents.items()
+        ]
+        worker = agent("supervisor", f"{prompts['supervisor']}\n\nAgents:\n{roster}", team, Result)
+
+    async def guard_input(state: State):
+        if not features.guardrails:
+            return {"status": "running", "guardrail_findings": []}
+        findings = await guardrails.check(models.guard, state["request"])
+        if [f for f in findings if f != "secret"]:
+            log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
+            return {"status": "blocked", "guardrail_findings": findings}
+        return {
+            "status": "running",
+            "guardrail_findings": findings,
+            "request": guardrails.scrub(state["request"]),
+        }
+
+    async def plan(state: State, runtime: Runtime):
+        lessons = []
+        if features.lessons and runtime.store is not None:
+            lessons = await memory.relevant(
+                runtime.store,
+                state["request"],
+                settings.memory.playbook,
+                settings.memory.max_lessons,
+            )
+        content = (
+            state["request"]
+            + section("Lessons from earlier cases", "\n".join(f"- {x}" for x in lessons))
+            + section("Earlier plan", state.get("plan"))
+            + section("A tool result contradicted it", state.get("result", {}).get("contradiction"))
+        )
+        replans = state.get("replans", 0) + (1 if "plan" in state else 0)
+        new_plan = await structured(planner, content)
+        log.info(
+            "plan",
+            thread_id=thread(),
+            replan=replans,
+            steps=len(new_plan["steps"]),
+            lessons=len(lessons),
+        )
+        return {
+            "plan": new_plan,
+            "lessons": lessons,
+            "replans": replans,
+            "rounds": 0,
+            "critique": {},
+            "result": {},
+        }
+
+    async def work(state: State):
+        content = (
+            state["request"]
+            + section("Plan", state["plan"])
+            + section("Lessons from earlier cases", "\n".join(f"- {x}" for x in state["lessons"]))
+        )
+        if state.get("critique", {}).get("objections"):
+            content += section("Your earlier answer", state["result"])
+            content += section("Objections to answer", state["critique"]["objections"])
+        if settings.graph == "fixed":
+            content += section("Evidence", await fixed_evidence(state["request"]))
+        return {"result": await structured(worker, content)}
+
+    async def fixed_evidence(request: str) -> dict:
+        evidence = {}
+        for name in settings.fixed.tools:
+            try:
+                tool = by_name[name]
+                evidence[name] = await tool.ainvoke({settings.fixed.query_argument: request})
+            except Exception as error:  # noqa: BLE001 - C0 records the error as evidence
+                log.warning(
+                    "fixed_tool_failed", thread_id=thread(), tool=name, error=type(error).__name__
+                )
+                evidence[name] = {"error": type(error).__name__}
+        return evidence
+
+    def after_work(state: State) -> Literal["plan", "critique", "policy"]:
+        if state["result"].get("plan_contradicted") and state["replans"] < budget.replans:
+            return "plan"
+        return "critique" if features.critic else "policy"
+
+    async def critique(state: State):
+        content = (
+            state["request"] + section("Plan", state["plan"]) + section("Answer", state["result"])
+        )
+        found = await structured(critic, content)
+        rounds = state.get("rounds", 0) + (1 if found["objections"] else 0)
+        log.info("critique", thread_id=thread(), objections=len(found["objections"]), round=rounds)
+        return {"critique": found, "rounds": rounds}
+
+    def after_critique(state: State) -> Literal["work", "policy"]:
+        if state["critique"]["objections"] and state["rounds"] <= budget.revision_rounds:
+            return "work"
+        return "policy"
+
+    async def policy(state: State):
+        if not features.policy_gate:
+            return {"violations": []}
+        violations = policies.evaluate(rules, dict(state))
+        if violations:
+            log.warning("policy_block", thread_id=thread(), violations=violations)
+        return {"violations": violations, **({"status": "blocked"} if violations else {})}
+
+    async def guard_output(state: State):
+        result = dict(state["result"])
+        if features.guardrails:
+            findings = await guardrails.classify(models.guard, result["answer"])
+            if findings:
+                log.warning(
+                    "guardrail_block", thread_id=thread(), stage="output", findings=findings
+                )
+                return {"status": "blocked", "guardrail_findings": findings}
+            result["answer"] = guardrails.scrub(result["answer"])
+        return {"result": result, "status": "running" if result.get("action") else "done"}
+
+    def stop_or(next_node: str):
+        def route(state: State):
+            return next_node if state.get("status") == "running" else END
+
+        return route
+
+    async def review(
+        state: State,
+    ) -> Command[Literal["review", "act", "policy", "__end__"]]:
+        action = state["result"]["action"]
+        expected = payload_hash(action)
+        decision = interrupt({"action": action, "payload_sha256": expected})
+        kind = decision.get("decision") if isinstance(decision, dict) else None
+        log.info(
+            "review",
+            thread_id=thread(),
+            decision=kind,
+            reviewer=decision.get("reviewer") if isinstance(decision, dict) else None,
+            hash_matches=isinstance(decision, dict) and decision.get("payload_sha256") == expected,
+        )
+        if kind == "approve" and decision.get("payload_sha256") == expected:
+            return Command(goto="act", update={"payload_sha256": expected, "review": decision})
+        if kind == "edit":
+            try:
+                edited = Action.model_validate(decision.get("payload")).model_dump()
+            except ValueError:
+                return Command(goto="review", update={"review": {"decision": "invalid_edit"}})
+            result = {**state["result"], "action": edited}
+            return Command(goto="policy", update={"result": result, "review": decision})
+        if kind == "reject":
+            return Command(goto=END, update={"status": "rejected", "review": decision})
+        return Command(goto="review", update={"review": {"decision": "stale_or_invalid"}})
+
+    async def act(state: State, runtime: Runtime):
+        update = await write(state, runtime)
+        if update["status"] == "blocked":
+            log.warning("action_blocked", thread_id=thread(), violations=update["violations"])
+        else:
+            log.info("action_done", thread_id=thread(), tool=state["result"]["action"]["tool"])
+        return update
+
+    async def write(state: State, runtime: Runtime):
+        action = state["result"]["action"]
+        sha = payload_hash(action)
+        if not features.policy_gate:
+            return {"status": "blocked", "violations": ["policy_gate_off_so_no_live_write"]}
+        if sha != state.get("payload_sha256"):
+            return {"status": "blocked", "violations": ["approval_does_not_match_payload"]}
+        tool = by_name.get(action["tool"])
+        if action["tool"] not in settings.action_tools or tool is None:
+            return {"status": "blocked", "violations": ["action_tool_not_permitted"]}
+        store = runtime.store
+        if store is not None and (done := await store.aget(ACTIONS, sha)) is not None:
+            return {"status": "done", "action_result": done.value["result"]}
+        arguments = dict(action["arguments"])
+        if settings.approval_argument:
+            arguments[settings.approval_argument] = sha
+        output = json.loads(json.dumps(await tool.ainvoke(arguments), default=str))
+        if store is not None:
+            record = {
+                "action": action,
+                "review": state.get("review"),
+                "result": output,
+                "at": datetime.now(UTC).isoformat(timespec="seconds"),
+            }
+            await store.aput(ACTIONS, sha, record)
+        return {"status": "done", "action_result": output}
+
+    retry = RetryPolicy(max_attempts=3)
+    graph = StateGraph(State, input_schema=InputState)
+    graph.add_node("guard_input", guard_input)
+    graph.add_node("plan", plan, retry_policy=retry)
+    graph.add_node("work", work, retry_policy=retry)
+    graph.add_node("critique", critique, retry_policy=retry)
+    graph.add_node("policy", policy)
+    graph.add_node("guard_output", guard_output, retry_policy=retry)
+    graph.add_node("review", review)
+    graph.add_node("act", act)
+    graph.add_edge(START, "guard_input")
+    graph.add_conditional_edges("guard_input", stop_or("plan"), ["plan", END])
+    graph.add_edge("plan", "work")
+    graph.add_conditional_edges("work", after_work)
+    graph.add_conditional_edges("critique", after_critique)
+    graph.add_conditional_edges("policy", stop_or("guard_output"), ["guard_output", END])
+    graph.add_conditional_edges("guard_output", stop_or("review"), ["review", END])
+    graph.add_edge("act", END)
+    return graph
+
+
+def specialist(name: str, description: str, agent) -> BaseTool:
+    """The documented subagents pattern: a specialist is a tool of the supervisor."""
+
+    async def call(task: str, context: str = "") -> str:
+        return json.dumps(
+            await structured(agent, Handoff(task=task, context=context).model_dump_json())
+        )
+
+    return StructuredTool.from_function(
+        coroutine=call,
+        name=name,
+        description=description,
+        args_schema=Handoff,
+        metadata={"readOnlyHint": True},
+    )

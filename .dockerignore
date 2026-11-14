@@ -1,0 +1,7 @@
+# Allowlist: only these paths enter the build context. Secrets, artifacts, and cases stay out.
+*
+!pyproject.toml
+!src/
+!configs/
+**/__pycache__
+**/*.py[cod]

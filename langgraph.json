@@ -1,8 +1,16 @@
 {
   "$schema": "https://langgra.ph/schema.json",
+  "python_version": "3.13",
   "dependencies": ["."],
   "graphs": {
     "capstone": "capstone.server:graph"
+  },
+  "http": {
+    "app": "capstone.api:app",
+    "enable_custom_route_auth": true
+  },
+  "auth": {
+    "path": "capstone.auth:auth"
   },
   "env": ".env"
 }

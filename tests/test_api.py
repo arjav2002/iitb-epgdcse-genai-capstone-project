@@ -1,69 +1,49 @@
-import json
-
 import pytest
-from conftest import ACTION, PLAN, result
 from fastapi.testclient import TestClient
+from langgraph.store.memory import InMemoryStore
+from langgraph_sdk import Auth
 
-from capstone.api import create_app
-from capstone.runtime import open_engine
-
-AUTH = {"Authorization": "Bearer test-token"}
+from capstone import memory
+from capstone.api import app, store
+from capstone.auth import authenticate
+from capstone.schemas import Lesson
 
 
 @pytest.fixture
-def client(settings, scripted, local_tools, monkeypatch):
+def client():
+    memory_store = InMemoryStore()
+    app.dependency_overrides[store] = lambda: memory_store
+    with TestClient(app) as http:
+        yield http, memory_store
+    app.dependency_overrides.clear()
+
+
+async def test_token_is_checked(monkeypatch):
     monkeypatch.setenv("CAPSTONE_API_TOKEN", "test-token")
-    models = scripted(Plan=[PLAN], Result=[result(action=ACTION)])
-    config = settings(graph="single", features={"critic": False})
-    app = create_app(lambda: open_engine(config, models, local_tools[0]))
-    with TestClient(app) as client:
-        yield client, local_tools[1]
+    assert (await authenticate("Bearer test-token"))["identity"] == "operator"
+    for header in (None, "", "Bearer wrong", "Basic test-token", "Bearer t\u00e9st"):
+        with pytest.raises(Auth.exceptions.HTTPException):
+            await authenticate(header)
 
 
-def events(body: str) -> list[tuple[str, dict]]:
-    found, name = [], None
-    for line in body.splitlines():
-        if line.startswith("event:"):
-            name = line.split(":", 1)[1].strip()
-        elif line.startswith("data:"):
-            found.append((name, json.loads(line.split(":", 1)[1])))
-    return found
+async def test_no_token_configured_fails_closed(monkeypatch):
+    monkeypatch.delenv("CAPSTONE_API_TOKEN", raising=False)
+    with pytest.raises(Auth.exceptions.HTTPException):
+        await authenticate("Bearer anything")
 
 
-def test_health_is_open(client):
-    http, _ = client
-    assert http.get("/health").json() == {"status": "ok"}
+async def test_review_freeze_and_delete_lessons(client):
+    http, memory_store = client
+    lesson = Lesson(text="Cite sources.", applies_when=["cite"])
+    key = await memory.propose(memory_store, lesson, source="dev-1")
+    assert http.get("/lessons", params={"status": "pending"}).json()[key]["text"] == "Cite sources."
 
+    review = {"approve": True, "reviewer": "lead", "reason": "Helps."}
+    assert http.post(f"/lessons/{key}/review", json=review).json()["status"] == "approved"
+    assert http.post("/lessons/nope/review", json=review).status_code == 404
 
-def test_protected_routes_need_the_token(client):
-    http, _ = client
-    assert http.post("/runs", json={"request": "x"}).status_code == 401
-    bad = {"Authorization": "Bearer wrong"}
-    assert http.post("/runs", json={"request": "x"}, headers=bad).status_code == 401
+    assert http.post("/playbooks/v1/freeze").json() == {"playbook": "v1", "lessons": 1}
+    assert http.post("/playbooks/v1/freeze").status_code == 409
 
-
-def test_no_token_configured_fails_closed(client, monkeypatch):
-    http, _ = client
-    monkeypatch.delenv("CAPSTONE_API_TOKEN")
-    assert http.post("/runs", json={"request": "x"}, headers=AUTH).status_code == 401
-
-
-def test_stream_then_review_then_write(client):
-    http, written = client
-    response = http.post("/runs", json={"request": "Record it.", "thread_id": "a1"}, headers=AUTH)
-    stream = events(response.text)
-    assert stream[0] == ("thread", {"thread_id": "a1"})
-    assert ("update", "plan") in [(n, next(iter(d))) for n, d in stream if n == "update"]
-    final = stream[-1][1]
-    assert final["status"] == "awaiting_review"
-    sha = final["review"][0]["payload_sha256"]
-
-    decision = {"decision": "approve", "payload_sha256": sha, "reviewer": "lead"}
-    done = http.post("/runs/a1/review", json=decision, headers=AUTH).json()
-    assert done["status"] == "done" and written[0]["approval"] == sha
-    assert http.post("/runs/a1/review", json=decision, headers=AUTH).status_code == 409
-
-
-def test_unknown_thread_is_404(client):
-    http, _ = client
-    assert http.get("/runs/nope", headers=AUTH).status_code == 404
+    assert http.delete(f"/lessons/{key}").json() == {"deleted": key}
+    assert http.get("/lessons").json() == {}

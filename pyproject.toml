@@ -27,7 +27,13 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8,<10", "pytest-asyncio>=1,<2", "ruff>=0.12,<1", "httpx>=0.28,<1"]
+dev = [
+  "pytest>=8,<10",
+  "pytest-asyncio>=1,<2",
+  "ruff>=0.12,<1",
+  "httpx>=0.28,<1",
+  "langgraph-cli[inmem]>=0.4,<1",
+]
 
 [project.scripts]
 capstone = "capstone.cli:main"

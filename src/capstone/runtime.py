@@ -26,7 +26,7 @@ def chat_model(settings: Settings, name: str):
         name,
         model_provider="openrouter",
         max_tokens=settings.models.max_tokens,
-        timeout=settings.models.timeout,
+        timeout=settings.models.timeout * 1000,  # langchain-openrouter takes milliseconds
         temperature=0,
     )
 

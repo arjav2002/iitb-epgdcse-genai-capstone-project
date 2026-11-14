@@ -19,6 +19,7 @@ class Models(Strict):
     """A safety classifier, for example Llama Guard. Empty: no classifier."""
     max_tokens: int = 4000
     timeout: int = 90
+    """Seconds for one model request."""
 
 
 class Budget(Strict):

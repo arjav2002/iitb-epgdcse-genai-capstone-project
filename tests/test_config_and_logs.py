@@ -77,3 +77,26 @@ def test_default_sink_writes_json(caplog):
     with caplog.at_level(logging.INFO, logger="capstone.test"):
         logs.get_logger("capstone.test").info("hello", n=2)
     assert '"event": "hello"' in caplog.text and '"n": 2' in caplog.text
+
+
+def test_model_timeout_is_sent_in_milliseconds(settings, monkeypatch):
+    from capstone.runtime import chat_model
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    model = chat_model(settings(), "some/model")
+    assert model.request_timeout == settings().models.timeout * 1000
+
+
+async def test_langgraph_server_factory_builds_the_same_graph(monkeypatch):
+    from types import SimpleNamespace
+
+    from capstone.server import graph
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    monkeypatch.setenv("CAPSTONE_CONFIG", str(CONFIG))
+    async with graph(SimpleNamespace(execution_runtime=None)) as compiled:
+        nodes = set(compiled.get_graph().nodes)
+    assert {"guard_input", "plan", "work", "critique", "review", "act"} <= nodes
+    assert compiled.checkpointer is None
+    langgraph = (ROOT / "langgraph.json").read_text("utf-8")
+    assert '"capstone.server:graph"' in langgraph

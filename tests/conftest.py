@@ -1,69 +1,116 @@
+import json
+import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.tools import StructuredTool
+from pydantic import Field
 
-from capstone.core.config import Rule, load_settings
-from capstone.core.runtime import create_runtime
-from capstone.modules.deliberation.models.decision import CaseRecord, DecisionRequest, Option
-from capstone.modules.knowledge.models.passage import Passage
+from capstone.graph import Models
+from capstone.settings import Settings, load_settings
 
-
-@pytest.fixture(autouse=True)
-def environment(monkeypatch):
-    monkeypatch.chdir(Path(__file__).resolve().parents[1])
-    monkeypatch.setenv("CAPSTONE_APPROVAL_SECRET", "test-signing-secret-" * 4)
-    monkeypatch.setenv("CAPSTONE_API_TOKEN", "test-api-token")
-    monkeypatch.setenv("CAPSTONE_READ_TOKEN", "test-read-token")
-    monkeypatch.setenv("CAPSTONE_ACTION_TOKEN", "test-action-token")
-    monkeypatch.setenv("CAPSTONE_TENANT_ID", "local")
+ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture
-def settings():
-    config = load_settings()
-    config.transport = "inprocess"
-    config.rules = [Rule(id="ready", path="facts.ready", op="eq", expected=True)]
-    return config
+class ScriptedModel(BaseChatModel):
+    """A fake chat model. Each agent binds one typed output tool, for example `Plan`.
+
+    `script[output]` is a queue of replies for the agents with that output. A reply is either
+    the output's arguments, `{"call": tool, "args": {...}}` for a tool call, or an exception."""
+
+    script: dict[str, list[Any]] = Field(default_factory=dict)
+    bound: list[str] = Field(default_factory=list)
+    seen: list[str] = Field(default_factory=list)
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def bind_tools(self, tools, **kwargs):
+        names = [getattr(t, "name", None) or t.get("name") or t["function"]["name"] for t in tools]
+        return self.model_copy(update={"bound": names})
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
+        output = next((n for n in self.bound if n in self.script), None)
+        if output is None:
+            raise AssertionError(f"no script for tools {self.bound}")
+        self.seen.append(output)
+        reply = self.script[output].pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        name, args = (reply["call"], reply["args"]) if "call" in reply else (output, reply)
+        call = {"name": name, "args": args, "id": f"call-{len(self.seen)}", "type": "tool_call"}
+        message = AIMessage(content="", tool_calls=[call])
+        return ChatResult(generations=[ChatGeneration(message=message)])
 
 
-def make_case(case_id="case", tenant="local"):
-    return CaseRecord(
-        id=case_id,
-        tenant_id=tenant,
-        request=DecisionRequest(
-            question="Review the wiring example.",
-            options=[
-                Option(id="one", title="One", facts={"ready": True}),
-                Option(id="two", title="Two", facts={"ready": False}),
-            ],
-            tags={"scope": "wiring"},
-        ),
-    )
+PLAN = {"steps": ["researcher: find evidence"], "assumptions": []}
+REPORT = {"findings": ["evidence found"], "citations": ["p1"], "gaps": []}
+NO_OBJECTIONS = {"objections": []}
+ACTION = {"tool": "record", "arguments": {"title": "Decision one"}}
 
 
-async def seed(runtime, case_id="case", tenant="local", evidence=True):
-    await runtime.repository.save_case(make_case(case_id, tenant))
-    if evidence:
-        embedder = runtime.tools.services.retriever.embedder
-        text = "This wiring example supplies evidence for a test, not a real decision."
-        await runtime.repository.put_passages(
-            [
-                Passage(
-                    id="passage",
-                    tenant_id=tenant,
-                    source="test",
-                    date="2026-01-01",
-                    version="1",
-                    text=text,
-                    embedding=await embedder.embed(text),
-                    embedding_model=embedder.model_id,
-                ),
-            ]
-        )
+def result(answer="The answer.", citations=("p1",), action=None, **extra):
+    return {"answer": answer, "citations": list(citations), "action": action, **extra}
 
 
 @pytest.fixture
-async def runtime(settings):
-    async with create_runtime(settings, memory=True) as value:
-        await seed(value)
-        yield value
+def settings(tmp_path):
+    def make(**changes):
+        data = load_settings(ROOT / "configs" / "base.toml").model_dump()
+        data["database"] = str(tmp_path / "test.sqlite")
+        data["agents"]["researcher"]["tools"] = ["lookup"]
+        data["action_tools"] = ["record"]
+        data["approval_argument"] = "approval"
+        for key, value in changes.items():
+            if isinstance(value, dict) and isinstance(data.get(key), dict):
+                data[key] = {**data[key], **value}
+            else:
+                data[key] = value
+        return Settings.model_validate(data)
+
+    return make
+
+
+@pytest.fixture
+def local_tools():
+    """In-process copies of the example tools, with the same MCP annotations."""
+    written: list[dict] = []
+
+    def lookup(query: str) -> str:
+        """Find passages for a query."""
+        return json.dumps({"data": [{"id": "p1", "text": f"About {query}"}], "error": None})
+
+    def record(title: str, approval: str = "") -> str:
+        """Save a decision record."""
+        written.append({"title": title, "approval": approval})
+        return json.dumps({"data": {"saved": title}, "error": None})
+
+    tools = [
+        StructuredTool.from_function(lookup, metadata={"readOnlyHint": True}),
+        StructuredTool.from_function(record, metadata={"readOnlyHint": False}),
+    ]
+    return tools, written
+
+
+@pytest.fixture
+def scripted():
+    def make(**script):
+        return Models(default=ScriptedModel(script={k: list(v) for k, v in script.items()}))
+
+    return make
+
+
+@pytest.fixture
+def example_server():
+    return {
+        "example": {
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": [str(ROOT / "tests" / "example_server.py")],
+        }
+    }

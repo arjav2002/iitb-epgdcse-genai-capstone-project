@@ -1,4 +1,4 @@
-"""Command line: run, review, resume, evaluate, manage lessons, draw the graph, and serve."""
+"""Command line: run, review, resume, evaluate, manage lessons, and draw the graph."""
 
 import argparse
 import asyncio
@@ -138,17 +138,6 @@ async def lessons(args) -> int:
     return 0
 
 
-def serve(args) -> int:
-    import os
-
-    import uvicorn
-
-    os.environ["CAPSTONE_CONFIG"] = args.config
-    os.environ["CAPSTONE_LOG_LEVEL"] = args.log_level
-    uvicorn.run("capstone.api:app", factory=True, host=args.host, port=args.port)
-    return 0
-
-
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="capstone")
     root.add_argument("--config", default="configs/base.toml")
@@ -199,11 +188,6 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--reason", default="")
     p.add_argument("--name", help="Playbook name for freeze.")
     p.set_defaults(handler=lessons)
-
-    p = commands.add_parser("serve")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8000)
-    p.set_defaults(handler=serve)
     return root
 
 
@@ -211,8 +195,6 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     args = parser().parse_args(argv)
     logs.configure(args.log_level)
-    if args.handler is serve:
-        return serve(args)
     return asyncio.run(args.handler(args))
 
 

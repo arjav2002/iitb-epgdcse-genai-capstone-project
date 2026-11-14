@@ -41,32 +41,44 @@ Set the level with `--log-level`.
 
 | Way to start | Command | Code |
 |---|---|---|
+| HTTP API and Studio | `langgraph dev` (development), `langgraph build` (image) | `langgraph.json` |
 | CLI | `capstone <command>` | `pyproject.toml` `[project.scripts]` -> `capstone.cli:main` |
-| HTTP API | `capstone serve` | `capstone.api:app` (FastAPI, SSE). The Docker image runs this. |
-| LangGraph server and Studio | `langgraph dev` | `langgraph.json` -> `capstone.server:graph` |
 
 
-The CLI and the API do these steps:
+**The API is the LangGraph server.** `langgraph.json` sets these parts:
+- `graphs`: `capstone.server:graph` builds the graph. The server supplies the checkpointer
+  and the store. It loads the MCP tools only for a run.
+- `http.app`: `capstone.api:app` adds only the routes that LangGraph does not have:
+  `/lessons`, `/lessons/{key}/review`, `DELETE /lessons/{key}`, and `/playbooks/{name}/freeze`.
+- `auth`: `capstone.auth:auth` checks `Authorization: Bearer <CAPSTONE_API_TOKEN>` on all routes.
+  Without the token, every request is refused. Studio still works in `langgraph dev`.
+
+
+The LangGraph server gives the run routes: threads, runs, streaming, and resume.
+To answer a review, resume the thread with `Command(resume={"decision": ..., "payload_sha256": ...})`.
+
+
+The CLI runs the graph in the same process:
 `load_settings()` -> `runtime.open_engine()` -> `graph.build()` -> `Engine.stream()` or `Engine.run()`.
 
 `open_engine()` opens the SQLite or Postgres checkpointer and store, and it loads the MCP tools.
 
 
-`langgraph dev` calls `capstone.server:graph`, which builds the same graph. The LangGraph server
-supplies the checkpointer and the store. The server loads the MCP tools only for a run.
-
-
 ## Run
 
-The model key is `OPENROUTER_API_KEY`. Put it in `.env` (git-ignored) or in the environment.
+Put `OPENROUTER_API_KEY` and `CAPSTONE_API_TOKEN` in `.env` (git-ignored) or in the environment.
 
 ```
 uv sync
+uv run langgraph dev             # API and Studio on port 2024
 uv run capstone run "your request"
 uv run capstone review <thread> approve --sha <payload_sha256> --reviewer you
 uv run capstone resume <thread>
 uv run capstone eval cases/ --split dev --min-pass-rate 0.8
-uv run capstone serve            # API; set CAPSTONE_API_TOKEN
-uv run langgraph dev             # LangGraph server and Studio on port 2024
 uv run pytest -q
 ```
+
+
+To build the server image, run `langgraph build -t capstone`. In production, the LangGraph
+server needs Postgres, Redis, and a LangSmith API key or license key. See the LangGraph
+self-hosting docs.

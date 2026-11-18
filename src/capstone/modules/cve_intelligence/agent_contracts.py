@@ -1,4 +1,3 @@
-
 from dataclasses import dataclass
 
 
@@ -15,7 +14,6 @@ class AgentContract:
 
 
 AGENT_CONTRACTS: dict[str, AgentContract] = {
-
     "proposer": AgentContract(
         name="CVE Proposer",
         purpose="Analyze the vulnerability and propose an initial remediation strategy.",
@@ -44,7 +42,6 @@ AGENT_CONTRACTS: dict[str, AgentContract] = {
             "Do not execute remediation actions.",
         ),
     ),
-
     "threat_intel": AgentContract(
         name="Threat Intelligence Specialist",
         purpose="Evaluate the external threat and exploit intelligence associated with a CVE.",
@@ -72,7 +69,6 @@ AGENT_CONTRACTS: dict[str, AgentContract] = {
             "Do not treat CVSS as the only measure of risk.",
         ),
     ),
-
     "infra_sre": AgentContract(
         name="Infrastructure and SRE Specialist",
         purpose="Evaluate technical exposure and remediation feasibility.",
@@ -101,7 +97,6 @@ AGENT_CONTRACTS: dict[str, AgentContract] = {
             "Identify missing technical evidence explicitly.",
         ),
     ),
-
     "business_owner": AgentContract(
         name="Business and Asset Owner Specialist",
         purpose="Evaluate the business impact of vulnerability remediation.",
@@ -130,7 +125,6 @@ AGENT_CONTRACTS: dict[str, AgentContract] = {
             "Highlight missing ownership information.",
         ),
     ),
-
     "compliance": AgentContract(
         name="Compliance Specialist",
         purpose="Evaluate regulatory and organizational security obligations.",
@@ -159,7 +153,6 @@ AGENT_CONTRACTS: dict[str, AgentContract] = {
             "Escalate mandatory obligations rather than treating them as optional.",
         ),
     ),
-
     "critic": AgentContract(
         name="CVE Critic",
         purpose="Independently challenge the proposed remediation strategy.",
@@ -188,7 +181,6 @@ AGENT_CONTRACTS: dict[str, AgentContract] = {
             "Do not approve or execute remediation.",
         ),
     ),
-
     "decider": AgentContract(
         name="CVE Decider",
         purpose="Evaluate all assessments and determine the final remediation recommendation.",

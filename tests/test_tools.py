@@ -163,7 +163,7 @@ def test_calculator_uses_decimal_and_units():
 
 
 def test_model_prompt_preserves_json_examples():
-    text = Path("prompts") / "agent.txt"
+    text = Path("prompts") / "agent.md"
     prompt = text.read_text().replace("{role}", "critic").replace("{task}", "Review.")
     assert json.loads(prompt.split("Missing support: ")[1].splitlines()[0])["evidence_gap"]
 

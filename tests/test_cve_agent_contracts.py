@@ -1,4 +1,3 @@
-
 from capstone.modules.cve_intelligence.agent_contracts import (
     AGENT_CONTRACTS,
     get_agent_contract,

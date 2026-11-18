@@ -19,7 +19,7 @@ class Features(StrictModel):
 class AgentConfig(StrictModel):
     model: str
     tools: list[str] = Field(default_factory=list)
-    prompt: str = str(Path("prompts") / "agent.txt")
+    prompt: str = str(Path("prompts") / "agent.md")
     task: str
     temperature: float = Field(default=0, ge=0, le=2)
     max_output_tokens: int = Field(default=1600, ge=128, le=8192)

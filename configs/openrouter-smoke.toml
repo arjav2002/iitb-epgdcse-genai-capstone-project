@@ -1,0 +1,33 @@
+# Explicit live-model sample. It never connects to the application database.
+extends = "default.toml"
+provider = "openai"
+transport = "inprocess"
+output_format = "json_object"
+reasoning_enabled = false
+request_timeout = 60
+max_rounds = 1
+
+# All evidence is supplied by the single wiring fixture. No domain records are needed.
+[agents.proposer]
+model = "nvidia/nemotron-3.5-lightning:free"
+tools = []
+
+[agents.evidence]
+model = "nvidia/nemotron-3.5-lightning:free"
+tools = []
+
+[agents.risk]
+model = "nvidia/nemotron-3.5-lightning:free"
+tools = []
+
+[agents.feasibility]
+model = "nvidia/nemotron-3.5-lightning:free"
+tools = []
+
+[agents.critic]
+model = "nvidia/nemotron-3.5-lightning:free"
+tools = []
+
+[agents.decider]
+model = "nvidia/nemotron-3.5-lightning:free"
+tools = []

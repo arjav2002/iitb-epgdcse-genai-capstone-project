@@ -1,0 +1,16 @@
+﻿__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+env/
+.env
+*.env
+rag/models/
+rag/documents/
+oldfilesnotused/
+rag - Copy.py
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

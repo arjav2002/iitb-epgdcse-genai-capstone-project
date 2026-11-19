@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Tool Test Evidence — Run 3 (DB-backed Read, inventory-mcp)</title>
+<style>
+:root{--bg:#f6f8fa;--card:#fff;--text:#24292f;--muted:#57606a;--border:#d0d7de;--pass:#1a7f37;--pass-bg:#dafbe1;--fail:#cf222e;--fail-bg:#ffebe9;--err:#9a6700;--err-bg:#fff8c5;--skip:#57606a;--skip-bg:#eaeef2;--accent:#0969da}
+body{font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;margin:0;background:var(--bg);color:var(--text);line-height:1.45}
+header{background:#0b3d91;color:#fff;padding:22px 26px} header h1{margin:0 0 6px;font-size:22px} header p{margin:2px 0;opacity:.95}
+main{max-width:1400px;margin:0 auto;padding:18px 22px 40px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0 20px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px}
+.card .label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em} .card .value{font-size:26px;font-weight:700;margin-top:4px}
+.card.pass .value{color:var(--pass)} .card.fail .value{color:var(--fail)} .card.err .value{color:var(--err)} .card.skip .value{color:var(--skip)}
+.note{background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;padding:10px 12px;margin:10px 0 16px;font-size:13.5px}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--border);border-radius:8px;overflow:hidden;font-size:12.8px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;text-align:left} th{background:#f6f8fa;font-weight:600;position:sticky;top:0}
+tr:last-child td{border-bottom:none}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;background:#f6f8fa;padding:4px 6px;border-radius:4px;max-width:420px}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-weight:700;font-size:11px}
+.badge.pass{background:var(--pass-bg);color:var(--pass)} .badge.fail{background:var(--fail-bg);color:var(--fail)} .badge.error{background:var(--err-bg);color:var(--err)} .badge.skip{background:var(--skip-bg);color:var(--skip)}
+.muted{color:var(--muted)} .small{font-size:11.5px;margin-top:4px} ul{margin:4px 0 0 18px;padding:0}
+</style></head><body>
+<header>
+  <h1>MCP Tool Test Evidence — Run 3 (DB-backed Read, inventory-mcp)</h1>
+  <p>DB-backed read/use-case tests filtered to inventory-mcp server group.</p>
+  <p><b>Command:</b> <code>python .\test_mcp_tools.py --include-db --server inventory-mcp --report .\mcp_test_report_inventory.json</code></p>
+  <p><b>Report:</b> <code>mcp_test_report_inventory.json</code> &nbsp;|&nbsp; <b>Suite:</b> <code>cve-intel-mcp</code> &nbsp;|&nbsp; <b>Duration:</b> 1.314s</p>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><div class="label">Total Cases</div><div class="value">26</div></div>
+    <div class="card pass"><div class="label">Passed</div><div class="value">25</div></div>
+    <div class="card fail"><div class="label">Failed</div><div class="value">0</div></div>
+    <div class="card err"><div class="label">Errors</div><div class="value">0</div></div>
+    <div class="card skip"><div class="label">Skipped</div><div class="value">1</div></div>
+  </div>
+  <div class="note"><b>Evidence note:</b> Each row shows the MCP tool, use case, input arguments, expected validation, execution status, and output/diagnostic preview from the run. Cases are defined in <code>mcp_test_cases.json</code> and executed by <code>test_mcp_tools.py</code> against <code>cve_intel_mcp.py</code> (DB/config as per environment).</div>
+  <table>
+    <thead><tr><th>Tool</th><th>Server</th><th>Access</th><th>Use Case</th><th>Args (input)</th><th>Expected / Notes</th><th>Status</th><th>ms</th><th>Result / Output preview</th></tr></thead>
+    <tbody>
+<tr class="st-pass">
+<td><code>find_exposures</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>exposures_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;limit&quot;: 50}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;finding_id&quot;, &quot;cve_id&quot;, &quot;ci_ref&quot;, &quot;status&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>51</td>
+<td><div><b>Output preview:</b><pre>[{&quot;finding_id&quot;: 915, &quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;status&quot;: &quot;open&quot;, &quot;match_method&quot;: &quot;auto:cpe&quot;, &quot;match_confidence&quot;: 0.9, &quot;matched_version&quot;: &quot;2.426.2&quot;, &quot;fixed_version&quot;: &quot;2.426.3&quot;, &quot;a...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_asset_findings</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>findings_for_asset</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;, &quot;limit&quot;: 50}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;finding_id&quot;, &quot;cve_id&quot;, &quot;status&quot;], &quot;not_error&quot;: true}</pre><div class="muted small">Replace ci with a real CI ref/name.</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>85</td>
+<td><div><b>Output preview:</b><pre>[{&quot;finding_id&quot;: 723, &quot;cve_id&quot;: &quot;CVE-2023-44487&quot;, &quot;priority&quot;: &quot;P1&quot;, &quot;risk_score&quot;: 87.5, &quot;base_score&quot;: 7.5, &quot;in_kev&quot;: true, &quot;epss&quot;: 0.99999, &quot;component&quot;: &quot;jenkins&quot;, &quot;matched_version&quot;...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_asset</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>asset_profile</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;ci_ref&quot;, &quot;name&quot;, &quot;environment&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>39</td>
+<td><div><b>Output preview:</b><pre>[{&quot;asset_id&quot;: 110, &quot;ci_ref&quot;: &quot;CI-58FBB34020&quot;, &quot;name&quot;: &quot;prd-use1-jenkins-01&quot;, &quot;asset_type&quot;: &quot;vm&quot;, &quot;environment&quot;: &quot;prod&quot;, &quot;region&quot;: &quot;us-east-1&quot;, &quot;ip_address&quot;: &quot;10.10.0.20&quot;, &quot;os_name&quot;...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_asset_software</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>asset_software_list</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;, &quot;main_only&quot;: false, &quot;limit&quot;: 100}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;kind&quot;, &quot;name&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>142</td>
+<td><div><b>Output preview:</b><pre>[{&quot;kind&quot;: &quot;installed&quot;, &quot;name&quot;: &quot;acl&quot;, &quot;version&quot;: &quot;2.4.0-2.el9&quot;, &quot;vendor&quot;: &quot;Red Hat, Inc.&quot;, &quot;cpe23&quot;: null, &quot;purl&quot;: &quot;pkg:rpm/redhat/acl@2.4.0-2.el9?arch=x86_64&amp;distro=rhel-9&quot;, &quot;insta...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>search_assets</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>search_assets_prod</code></td>
+<td><pre>{&quot;environment&quot;: &quot;prod&quot;, &quot;limit&quot;: 20}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;ci_ref&quot;, &quot;name&quot;, &quot;environment&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>32</td>
+<td><div><b>Output preview:</b><pre>[{&quot;ci_ref&quot;: &quot;CI-239AB41981&quot;, &quot;name&quot;: &quot;prd-euw1-app-tomcat-01&quot;, &quot;asset_type&quot;: &quot;vm&quot;, &quot;environment&quot;: &quot;prod&quot;, &quot;region&quot;: &quot;eu-west-1&quot;, &quot;os&quot;: &quot;Red Hat Enterprise Linux 9.9&quot;, &quot;business_cri...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_product</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>product_details</code></td>
+<td><pre>{&quot;product_code&quot;: &quot;customer-portal&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;product_code&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>38</td>
+<td><div><b>Output preview:</b><pre>[{&quot;product_code&quot;: &quot;customer-portal&quot;, &quot;product&quot;: &quot;Customer portal&quot;, &quot;product_type&quot;: &quot;product&quot;, &quot;owner_team&quot;: &quot;web-team&quot;, &quot;business_criticality&quot;: 5, &quot;customer_facing&quot;: true, &quot;slo_ava...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_products</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>list_all_products</code></td>
+<td><pre>{}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;product_code&quot;, &quot;product&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>39</td>
+<td><div><b>Output preview:</b><pre>[{&quot;product_code&quot;: &quot;analytics&quot;, &quot;product&quot;: &quot;Analytics&quot;, &quot;product_type&quot;: &quot;product&quot;, &quot;owner_team&quot;: &quot;data-eng&quot;, &quot;business_criticality&quot;: 3, &quot;customer_facing&quot;: false, &quot;owned_cis&quot;: 31, &quot;o...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_product_cis</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>cis_for_product</code></td>
+<td><pre>{&quot;product_code&quot;: &quot;customer-portal&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;relation&quot;, &quot;ci_ref&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>38</td>
+<td><div><b>Output preview:</b><pre>[{&quot;relation&quot;: &quot;uses&quot;, &quot;depth&quot;: 1, &quot;relationship&quot;: &quot;depends_on&quot;, &quot;ci_ref&quot;: &quot;CI-56BFED2A22&quot;, &quot;ci_name&quot;: &quot;dev-use1-app-tomcat-01&quot;, &quot;asset_type&quot;: &quot;vm&quot;, &quot;role_or_service&quot;: &quot;app-tomcat&quot;,...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_product_exposures</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>exposures_for_product</code></td>
+<td><pre>{&quot;product_code&quot;: &quot;customer-portal&quot;, &quot;limit&quot;: 50}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;cve_id&quot;, &quot;priority&quot;, &quot;impact&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>219</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2026-109618&quot;, &quot;priority&quot;: &quot;P1&quot;, &quot;risk_score&quot;: 90.6, &quot;base_score&quot;: 9.2, &quot;in_kev&quot;: true, &quot;epss&quot;: 0.99999, &quot;app_service&quot;: null, &quot;impact&quot;: &quot;patch required&quot;, &quot;assets&quot;: ...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_cve_impact</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>impact_radius_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>41</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;product&quot;: &quot;CI/CD&quot;, &quot;app_service&quot;: null, &quot;impact&quot;: &quot;patch required&quot;, &quot;assets&quot;: 1, &quot;prod_assets&quot;: 1, &quot;assets_to_patch&quot;: 1, &quot;min_depth&quot;: null, &quot;example_...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_dependencies</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>upstream_dependencies</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;, &quot;direction&quot;: &quot;upstream&quot;, &quot;max_depth&quot;: 2}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;depth&quot;, &quot;ci_ref&quot;, &quot;path&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>33</td>
+<td><div><b>Output preview:</b><pre>[{&quot;depth&quot;: 1, &quot;relationship&quot;: &quot;depends_on&quot;, &quot;ci_ref&quot;: &quot;CI-F31E77676A&quot;, &quot;name&quot;: &quot;prd-use1-ocp-master-01&quot;, &quot;asset_type&quot;: &quot;ocp_node&quot;, &quot;environment&quot;: &quot;prod&quot;, &quot;product_code&quot;: &quot;container...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_dependencies</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>downstream_dependencies</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;, &quot;direction&quot;: &quot;downstream&quot;, &quot;max_depth&quot;: 2}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>34</td>
+<td><div><b>Output preview:</b><pre>[{&quot;depth&quot;: 1, &quot;relationship&quot;: &quot;depends_on&quot;, &quot;ci_ref&quot;: &quot;CI-59F2F4863A&quot;, &quot;name&quot;: &quot;registry.internal.example/apps/code-hosting:2026.11.3&quot;, &quot;asset_type&quot;: &quot;container_image&quot;, &quot;environmen...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_component_impact</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>impact_by_component</code></td>
+<td><pre>{&quot;component&quot;: &quot;jenkins&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>62</td>
+<td><div><b>Output preview:</b><pre>[{&quot;product&quot;: &quot;CI/CD&quot;, &quot;app_service&quot;: null, &quot;impact&quot;: &quot;patch required&quot;, &quot;assets&quot;: 1, &quot;prod_assets&quot;: 1, &quot;installed_versions&quot;: [&quot;2.426.2-1.1&quot;], &quot;example_assets&quot;: [&quot;prd-use1-jenkins-01...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>where_used</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>where_component_used</code></td>
+<td><pre>{&quot;component&quot;: &quot;%jenkins%&quot;, &quot;limit&quot;: 50}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;kind&quot;, &quot;ci_ref&quot;, &quot;component&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>62</td>
+<td><div><b>Output preview:</b><pre>[{&quot;kind&quot;: &quot;installed&quot;, &quot;ci_ref&quot;: &quot;CI-58FBB34020&quot;, &quot;ci_name&quot;: &quot;prd-use1-jenkins-01&quot;, &quot;environment&quot;: &quot;prod&quot;, &quot;product_code&quot;: &quot;cicd&quot;, &quot;component&quot;: &quot;jenkins&quot;, &quot;version&quot;: &quot;2.426.2-1.1&quot;,...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_risks</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>list_p1_risks</code></td>
+<td><pre>{&quot;priority&quot;: &quot;P1&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;cve_id&quot;, &quot;priority&quot;, &quot;risk_score&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>83</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2026-109618&quot;, &quot;priority&quot;: &quot;P1&quot;, &quot;risk_score&quot;: 90.6, &quot;base_score&quot;: 9.2, &quot;in_kev&quot;: true, &quot;known_ransomware_use&quot;: &quot;Unknown&quot;, &quot;epss&quot;: 0.99999, &quot;public_exploits&quot;: 1, &quot;a...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_finding_history</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>finding_history_by_cve_ci</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2026-6475&quot;, &quot;ci&quot;: &quot;CI-C867FA7A0D&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: false, &quot;on_nonempty_item_keys_any&quot;: [&quot;finding_id&quot;, &quot;cve_id&quot;, &quot;status&quot;], &quot;not_error&quot;: true}</pre><div class="muted small">Real finding pair from this dataset (finding_id 3).</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>33</td>
+<td><div><b>Output preview:</b><pre>[{&quot;finding_id&quot;: 3, &quot;finding_key&quot;: &quot;0028db9356e3287e997feed26a5484df&quot;, &quot;cve_id&quot;: &quot;CVE-2026-6475&quot;, &quot;ci_ref&quot;: &quot;CI-C867FA7A0D&quot;, &quot;component_ref&quot;: &quot;postgresql13-server&quot;, &quot;match_method&quot;: ...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>next_maintenance_window</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>next_window_for_ci</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>34</td>
+<td><div><b>Output preview:</b><pre>[{&quot;name&quot;: &quot;prd-use1-jenkins-01&quot;, &quot;maintenance_window&quot;: &quot;Sun 02:00-04:00 UTC&quot;, &quot;next_window_start&quot;: &quot;2026-11-22T07:30:00+05:30&quot;, &quot;next_window_end&quot;: &quot;2026-11-22T09:30:00+05:30&quot;, &quot;cha...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>check_change_constraints</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>check_constraints</code></td>
+<td><pre>{&quot;product_code&quot;: &quot;analytics&quot;, &quot;planned_downtime&quot;: &quot;00:30:00&quot;, &quot;instances_down&quot;: 1, &quot;planned_start&quot;: &quot;2026-12-01T02:00:00Z&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: false, &quot;on_nonempty_item_keys_any&quot;: [&quot;product_code&quot;, &quot;downtime_ok&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>135</td>
+<td><div><b>Output preview:</b><pre>[{&quot;product_code&quot;: &quot;analytics&quot;, &quot;name&quot;: &quot;Analytics&quot;, &quot;slo_availability&quot;: 99.5, &quot;min_healthy_replicas&quot;: 1, &quot;max_change_downtime&quot;: &quot;1:00:00&quot;, &quot;change_freeze&quot;: null, &quot;downtime_ok&quot;: tru...</pre></div></td>
+</tr><tr class="st-skip">
+<td><code>set_finding_status</code></td>
+<td>inventory-mcp</td>
+<td>write</td>
+<td><code>set_status_mitigated</code></td>
+<td><pre>{&quot;finding_id&quot;: 3, &quot;status&quot;: &quot;mitigated&quot;, &quot;reason&quot;: &quot;test&quot;, &quot;approved_by&quot;: &quot;tester&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;finding_id&quot;, &quot;status&quot;], &quot;not_error&quot;: true}</pre><div class="muted small">WRITE (skipped by default): mutates finding status/evidence. Run only on a safe/test environment with write role configured.</div></td>
+<td><span class="badge skip">SKIP</span></td>
+<td></td>
+<td><div><b>Reason:</b> write case (use --include-writes)</div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>valid_select</code></td>
+<td><pre>{&quot;sql&quot;: &quot;SELECT 1 AS ok&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;ok&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>30</td>
+<td><div><b>Output preview:</b><pre>[{&quot;ok&quot;: 1}]</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>reject_empty</code></td>
+<td><pre>{&quot;sql&quot;: &quot;   &quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error&quot;, &quot;error_code&quot;: &quot;EMPTY_SQL&quot;}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>0</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;EMPTY_SQL&quot;, &quot;detail&quot;: &quot;pass a single read-only SELECT/WITH statement&quot;}</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>reject_non_select</code></td>
+<td><pre>{&quot;sql&quot;: &quot;DELETE FROM vuln.cve&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error&quot;, &quot;error_code&quot;: &quot;ONLY_SELECT&quot;}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>0</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;ONLY_SELECT&quot;, &quot;detail&quot;: &quot;statement must start with SELECT or WITH&quot;}</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>reject_multi_statement</code></td>
+<td><pre>{&quot;sql&quot;: &quot;SELECT 1; SELECT 2&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error&quot;, &quot;error_code&quot;: &quot;SINGLE_STATEMENT_ONLY&quot;}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>0</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;SINGLE_STATEMENT_ONLY&quot;}</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>reject_forbidden_keyword</code></td>
+<td><pre>{&quot;sql&quot;: &quot;SELECT pg_sleep(1)&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error&quot;, &quot;error_code&quot;: &quot;FORBIDDEN_KEYWORD&quot;}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>0</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;FORBIDDEN_KEYWORD&quot;, &quot;detail&quot;: &quot;pg_sleep&quot;}</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>describe_schema</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>describe_vuln_schema</code></td>
+<td><pre>{&quot;schema&quot;: &quot;vuln&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;table_schema&quot;, &quot;table_name&quot;, &quot;column_name&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>49</td>
+<td><div><b>Output preview:</b><pre>[{&quot;table_schema&quot;: &quot;vuln&quot;, &quot;table_name&quot;: &quot;advisory&quot;, &quot;table_comment&quot;: &quot;Security advisories for open-source packages from OSV.dev and the GitHub Advisory Database. They describe vuln...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_data_freshness</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>freshness_all_sources</code></td>
+<td><pre>{}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;source&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>31</td>
+<td><div><b>Output preview:</b><pre>[{&quot;source&quot;: &quot;attack&quot;, &quot;last_success&quot;: &quot;2026-11-14T17:50:48.965411+05:30&quot;, &quot;last_file&quot;: &quot;ics-attack.json&quot;, &quot;rows_loaded_all_runs&quot;: 31975, &quot;failed_runs&quot;: 0, &quot;age&quot;: &quot;3 days, 23:49:18....</pre></div></td>
+</tr>
+    </tbody>
+  </table>
+</main></body></html>

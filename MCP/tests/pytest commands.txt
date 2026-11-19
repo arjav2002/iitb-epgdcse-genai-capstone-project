@@ -1,0 +1,24 @@
+pytest --collect-only -q          # list all 47 test ids, no calls
+pytest -q                         # 42 read tools
+pytest -q -k eol_status           # one tool
+pytest -q -k inventory-mcp        # one service
+pytest -q -m live                 # all 47, including writes
+pytest -q -m write                # only the 5 mutating tools
+pytest -q -s --full               # untruncated payloads
+pytest -q --timeout 30            # per-call timeout (default 120s)
+
+
+
+pytest -q -k eol_status -rP      # keep capture, show a PASSES section
+pytest -q -k eol_status -s      # disable capture, print live
+pytest -q -k eol_status -s --full   # ...and don't truncate at 700 chars
+
+
+pytest "tests/test_mcp_tools.py::test_tool[cve-mcp::get_fixed_versions]"   # exact node
+
+
+RAG:
+
+    python .\rag.py search "KEV deadline internet facing" --type policy
+    python .\rag.py passage "policy:patch-sla.md:0"
+    python .\rag.py eval policy_questions.jsonl

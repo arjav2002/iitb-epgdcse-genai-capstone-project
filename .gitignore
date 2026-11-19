@@ -14,3 +14,7 @@ dist/
 
 # langgraph dev local state
 .langgraph_api/
+
+# Mrunal's RAG model and document caches
+rag/models/
+rag/documents/

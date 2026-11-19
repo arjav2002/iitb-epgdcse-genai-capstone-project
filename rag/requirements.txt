@@ -1,0 +1,10 @@
+langchain-text-splitters
+langchain-huggingface
+sentence-transformers>=4
+psycopg[binary]
+pypdf
+beautifulsoup4
+# Only for "rag.py ask --llm" (local answer generation, as in the RAG Basics notebook):
+# transformers
+# accelerate
+

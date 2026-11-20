@@ -1,0 +1,106 @@
+x-app: &app
+  build: .
+  image: capstone-cve:local
+  environment: &app-env
+    CAPSTONE_CONFIG: configs/cve-compose.toml
+    CAPSTONE_DATABASE_URL: postgresql://capstone:${CAPSTONE_LOCAL_DB_PASSWORD:-}@postgres:5432/capstone
+    CAPSTONE_READ_TOKEN: ${CAPSTONE_READ_TOKEN:-}
+    CAPSTONE_TENANT_ID: ${CAPSTONE_TENANT_ID:-local}
+    OPENROUTER_EMBEDDING_MODE: hash
+    OPENROUTER_CHAT_ENABLED: "false"
+
+x-mcp: &mcp
+  <<: *app
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  healthcheck: &health
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+    interval: 3s
+    timeout: 3s
+    retries: 15
+
+x-demo: &demo
+  build: .
+  image: capstone-cve:local
+  profiles: ["demo"]
+  environment:
+    CAPSTONE_CONFIG: configs/cve-compose.toml
+  healthcheck: *health
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17
+    profiles: ["local"]
+    environment:
+      POSTGRES_USER: capstone
+      POSTGRES_DB: capstone
+      POSTGRES_PASSWORD: ${CAPSTONE_LOCAL_DB_PASSWORD:-}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["cve-pgdata:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "capstone", "-d", "capstone"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  migrate:
+    <<: *app
+    profiles: ["local"]
+    command: ["capstone", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *app
+    profiles: ["local"]
+    environment:
+      <<: *app-env
+      CAPSTONE_API_TOKEN: ${CAPSTONE_API_TOKEN:-}
+      CAPSTONE_APPROVAL_SECRET: ${CAPSTONE_APPROVAL_SECRET:-}
+      CAPSTONE_MCP_CVE_INTELLIGENCE_URL: http://cve-intelligence:8000/mcp
+      CAPSTONE_MCP_APPLICATION_EVIDENCE_URL: http://application-evidence:8000/mcp
+      CAPSTONE_MCP_REMEDIATION_ASSURANCE_URL: http://remediation-assurance:8000/mcp
+    command: ["capstone", "serve", "--host", "0.0.0.0"]
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["./data:/app/data:ro"]
+    depends_on:
+      cve-intelligence:
+        condition: service_healthy
+      application-evidence:
+        condition: service_healthy
+      remediation-assurance:
+        condition: service_healthy
+    healthcheck: *health
+  cve-intelligence:
+    <<: *mcp
+    profiles: ["local"]
+    environment:
+      <<: *app-env
+      CAPSTONE_LIVE_CVE_SOURCES: ${CAPSTONE_LIVE_CVE_SOURCES:-false}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+    command: ["capstone", "mcp", "cve-intelligence", "--transport", "http", "--host", "0.0.0.0"]
+    ports: ["127.0.0.1:8001:8000"]
+  application-evidence:
+    <<: *mcp
+    profiles: ["local"]
+    command: ["capstone", "mcp", "application-evidence", "--transport", "http", "--host", "0.0.0.0"]
+    ports: ["127.0.0.1:8002:8000"]
+  remediation-assurance:
+    <<: *mcp
+    profiles: ["local"]
+    command: ["capstone", "mcp", "remediation-assurance", "--transport", "http", "--host", "0.0.0.0"]
+    ports: ["127.0.0.1:8003:8000"]
+  demo-cve:
+    <<: *demo
+    command: ["capstone", "mcp", "cve-intelligence", "--demo", "--transport", "http", "--host", "0.0.0.0"]
+    ports: ["127.0.0.1:8001:8000"]
+  demo-evidence:
+    <<: *demo
+    command: ["capstone", "mcp", "application-evidence", "--demo", "--transport", "http", "--host", "0.0.0.0"]
+    ports: ["127.0.0.1:8002:8000"]
+  demo-assurance:
+    <<: *demo
+    command: ["capstone", "mcp", "remediation-assurance", "--demo", "--transport", "http", "--host", "0.0.0.0"]
+    ports: ["127.0.0.1:8003:8000"]
+volumes:
+  cve-pgdata:

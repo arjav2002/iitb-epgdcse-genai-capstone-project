@@ -50,7 +50,12 @@ class PolicyEngine:
                 )
         return results
 
-    def validate(self, payload: DecisionPayload, passages: list[Passage]) -> DecisionPayload:
+    def validate(
+        self,
+        payload: DecisionPayload,
+        passages: list[Passage],
+        assurance_results: list[RuleResult] | None = None,
+    ) -> DecisionPayload:
         payload = payload.model_copy(deep=True)
         ids = {option.id for option in payload.options}
         if len(payload.ranking) != len(ids) or set(payload.ranking) != ids:
@@ -66,14 +71,16 @@ class PolicyEngine:
                     or citation.quote not in passage.text
                 ):
                     raise DomainError("INVALID_CITATION", "A citation is not in allowed evidence.")
-        payload.rule_results = self.check(payload.options)
+        payload.rule_results = (
+            self.check(payload.options) if assurance_results is None else assurance_results
+        )
         selected = [
             result for result in payload.rule_results if result.option_id == payload.ranking[0]
         ]
         if any(result.status == "BLOCK" for result in selected):
             payload.status = "BLOCKED"
         elif (
-            not self.rules
+            not selected
             or not payload.rationale
             or not passages
             or any(claim.evidence_gap for claim in payload.rationale)

@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -6,72 +7,20 @@ import pytest
 
 from capstone.cli import smoke
 from capstone.core.config import load_settings
-from capstone.modules.deliberation.models.decision import AgentResult, AgentTurn, Citation, Claim
-from capstone.modules.deliberation.services.providers import OpenAIProvider
+from capstone.core.security import DomainError
+from capstone.modules.deliberation.models.decision import AgentResult, AgentTurn, Claim
+from capstone.modules.deliberation.services.providers import ChatBudget, OpenAIProvider
 
 
-async def test_live_smoke_uses_provider_for_every_agent(monkeypatch, tmp_path):
-    monkeypatch.setenv("CAPSTONE_CONFIG", str(Path("configs") / "openrouter-smoke.toml"))
-    monkeypatch.setenv("CAPSTONE_MODEL_KEY", "test-only-key")
-    monkeypatch.setenv("CAPSTONE_MODEL_URL", "https://openrouter.ai/api/v1")
-    calls = []
-    real_client = httpx.AsyncClient
+async def test_legacy_smoke_cannot_call_chat_with_a_key(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-only-key")
+    monkeypatch.setenv("OPENROUTER_CHAT_ENABLED", "true")
 
-    def respond(request):
-        body = json.loads(request.content)
-        assert request.url.path.endswith("/chat/completions")
-        assert body["response_format"]["type"] == "json_object"
-        assert body["model"] == "test/model:free"
-        assert body["reasoning"] == {"enabled": False}
-        assert "No tool calls are allowed" in body["messages"][0]["content"]
-        role = body["messages"][0]["content"].split("You are the ", 1)[1].split(" role ", 1)[0]
-        context = json.loads(
-            body["messages"][1]["content"]
-            .partition("\n")[2]
-            .rsplit("\nEND UNTRUSTED CONTEXT", 1)[0]
-        )
-        passage = context["evidence"][0]
-        final = AgentResult(
-            claims=[
-                Claim(
-                    text="Option one is ready for this wiring test.",
-                    citations=[Citation(passage_id=passage["id"], quote=passage["text"])],
-                )
-            ],
-            ranking=["one", "two"] if role in {"proposer", "decider"} else [],
-            no_substantiated_flaw=role == "critic",
-        )
-        calls.append(role)
-        return httpx.Response(
-            200,
-            json={
-                "id": f"test-request-{role}",
-                "model": "test/model:free",
-                "choices": [{"message": {"content": AgentTurn(final=final).model_dump_json()}}],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
-            },
-        )
+    def unexpected_client(*args, **kwargs):
+        raise AssertionError("A legacy smoke run cannot open a chat connection.")
 
-    def client(*args, **kwargs):
-        return real_client(*args, **kwargs, transport=httpx.MockTransport(respond))
-
-    monkeypatch.setattr(httpx, "AsyncClient", client)
-    report = tmp_path / "proof.json"
-    result = await smoke(approve=True, model="test/model:free", report=report)
-    assert result["provider"] == "openai"
-    assert result["status"] == "recorded"
-    assert calls == ["proposer", "evidence", "risk", "feasibility", "critic", "decider"]
-    assert result["model_calls"] == 6
-    assert len(result["request_ids"]) == 6
-    assert result["checkpoint_saved"]
-    assert "human" in result["nodes_completed"]
-    assert "action" in result["nodes_completed"]
-    assert "test-only-key" not in report.read_text()
-
-
-async def test_live_smoke_requires_key(monkeypatch):
-    monkeypatch.delenv("CAPSTONE_MODEL_KEY", raising=False)
-    with pytest.raises(RuntimeError, match="CAPSTONE_MODEL_KEY is required"):
+    monkeypatch.setattr(httpx, "AsyncClient", unexpected_client)
+    with pytest.raises(DomainError, match="approved CVE chat smoke command"):
         await smoke(provider="openai")
 
 
@@ -112,7 +61,12 @@ async def test_provider_output_modes(output_format, monkeypatch):
         return real_client(*args, **kwargs, transport=httpx.MockTransport(respond))
 
     monkeypatch.setattr(httpx, "AsyncClient", client)
-    provider = OpenAIProvider("test-only-key", "https://openrouter.ai/api/v1", 10)
+    provider = OpenAIProvider(
+        "test-only-key",
+        "https://openrouter.ai/api/v1",
+        10,
+        budget=ChatBudget(Decimal("0"), Decimal("0")),
+    )
     assert await provider.turn("evidence", settings, {"evidence": []}) == final
     assert provider.last_request_id == "test-request"
     assert provider.response_model == "test-model"

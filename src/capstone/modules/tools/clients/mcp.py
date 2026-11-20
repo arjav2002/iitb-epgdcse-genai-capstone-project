@@ -34,9 +34,10 @@ class MCPTransport:
         action = spec.server == "decisions"
         token = require_env("CAPSTONE_ACTION_TOKEN" if action else "CAPSTONE_READ_TOKEN")
         if self.transport == "http":
+            env_suffix = spec.server.replace("-", "_").upper()
             connection = {
                 "transport": "http",
-                "url": require_env(f"CAPSTONE_MCP_{spec.server.upper()}_URL"),
+                "url": require_env(f"CAPSTONE_MCP_{env_suffix}_URL"),
                 "headers": {"Authorization": f"Bearer {token}"},
             }
         else:
@@ -54,6 +55,11 @@ class MCPTransport:
                 "CAPSTONE_MODEL_KEY",
                 "CAPSTONE_MODEL_URL",
                 "CAPSTONE_READ_TOKEN",
+                "CAPSTONE_LIVE_CVE_SOURCES",
+                "TAVILY_API_KEY",
+                "OPENROUTER_API_KEY",
+                "OPENROUTER_EMBEDDING_MODEL",
+                "OPENROUTER_EMBEDDING_MODE",
             ]
             if action:
                 names += ["CAPSTONE_ACTION_TOKEN", "CAPSTONE_APPROVAL_SECRET"]

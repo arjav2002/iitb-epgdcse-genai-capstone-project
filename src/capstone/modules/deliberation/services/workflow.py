@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from capstone.core.config import Settings
 from capstone.core.security import DomainError, canonical_hash, looks_injected, scrub_data
+from capstone.modules.cve_intelligence.services.assurance import decision_rules
 from capstone.modules.deliberation.models.decision import (
     AgentResult,
     CaseRecord,
@@ -136,11 +137,16 @@ class Workflow:
 
     async def _publish(self, state):
         payload = DecisionPayload.model_validate(state["payload"]) if state.get("payload") else None
+        request = DecisionRequest.model_validate(state["request"])
+        if request.cve is not None:
+            current = await self.repository.get_case(state["tenant_id"], state["case_id"])
+            if current.request.cve is not None:
+                request.cve.approved_notion_pages = current.request.cve.approved_notion_pages
         await self.repository.save_case(
             CaseRecord(
                 id=state["case_id"],
                 tenant_id=state["tenant_id"],
-                request=DecisionRequest.model_validate(state["request"]),
+                request=request,
                 status=state.get("status", "running"),
                 payload=payload,
                 payload_hash=canonical_hash(payload) if payload else None,
@@ -196,14 +202,52 @@ class Workflow:
         state["needs_evidence"] = False
         if self.settings.features.tools:
             try:
-                data = await self._tool(
-                    state,
-                    state["active_node"],
-                    "knowledge.search",
-                    {"query": state["request"]["question"], "limit": self.settings.retrieval.limit},
-                    ["knowledge.search"],
-                )
-                state["evidence"] = data
+                if self.settings.cve_tools:
+                    context = state["request"].get("cve")
+                    if context is None:
+                        raise DomainError(
+                            "MISSING_CASE_CONTEXT", "Structured CVE context is required."
+                        )
+                    advisory = await self._tool(
+                        state,
+                        "retrieve",
+                        "cve.lookup",
+                        {"cve_id": context["cve_id"]},
+                        ["cve.lookup"],
+                    )
+                    case_input = await self._tool(
+                        state,
+                        "retrieve",
+                        "evidence.read_case",
+                        {"case_id": state["case_id"]},
+                        ["evidence.read_case"],
+                    )
+                    state["plan"]["case_input"] = case_input
+                    passages = await self._tool(
+                        state,
+                        "retrieve",
+                        "evidence.search",
+                        {
+                            "case_id": state["case_id"],
+                            "query": state["request"]["question"],
+                            "limit": self.settings.retrieval.limit,
+                        },
+                        ["evidence.search"],
+                    )
+                    state["evidence"] = passages + advisory["passages"]
+                    state["needs_evidence"] = not passages or not advisory["passages"]
+                else:
+                    data = await self._tool(
+                        state,
+                        state["active_node"],
+                        "knowledge.search",
+                        {
+                            "query": state["request"]["question"],
+                            "limit": self.settings.retrieval.limit,
+                        },
+                        ["knowledge.search"],
+                    )
+                    state["evidence"] = data
             except DomainError as error:
                 state["needs_evidence"] = True
                 await self._event(
@@ -360,8 +404,23 @@ class Workflow:
     async def _policy(self, state):
         payload = DecisionPayload.model_validate(state["payload"])
         if self.settings.features.policy:
+            results = None
+            if self.settings.cve_tools:
+                checks = await self._tool(
+                    state,
+                    "policy",
+                    "assurance.check_rollouts",
+                    {
+                        "case_id": state["case_id"],
+                        "options": [option.model_dump(mode="json") for option in payload.options],
+                    },
+                    ["assurance.check_rollouts"],
+                )
+                results = decision_rules(checks)
             payload = self.policy.validate(
-                payload, [Passage.model_validate(passage) for passage in state["evidence"]]
+                payload,
+                [Passage.model_validate(passage) for passage in state["evidence"]],
+                results,
             )
         else:
             payload.status = "NEEDS_EVIDENCE"
@@ -369,7 +428,7 @@ class Workflow:
 
     async def _guardrails(self, state):
         payload = DecisionPayload.model_validate(state["payload"])
-        if self.settings.features.policy:
+        if self.settings.features.policy and not self.settings.cve_tools:
             payload = self.policy.validate(
                 payload, [Passage.model_validate(passage) for passage in state["evidence"]]
             )

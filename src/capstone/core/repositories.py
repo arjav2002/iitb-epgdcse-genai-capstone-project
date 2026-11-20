@@ -22,6 +22,7 @@ class MemoryRepository:
         self.logs: dict[str, list[Event]] = {}
         self.passages: dict[tuple[str, str], Passage] = {}
         self.records: dict[str, dict] = {}
+        self.advisories: dict[tuple[str, str], dict] = {}
         self.locks: dict[str, asyncio.Lock] = {}
         self.commit_lock = asyncio.Lock()
 
@@ -63,18 +64,42 @@ class MemoryRepository:
         for passage in passages:
             self.passages[(passage.tenant_id, passage.id)] = passage.model_copy(deep=True)
 
-    async def list_passages(self, tenant: str, limit: int = 500) -> list[Passage]:
+    async def list_passages(self, tenant: str, limit: int = 500, scope: str = ""):
         return [
-            passage.model_copy(deep=True)
-            for (owner, _), passage in self.passages.items()
-            if owner == tenant
+            p.model_copy(deep=True)
+            for p in self.passages.values()
+            if p.tenant_id == tenant and p.scope == scope
         ][:limit]
 
-    async def get_passage(self, tenant: str, passage_id: str) -> Passage:
+    async def get_passage(self, tenant: str, passage_id: str, scopes: tuple[str, ...] = ("",)):
         passage = self.passages.get((tenant, passage_id))
-        if passage is None:
+        if passage is None or passage.scope not in scopes:
             raise DomainError("NOT_FOUND", "The passage is not available.")
         return passage.model_copy(deep=True)
+
+    async def rank_passages(
+        self, tenant: str, scope: str, model: str, query: list[float], limit: int
+    ):
+        passages = await self.list_passages(tenant, scope=scope)
+        matches = [
+            p for p in passages if p.embedding_model == model and len(p.embedding) == len(query)
+        ]
+        return sorted(
+            matches,
+            key=lambda p: (-sum(a * b for a, b in zip(p.embedding, query, strict=True)), p.id),
+        )[:limit]
+
+    async def get_advisory(self, tenant: str, cve_id: str):
+        return deepcopy(self.advisories.get((tenant, cve_id)))
+
+    async def save_advisory(self, tenant: str, cve_id: str, body: dict):
+        self.advisories[tenant, cve_id] = deepcopy(body)
+
+    async def revoke_source(self, record: CaseRecord, scope: str, source: str):
+        await self.save_case(record)
+        for key, p in list(self.passages.items()):
+            if p.tenant_id == record.tenant_id and p.scope == scope and p.source == source:
+                del self.passages[key]
 
     async def read_query(self, query: str, parameters: dict, limit: int):
         raise DomainError("DATABASE_REQUIRED", "Domain record queries require Postgres.")
@@ -165,35 +190,80 @@ class PostgresRepository:
         async with self.pool.connection() as connection:
             for passage in passages:
                 await connection.execute(
-                    """INSERT INTO passages (tenant_id,id,body,embedding)
-                    VALUES (%s,%s,%s,%s::vector)
+                    """INSERT INTO passages (tenant_id,id,body,embedding,scope)
+                    VALUES (%s,%s,%s,%s::vector,%s)
                     ON CONFLICT (tenant_id,id) DO UPDATE
-                    SET body=EXCLUDED.body, embedding=EXCLUDED.embedding""",
+                    SET body=EXCLUDED.body, embedding=EXCLUDED.embedding, scope=EXCLUDED.scope""",
                     (
                         passage.tenant_id,
                         passage.id,
                         Jsonb(passage.model_dump(mode="json")),
                         str(passage.embedding),
+                        passage.scope,
                     ),
                 )
 
-    async def list_passages(self, tenant: str, limit: int = 500) -> list[Passage]:
+    async def list_passages(self, tenant: str, limit: int = 500, scope: str = ""):
         async with self.pool.connection() as connection:
             cursor = await connection.execute(
-                "SELECT body FROM passages WHERE tenant_id=%s ORDER BY id LIMIT %s",
-                (tenant, limit),
+                "SELECT body FROM passages WHERE tenant_id=%s AND scope=%s ORDER BY id LIMIT %s",
+                (tenant, scope, limit),
             )
             return [Passage.model_validate(row["body"]) for row in await cursor.fetchall()]
 
-    async def get_passage(self, tenant: str, passage_id: str) -> Passage:
+    async def get_passage(self, tenant: str, passage_id: str, scopes: tuple[str, ...] = ("",)):
         async with self.pool.connection() as connection:
             cursor = await connection.execute(
-                "SELECT body FROM passages WHERE tenant_id=%s AND id=%s", (tenant, passage_id)
+                "SELECT body FROM passages WHERE tenant_id=%s AND id=%s AND scope=ANY(%s)",
+                (tenant, passage_id, list(scopes)),
             )
             row = await cursor.fetchone()
         if row is None:
             raise DomainError("NOT_FOUND", "The passage is not available.")
         return Passage.model_validate(row["body"])
+
+    async def rank_passages(
+        self, tenant: str, scope: str, model: str, query: list[float], limit: int
+    ):
+        async with self.pool.connection() as connection:
+            cursor = await connection.execute(
+                """WITH eligible AS MATERIALIZED (
+                    SELECT id, body, embedding FROM passages
+                    WHERE tenant_id=%s AND scope=%s AND body->>'embedding_model'=%s
+                    AND vector_dims(embedding)=%s
+                )
+                SELECT body FROM eligible ORDER BY embedding <=> %s::vector, id LIMIT %s""",
+                (tenant, scope, model, len(query), str(query), limit),
+            )
+            return [Passage.model_validate(row["body"]) for row in await cursor.fetchall()]
+
+    async def get_advisory(self, tenant: str, cve_id: str):
+        async with self.pool.connection() as connection:
+            cursor = await connection.execute(
+                "SELECT body FROM cve_advisories WHERE tenant_id=%s AND cve_id=%s",
+                (tenant, cve_id),
+            )
+            row = await cursor.fetchone()
+            return row["body"] if row else None
+
+    async def save_advisory(self, tenant: str, cve_id: str, body: dict):
+        async with self.pool.connection() as connection:
+            await connection.execute(
+                """INSERT INTO cve_advisories (tenant_id,cve_id,body) VALUES (%s,%s,%s)
+                ON CONFLICT (tenant_id,cve_id) DO UPDATE SET body=EXCLUDED.body""",
+                (tenant, cve_id, Jsonb(body)),
+            )
+
+    async def revoke_source(self, record: CaseRecord, scope: str, source: str):
+        async with self.pool.connection() as connection:
+            await connection.execute(
+                "UPDATE cases SET body=%s WHERE tenant_id=%s AND id=%s",
+                (Jsonb(record.model_dump(mode="json")), record.tenant_id, record.id),
+            )
+            await connection.execute(
+                "DELETE FROM passages WHERE tenant_id=%s AND scope=%s AND body->>'source'=%s",
+                (record.tenant_id, scope, source),
+            )
 
     async def read_query(self, query: str, parameters: dict, limit: int):
         async with self.pool.connection() as connection:

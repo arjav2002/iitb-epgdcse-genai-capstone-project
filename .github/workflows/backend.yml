@@ -42,5 +42,18 @@ jobs:
       - run: uv run --locked ruff check src tests migrations scripts
       - run: uv run --locked ruff format --check src tests migrations scripts
       - run: uv run --locked capstone migrate
+      - run: uv run --locked alembic downgrade base
+      - run: uv run --locked capstone migrate
       - run: uv run --locked pytest -q
       - run: uv run --locked capstone smoke --approve
+      - name: Run the three MCP servers over HTTP
+        run: |
+          uv run --locked python scripts/start.py --compose-env
+          docker compose --profile local build api
+          docker compose --profile local up -d --wait --no-build
+          uv run --locked python scripts/cve_mcp_smoke.py
+        env:
+          CAPSTONE_MCP_SMOKE_COMPOSE: "true"
+      - name: Stop disposable MCP services
+        if: always()
+        run: docker compose --profile local down -v

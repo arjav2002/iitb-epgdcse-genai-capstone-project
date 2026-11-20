@@ -1,4 +1,5 @@
 import hmac
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -9,8 +10,13 @@ from starlette.responses import JSONResponse
 
 from capstone.core.config import load_settings, require_env
 from capstone.core.runtime import services
+from capstone.modules.cve_intelligence.fixtures import seed_example
+from capstone.modules.cve_intelligence.intake import CVEId
+from capstone.modules.cve_intelligence.services.mcp_tools import DOMAIN_SERVERS
 from capstone.modules.deliberation.models.decision import DecisionPayload, Option
 from capstone.modules.tools.models.tools import ToolResult
+
+logger = logging.getLogger("uvicorn.error")
 
 
 class ServiceVerifier(TokenVerifier):
@@ -29,7 +35,15 @@ class ServiceVerifier(TokenVerifier):
         )
 
 
-def build_server(name: str, transport: str = "stdio", tool_services=None) -> FastMCP:
+def build_server(
+    name: str,
+    transport: str = "stdio",
+    tool_services=None,
+    *,
+    demo: bool = False,
+) -> FastMCP:
+    if demo and name not in DOMAIN_SERVERS:
+        raise ValueError("Demo mode is limited to the three CVE MCP servers.")
     state = {}
 
     @asynccontextmanager
@@ -38,16 +52,26 @@ def build_server(name: str, transport: str = "stdio", tool_services=None) -> Fas
             state["service"] = tool_services
             yield
         else:
+            if transport == "http" and not demo:
+                require_env(
+                    "CAPSTONE_ACTION_TOKEN" if name == "decisions" else "CAPSTONE_READ_TOKEN"
+                )
             async with services(
-                load_settings(), action=name == "decisions", records=name == "records"
+                load_settings(),
+                action=name == "decisions",
+                records=name == "records",
+                memory=demo,
+                fixtures=demo,
             ) as service:
+                if demo:
+                    await seed_example(service, "demo")
                 state["service"] = service
                 yield
 
     server = FastMCP(
         name=f"capstone-{name}",
         lifespan=lifespan,
-        auth=ServiceVerifier(name == "decisions") if transport == "http" else None,
+        auth=ServiceVerifier(name == "decisions") if transport == "http" and not demo else None,
     )
 
     @server.custom_route("/health", methods=["GET"])
@@ -55,11 +79,81 @@ def build_server(name: str, transport: str = "stdio", tool_services=None) -> Fas
         return JSONResponse({"status": "ok"})
 
     async def call(tool: str, arguments: dict) -> ToolResult:
-        return await state["service"].call(
-            tool, arguments, os.environ.get("CAPSTONE_TENANT_ID", "local")
+        result = await state["service"].call(
+            tool, arguments, "demo" if demo else os.environ.get("CAPSTONE_TENANT_ID", "local")
         )
+        summary = (
+            result.error.code
+            if result.error
+            else (
+                [
+                    item.get("status")
+                    for item in result.data
+                    if isinstance(item, dict) and "status" in item
+                ]
+                if isinstance(result.data, list)
+                else "ok"
+            )
+        )
+        logger.info("MCP tool=%s demo=%s result=%s", tool, demo, summary)
+        return result
 
-    if name == "knowledge":
+    if name == DOMAIN_SERVERS[0]:
+
+        @server.tool(annotations={"readOnlyHint": True})
+        async def lookup(cve_id: CVEId) -> ToolResult:
+            """Read a CVE record and its cited advisory passages by exact identifier."""
+            return await call("cve.lookup", {"cve_id": cve_id})
+
+        @server.tool(annotations={"readOnlyHint": True})
+        async def search_advisories(cve_id: CVEId, query: str, limit: int = 5) -> ToolResult:
+            """Find advisory passages for this CVE. Results include citation IDs."""
+            return await call(
+                "cve.search_advisories", {"cve_id": cve_id, "query": query, "limit": limit}
+            )
+
+        if not demo:
+
+            @server.tool(annotations={"readOnlyHint": True})
+            async def find_references(cve_id: CVEId) -> ToolResult:
+                """Discover official references to verify for this CVE."""
+                return await call("cve.find_references", {"cve_id": cve_id})
+
+    elif name == DOMAIN_SERVERS[1]:
+
+        @server.tool(annotations={"readOnlyHint": True})
+        async def read_case(case_id: str) -> ToolResult:
+            """Read user-supplied inventory, configuration and constraints for a case."""
+            return await call("evidence.read_case", {"case_id": case_id})
+
+        @server.tool(annotations={"readOnlyHint": True})
+        async def search(case_id: str, query: str, limit: int = 5) -> ToolResult:
+            """Find approved passages scoped to this case."""
+            return await call(
+                "evidence.search", {"case_id": case_id, "query": query, "limit": limit}
+            )
+
+        @server.tool(annotations={"readOnlyHint": True})
+        async def get_passage(case_id: str, passage_id: str) -> ToolResult:
+            """Resolve a citation within this case or its public CVE."""
+            return await call(
+                "evidence.get_passage", {"case_id": case_id, "passage_id": passage_id}
+            )
+
+    elif name == DOMAIN_SERVERS[2]:
+
+        @server.tool(annotations={"readOnlyHint": True})
+        async def check_rollouts(case_id: str, options: list[Option]) -> ToolResult:
+            """Check rollout options against stored case constraints."""
+            return await call(
+                "assurance.check_rollouts",
+                {
+                    "case_id": case_id,
+                    "options": [option.model_dump(mode="json") for option in options],
+                },
+            )
+
+    elif name == "knowledge":
 
         @server.tool(annotations={"readOnlyHint": True})
         async def read_file(root_id: str, path: str) -> ToolResult:

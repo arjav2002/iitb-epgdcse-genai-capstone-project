@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import Field, JsonValue, model_validator
 
 from capstone.core.models import StrictModel
+from capstone.modules.cve_intelligence.intake import CVECaseInput, Rollout
 
 
 class Option(StrictModel):
@@ -11,6 +12,7 @@ class Option(StrictModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=4000)
     facts: dict[str, JsonValue] = Field(default_factory=dict)
+    rollout: Rollout | None = None
 
 
 class DecisionRequest(StrictModel):
@@ -18,6 +20,7 @@ class DecisionRequest(StrictModel):
     options: list[Option] = Field(min_length=2, max_length=8)
     agents: list[str] | None = None
     tags: dict[str, str] = Field(default_factory=dict)
+    cve: CVECaseInput | None = None
 
     @model_validator(mode="after")
     def unique_options(self):

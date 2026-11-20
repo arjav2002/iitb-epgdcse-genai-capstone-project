@@ -70,6 +70,7 @@ class RetrievalConfig(StrictModel):
 
 
 class Settings(StrictModel):
+    cve_tools: bool = False
     features: Features = Field(default_factory=Features)
     agents: dict[str, AgentConfig]
     contracts: dict[str, OutputContract] = Field(default_factory=dict)

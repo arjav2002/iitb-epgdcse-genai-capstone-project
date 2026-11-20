@@ -7,6 +7,13 @@ from pydantic import JsonValue, ValidationError
 
 from capstone.core.config import Settings
 from capstone.core.security import ApprovalSigner, DomainError
+from capstone.modules.cve_intelligence.services.assurance import decision_rules
+from capstone.modules.cve_intelligence.services.mcp_tools import (
+    DomainTools,
+    RolloutCheck,
+    advisory_scope,
+    case_scope,
+)
 from capstone.modules.deliberation.services.policy import PolicyEngine, calculate_cost
 from capstone.modules.knowledge.services.files import read_allowed_file
 from capstone.modules.knowledge.services.retrieval import Retriever
@@ -41,6 +48,8 @@ class ToolServices:
         repository,
         retriever: Retriever,
         signer: ApprovalSigner | None = None,
+        *,
+        fixtures: bool = False,
     ):
         self.settings, self.repository, self.retriever, self.signer = (
             settings,
@@ -51,6 +60,8 @@ class ToolServices:
         self.policy = PolicyEngine(settings.rules)
         self.handlers = {}
         self.specs = dict(TOOL_SPECS)
+        self.domain = DomainTools(repository, retriever, fixtures=fixtures)
+        self.domain.register(self)
 
     def register(self, name: str, spec: ToolSpec, handler):
         """Register a typed extension before the workflow starts."""
@@ -98,12 +109,27 @@ class ToolServices:
                 if args.payload.tenant_id != tenant:
                     raise DomainError("ACCESS_DENIED", "The decision belongs to another tenant.")
                 claims = self.signer.verify(args.payload, args.approval_token)
+                scopes = ("",)
+                results = None
+                if self.settings.cve_tools:
+                    record = await self.repository.get_case(tenant, args.payload.case_id)
+                    if record.request.cve is None:
+                        raise DomainError(
+                            "MISSING_CASE_CONTEXT", "Structured CVE context is required."
+                        )
+                    scopes = (case_scope(record.id), advisory_scope(record.request.cve.cve_id))
+                    results = decision_rules(
+                        await self.domain.check(
+                            RolloutCheck(case_id=record.id, options=args.payload.options),
+                            tenant,
+                        )
+                    )
                 passages = [
-                    await self.repository.get_passage(tenant, citation.passage_id)
+                    await self.repository.get_passage(tenant, citation.passage_id, scopes)
                     for claim in args.payload.rationale + args.payload.objections
                     for citation in claim.citations
                 ]
-                checked = self.policy.validate(args.payload, passages)
+                checked = self.policy.validate(args.payload, passages, results)
                 if checked != args.payload or checked.status != "READY":
                     raise DomainError(
                         "POLICY_BLOCK", "The exact decision does not pass validation."
@@ -153,9 +179,12 @@ class ToolRouter:
             spec.schema.model_validate(arguments)
         except ValidationError as error:
             raise DomainError("INVALID_INPUT", "The tool input is invalid.") from error
+        use_transport = self.transport is not None and not (
+            self.settings.cve_tools and spec.server in {"decisions", "knowledge"}
+        )
         result = (
             await self.transport.call(spec, arguments)
-            if self.transport is not None
+            if use_transport
             else await self.services.call(name, arguments, tenant)
         )
         if result.error:

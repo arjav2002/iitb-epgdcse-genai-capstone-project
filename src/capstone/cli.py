@@ -1,11 +1,12 @@
 import argparse
 import asyncio
 import json
+import logging
 import os
 import secrets
 import time
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from dotenv import load_dotenv
@@ -13,6 +14,7 @@ from pydantic import ValidationError
 
 from capstone.core.config import Rule, load_settings, require_env
 from capstone.core.security import DomainError, scrub_data
+from capstone.modules.cve_intelligence.services.mcp_tools import DOMAIN_SERVERS
 from capstone.modules.deliberation.models.decision import (
     CaseRecord,
     DecisionRequest,
@@ -36,7 +38,7 @@ async def smoke(
     if provider is not None:
         settings.provider = provider
     if settings.provider == "openai":
-        require_env("CAPSTONE_MODEL_KEY")
+        raise DomainError("LIVE_CHAT_DISABLED", "Use the approved CVE chat smoke command.")
     if model is not None:
         for agent in settings.agents.values():
             agent.model = model
@@ -172,11 +174,26 @@ def main():
     test.add_argument("--model", help="Override all role models for this isolated sample.")
     test.add_argument("--report", type=Path, help="Write a report without credentials.")
     mcp = commands.add_parser("mcp")
-    mcp.add_argument("server", choices=["knowledge", "records", "policy", "decisions"])
+    mcp.add_argument(
+        "server", choices=["knowledge", "records", "policy", "decisions", *DOMAIN_SERVERS]
+    )
     mcp.add_argument("--transport", choices=["stdio", "http"], default="stdio")
     mcp.add_argument("--host", default="127.0.0.1")
     mcp.add_argument("--port", type=int, default=8000)
+    mcp.add_argument("--demo", action="store_true")
     commands.add_parser("migrate")
+    commands.add_parser("cve-seed", help="Seed the offline synthetic case into the local database.")
+    commands.add_parser(
+        "embedding-smoke", help="Run two live embedding requests against local pgvector."
+    )
+    chat = commands.add_parser(
+        "cve-chat-smoke", help="Run a bounded live chat smoke test after approval."
+    )
+    chat.add_argument("--approved", action="store_true")
+    for name in ("notion-import", "notion-revoke"):
+        notion = commands.add_parser(name)
+        notion.add_argument("case_id")
+        notion.add_argument("page_id", type=UUID)
     evaluate = commands.add_parser("evaluate")
     evaluate.add_argument("cases", type=Path)
     evaluate.add_argument("--output", type=Path, required=True)
@@ -193,8 +210,11 @@ def main():
     elif args.command == "mcp":
         from capstone.modules.tools.controllers.mcp import build_server
 
-        server = build_server(args.server, args.transport)
+        server = build_server(args.server, args.transport, demo=args.demo)
         options = {"host": args.host, "port": args.port} if args.transport == "http" else {}
+        if args.demo and args.transport == "http":
+            # Fixture calls are independent and need no background event stream.
+            options.update(stateless_http=True, json_response=True)
         server.run(transport=args.transport, **options)
     elif args.command == "smoke":
         asyncio.run(smoke(args.approve, args.provider, args.model, args.report))
@@ -204,6 +224,20 @@ def main():
 
         require_env("CAPSTONE_DATABASE_URL")
         command.upgrade(Config("alembic.ini"), "head")
+    elif args.command in {
+        "cve-seed",
+        "embedding-smoke",
+        "cve-chat-smoke",
+        "notion-import",
+        "notion-revoke",
+    }:
+        from capstone.modules.cve_intelligence.services.operations import operate
+
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+        try:
+            asyncio.run(operate(args))
+        except DomainError as error:
+            raise SystemExit(f"{error.code}: {error}") from None
     elif args.command == "evaluate":
         from capstone.modules.deliberation.services.evaluation import evaluate
 

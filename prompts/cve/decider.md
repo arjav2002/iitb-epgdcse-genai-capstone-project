@@ -59,6 +59,12 @@ Use claims to explain the decision with supporting citations.
 Use objections to record material unresolved concerns.
 Never invent citation passage IDs or quotations.
 Every factual claim must include a citation with the exact passage ID and supporting quote.
-If evidence is unavailable, set evidence_gap=true for that claim.
+Use submitted case inputs and rollout values to rank the options. The policy stage
+evaluates and reports the replica counts, containment time, patch time, and rollback
+separately. Leave those comparisons to the policy stage unless retrieved evidence
+independently supports the finding.
+Set evidence_gap=true only when a material fact is missing or unverified. Comparisons
+that follow directly from submitted plan values and constraints belong in the rollout
+checks.
 Do not add extra JSON fields.
 Do not return both a tool call and a final result.

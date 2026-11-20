@@ -295,32 +295,54 @@ class Workflow:
                 raise DomainError("CONTEXT_EXHAUSTED", "The request exceeds the context budget.")
         return context
 
+    async def _record_model_call(
+        self, state: GraphState, role: str, error_code: str | None = None
+    ) -> None:
+        agent = self.settings.agents[role]
+        await self._event(
+            state,
+            role,
+            "model_call",
+            "Rejected a model response." if error_code else "Completed a model call.",
+            {
+                "model": "mock" if self.settings.provider == "mock" else agent.model,
+                "temperature": agent.temperature,
+                "usage": getattr(self.provider, "usage", {}),
+                "request_id": getattr(self.provider, "last_request_id", None),
+                "response_model": getattr(self.provider, "response_model", None),
+                "output_format": self.settings.output_format,
+                "output_contract": agent.contract,
+                "max_output_tokens": agent.max_output_tokens,
+                "reasoning_enabled": self.settings.reasoning_enabled,
+                **({"error": error_code} if error_code else {}),
+            },
+        )
+
     async def _agent(self, state, role):
         observations = []
-        for _ in range(self.settings.agent_turns):
+        correction_used = False
+        for attempt in range(self.settings.agent_turns):
             state["model_calls"] += 1
-            result = await self.provider.turn(
-                role, self.settings, self._context(state, role, observations)
-            )
-            await self._event(
-                state,
-                role,
-                "model_call",
-                "Completed a model call.",
-                {
-                    "model": "mock"
-                    if self.settings.provider == "mock"
-                    else self.settings.agents[role].model,
-                    "temperature": self.settings.agents[role].temperature,
-                    "usage": getattr(self.provider, "usage", {}),
-                    "request_id": getattr(self.provider, "last_request_id", None),
-                    "response_model": getattr(self.provider, "response_model", None),
-                    "output_format": self.settings.output_format,
-                    "output_contract": self.settings.agents[role].contract,
-                    "max_output_tokens": self.settings.agents[role].max_output_tokens,
-                    "reasoning_enabled": self.settings.reasoning_enabled,
-                },
-            )
+            try:
+                result = await self.provider.turn(
+                    role, self.settings, self._context(state, role, observations)
+                )
+            except DomainError as error:
+                if error.code not in {"INVALID_MODEL_RESPONSE", "INVALID_CITATION"}:
+                    raise
+                await self._record_model_call(state, role, error.code)
+                if (
+                    not self.settings.cve_tools
+                    or correction_used
+                    or attempt + 1 == self.settings.agent_turns
+                ):
+                    raise
+                correction_used = True
+                observations.append(
+                    {"validation_errors": [{"validator": error.code, "required": str(error)}]}
+                )
+                continue
+            await self._record_model_call(state, role)
             if result.final is not None:
                 contract_id = self.settings.agents[role].contract
                 issues = []

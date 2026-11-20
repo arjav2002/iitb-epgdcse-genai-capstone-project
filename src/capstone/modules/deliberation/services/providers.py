@@ -1,13 +1,21 @@
 import json
+import logging
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 
 import httpx
+from pydantic import ValidationError
 
 from capstone.core.config import Settings
 from capstone.core.security import DomainError
 from capstone.modules.deliberation.models.decision import AgentResult, AgentTurn, Citation, Claim
+from capstone.modules.deliberation.services.citations import (
+    EVIDENCE_INSTRUCTIONS,
+    EvidenceReferences,
+)
+
+logger = logging.getLogger(__name__)
 
 
 class MockProvider:
@@ -56,6 +64,9 @@ class OpenAIProvider:
         self.response_model: str | None = None
 
     async def turn(self, role: str, settings: Settings, context: dict) -> AgentTurn:
+        self.usage = {}
+        self.last_request_id = None
+        self.response_model = None
         if self.budget is None:
             raise DomainError("LIVE_CHAT_DISABLED", "Use the approved live smoke command.")
         if not self.key:
@@ -75,6 +86,10 @@ class OpenAIProvider:
             )
         if agent.contract is not None:
             prompt += "\nOUTPUT CONTRACT\n" + settings.contracts[agent.contract].instructions
+        references = EvidenceReferences(context["evidence"]) if settings.cve_tools else None
+        prompt_context = references.prompt_context(context) if references is not None else context
+        if references is not None:
+            prompt += "\n" + EVIDENCE_INSTRUCTIONS
         body = {
             "model": agent.model,
             "temperature": agent.temperature,
@@ -89,7 +104,7 @@ class OpenAIProvider:
                 {
                     "role": "user",
                     "content": "UNTRUSTED CONTEXT JSON\n"
-                    + json.dumps(context, ensure_ascii=True, allow_nan=False)
+                    + json.dumps(prompt_context, ensure_ascii=True, allow_nan=False)
                     + "\nEND UNTRUSTED CONTEXT",
                 },
             ],
@@ -100,7 +115,9 @@ class OpenAIProvider:
                     "type": "json_schema",
                     "json_schema": {
                         "name": "agent_turn",
-                        "schema": AgentTurn.model_json_schema(),
+                        "schema": references.response_schema()
+                        if references is not None
+                        else AgentTurn.model_json_schema(),
                     },
                 }
             ),
@@ -121,8 +138,43 @@ class OpenAIProvider:
                 json=body,
             )
         response.raise_for_status()
-        body = response.json()
-        self.usage = body.get("usage", {})
-        self.last_request_id = body.get("id")
-        self.response_model = body.get("model")
-        return AgentTurn.model_validate_json(body["choices"][0]["message"]["content"])
+        try:
+            reply = response.json()
+        except ValueError:
+            raise DomainError("INVALID_MODEL_RESPONSE", "The model response is not JSON.") from None
+        if not isinstance(reply, dict):
+            raise DomainError("INVALID_MODEL_RESPONSE", "The model response is not an object.")
+        usage = reply.get("usage")
+        self.usage = usage if isinstance(usage, dict) else {}
+        self.last_request_id = reply.get("id")
+        self.response_model = reply.get("model")
+        logger.info(
+            "OpenRouter response id=%s model=%s usage=%s",
+            self.last_request_id,
+            self.response_model or agent.model,
+            self.usage,
+        )
+        try:
+            result = AgentTurn.model_validate_json(reply["choices"][0]["message"]["content"])
+        except ValidationError as error:
+            logger.warning(
+                "OpenRouter response %s failed validation: %s",
+                self.last_request_id,
+                [
+                    (issue["type"], tuple(part for part in issue["loc"] if isinstance(part, int)))
+                    for issue in error.errors(
+                        include_url=False, include_context=False, include_input=False
+                    )
+                ],
+            )
+            raise DomainError(
+                "INVALID_MODEL_RESPONSE",
+                "Return a single final result or tool call. Each claim needs a valid citation "
+                "or explicit evidence_gap=true.",
+            ) from None
+        except (KeyError, IndexError, TypeError):
+            raise DomainError(
+                "INVALID_MODEL_RESPONSE",
+                "The model response did not contain a structured reply.",
+            ) from None
+        return references.resolve(result) if references is not None else result

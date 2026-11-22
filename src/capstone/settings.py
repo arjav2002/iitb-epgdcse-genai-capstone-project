@@ -42,9 +42,12 @@ class Features(Strict):
     """Each citation must name a passage that a tool returned in this run, with an exact quote."""
     guardrails: bool = True
     lessons: bool = True
+    session_memory: bool = True
+    """Every agent gets LangMem tools for its user's session memory. A new session starts
+    with a copy of the approved general lessons in it."""
     reflexion: bool = True
-    """After each run that no guardrail blocked, propose at most one lesson from what happened
-    (the reviewer's decision, objections, blocks, replans). A person must approve it."""
+    """When a session closes, propose general lessons from it: new ones, and changes to the
+    copied general lessons. A person must approve each one."""
     policy_gate: bool = True
     """Code rules that can block a result. With the gate off, the action step never writes."""
 
@@ -76,6 +79,9 @@ class Memory(Strict):
     trim_tool_tokens: int = 30000
     """Short-term memory: clear older tool results above this many tokens."""
     max_lessons: int = 3
+    seed_lessons: int = 20
+    """Session memory: copy at most this many approved general lessons (newest first) into a
+    new session."""
     playbook: str = ""
     """A frozen playbook name. Empty: use the approved lessons as they are now."""
     tenants: bool = False

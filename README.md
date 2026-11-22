@@ -9,7 +9,9 @@ The old CVE workflow is kept at the tag `cve-workflow-v1`.
 
 ## Graph
 
-`guard_input -> plan -> work -> critique -> policy -> guard_output -> review -> act`
+A run: `guard_input -> remember -> plan -> work -> critique -> policy -> guard_output -> review -> act -> finish`
+
+A close (`{"close": true}`): `reflect`
 
 - `work` is `fixed` (C0), `single` (C1), or `team` (C2: supervisor, specialists as tools, typed hand-off).
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded by `budget.replans`).
@@ -70,14 +72,45 @@ action as a tool call and its reply.
 - A request that the input guardrail blocks is not kept.
 
 
+## Session memory
+
+A session is one thread. Every agent has the LangMem tools `manage_memory` and `search_memory`
+for the session's own namespace, `("memories", user_id, thread_id)`.
+
+
+- The `remember` step runs once for each thread. It copies the newest approved general lessons
+  (at most `memory.seed_lessons`, or the frozen `memory.playbook`) into the session namespace.
+- The agents can search, add, change, and delete session memories. They cannot change the
+  general lessons.
+- `user_id` comes from `config["configurable"]`, as LangMem needs. `capstone run --user` sets it.
+  A thread keeps the user of its first request. With no user, it is `anonymous`.
+- Set `features.session_memory` to `false` to turn it off.
+
+
+A LangMem update writes the value again as only `{"content": ...}`. So the state keeps a
+`baseline` of the copied keys and their general lesson IDs, and the copies have UUID keys,
+because the tools accept only a UUID as a memory ID.
+
+
 ## Reflexion
 
-After each normal run, the `reflect` step looks at what happened: the reviewer's decision and
-reason, the critic's objections, the policy blocks, and the replans. It proposes at most one lesson.
+When a session closes, the `reflect` step looks at the outcome of each run (the reviewer's
+decision and reason, the critic's objections, the policy blocks, the replans) and at what the
+agents did to the session memory. It proposes general lessons that will help every later session.
 
-- Each lesson is `pending` until a person approves it (`/lessons/{key}/review` or `capstone lessons review`).
-- A run that a guardrail blocked is never reflected on.
-- `capstone eval` turns this step off, so held-out cases never become lessons. `--reflect` makes lessons from failed dev cases only.
+
+- Close a session with `capstone close <thread>`, `Engine.close()`, or the input `{"close": true}` on the thread.
+- A new memory can become a new general lesson.
+- A changed copy can become a correction (`replaces`). A deleted copy can become a retirement (`retires`).
+- Each proposal is `pending` until a person approves it (`/lessons/{key}/review` or `capstone lessons review`).
+  The approval of a correction or a retirement marks the old lesson `superseded` or `retired`.
+  An approved retirement gets the status `applied`, so it is never used as a lesson.
+- A correction to a shared lesson is a shared proposal, even from a tenant's session. A proposal
+  can take a lesson out of use only if both have the same tenant scope.
+- A session with no outcomes and no memory changes calls no model.
+- If the step fails, the session stays open. Close it again to retry.
+- A run that a guardrail blocked leaves no outcome.
+- `capstone eval` never closes a session and turns this step off, so held-out cases never become lessons. `--reflect` makes lessons from failed dev cases only.
 - Set `features.reflexion` to `false` to turn it off.
 
 
@@ -89,6 +122,7 @@ Set `memory.tenants` to `true` to keep their memory apart.
 - A run takes an optional `tenant`: `{"request": ..., "tenant": "org-a"}`, `capstone run --tenant`, or `tenant` in an eval case.
 - A lesson with no tenant is shared. A tenant sees the shared lessons and its own lessons only.
 - Action records are kept for each tenant.
+- A session keeps the tenant of its first request. A request for another tenant on the same thread is blocked.
 - The tenant is trusted operator input. It is not bound to the API token.
 
 

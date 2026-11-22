@@ -1,8 +1,10 @@
 """MCP tools and the hooks around every tool call.
 
 Before a call, the hook checks the agent's permission. Write tools are never given to an
-agent; only the action step calls them, after approval. After a call, the hook removes
-secrets, and logs the call. Call budgets use the built-in limit middleware."""
+agent; only the action step calls them, after approval. The one exception is the LangMem
+session memory tools: they write only to the session's own namespace in our store. After a
+call, the hook removes secrets, and logs the call. Call budgets use the built-in limit
+middleware."""
 
 import json
 import time
@@ -25,9 +27,32 @@ from capstone.settings import Settings
 log = get_logger("capstone.tools")
 
 
+SESSION_MEMORY = "capstone_session_memory"
+"""Metadata key that marks a LangMem session memory tool."""
+
+
 def is_write(tool: BaseTool) -> bool:
     """A tool is read-only only if its server marks it with `readOnlyHint`."""
     return not (tool.metadata or {}).get("readOnlyHint", False)
+
+
+def is_session_memory(tool: BaseTool) -> bool:
+    return bool((tool.metadata or {}).get(SESSION_MEMORY))
+
+
+def session_memory_tools() -> list[BaseTool]:
+    """LangMem tools for the session memory of `{user_id}` in `{thread_id}`."""
+    from langmem import create_manage_memory_tool, create_search_memory_tool
+
+    from capstone.memory import SESSION_TEMPLATE
+
+    tools = [
+        create_manage_memory_tool(namespace=SESSION_TEMPLATE),
+        create_search_memory_tool(namespace=SESSION_TEMPLATE),
+    ]
+    for tool in tools:
+        tool.metadata = {**(tool.metadata or {}), SESSION_MEMORY: True}
+    return tools
 
 
 async def load_tools(settings: Settings) -> list[BaseTool]:
@@ -53,7 +78,8 @@ class ToolHooks(AgentMiddleware):
 
     async def awrap_tool_call(self, request, handler):
         call, tool = request.tool_call, request.tool
-        if tool is not None and (call["name"] not in self.allowed or is_write(tool)):
+        writes = tool is not None and is_write(tool) and not is_session_memory(tool)
+        if tool is not None and (call["name"] not in self.allowed or writes):
             log.warning("tool_denied", agent=self.agent, tool=call["name"])
             return ToolMessage(
                 json.dumps({"data": None, "error": "tool_not_permitted_for_agent"}),

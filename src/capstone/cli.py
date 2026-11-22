@@ -1,4 +1,4 @@
-"""Command line: run, review, resume, evaluate, manage lessons, and draw the graph."""
+"""Command line: run, review, resume, close, evaluate, manage lessons, and draw the graph."""
 
 import argparse
 import asyncio
@@ -26,7 +26,8 @@ def show(value) -> None:
 async def run(args) -> int:
     async with open_engine(settings_of(args)) as engine:
         thread_id = args.thread or uuid4().hex
-        async for update in engine.stream(thread_id, args.request, tenant=args.tenant):
+        stream = engine.stream(thread_id, args.request, tenant=args.tenant, user_id=args.user)
+        async for update in stream:
             show(update)
         show(await engine.status(thread_id))
     return 0
@@ -52,6 +53,15 @@ async def resume(args) -> int:
     return 0
 
 
+async def close(args) -> int:
+    async with open_engine(settings_of(args)) as engine:
+        outcome = await engine.close(args.thread)
+        show(
+            {"thread_id": args.thread, "proposed_lessons": outcome["state"].get("proposed_lessons")}
+        )
+    return 0
+
+
 async def status(args) -> int:
     async with open_engine(settings_of(args)) as engine:
         show(await engine.status(args.thread))
@@ -67,7 +77,8 @@ async def graph(args) -> int:
 async def evaluate(args) -> int:
     settings = settings_of(args)
     # Eval runs must not propose lessons from inside the graph: held-out cases would leak into
-    # the playbook. `--reflect` makes lessons from failed dev cases only.
+    # the playbook. Eval never closes a session, and reflexion is off as well. `--reflect`
+    # makes lessons from failed dev cases only.
     features = settings.features.model_copy(update={"reflexion": False})
     settings = settings.model_copy(update={"features": features})
     cases = evaluation.load_cases(args.cases, args.split)
@@ -157,6 +168,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("request")
     p.add_argument("--thread")
     p.add_argument("--tenant", help="The organization (used when memory.tenants is on).")
+    p.add_argument("--user", help="The user of a new thread (default: anonymous).")
     p.set_defaults(handler=run)
 
     p = commands.add_parser("review")
@@ -168,7 +180,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--payload", help="A JSON file with the edited action.")
     p.set_defaults(handler=review)
 
-    for name, handler in (("resume", resume), ("status", status)):
+    for name, handler in (("resume", resume), ("status", status), ("close", close)):
         p = commands.add_parser(name)
         p.add_argument("thread")
         p.set_defaults(handler=handler)
@@ -191,7 +203,9 @@ def parser() -> argparse.ArgumentParser:
 
     p = commands.add_parser("lessons")
     p.add_argument("action", choices=["list", "review", "delete", "freeze"])
-    p.add_argument("--status", choices=["pending", "approved", "rejected"])
+    p.add_argument(
+        "--status", choices=["pending", "approved", "rejected", "superseded", "retired", "applied"]
+    )
     p.add_argument("--key")
     p.add_argument("--approve", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--reviewer", default="")

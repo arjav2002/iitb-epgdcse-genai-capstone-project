@@ -1,5 +1,5 @@
 {
-  "version": "cve-3",
+  "version": "cve-4",
   "graph": "team",
   "team": "capstone.modules.cve_intelligence.team:TEAM",
   "database": "artifacts/capstone.sqlite",
@@ -22,6 +22,7 @@
     "citation_check": true,
     "guardrails": true,
     "lessons": true,
+    "session_memory": true,
     "reflexion": true,
     "policy_gate": true
   },
@@ -29,6 +30,7 @@
     "history_tokens": 8000,
     "trim_tool_tokens": 30000,
     "max_lessons": 3,
+    "seed_lessons": 20,
     "playbook": "",
     "tenants": true
   },

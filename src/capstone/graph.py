@@ -3,12 +3,17 @@
 Agents and prompts are code too (`capstone.team`). The JSON settings choose the team, the
 models, the MCP servers, the budgets, and the feature switches.
 
-START -> guard_input -> plan -> work -> critique -> policy -> guard_output -> review -> act
--> reflect -> END
+A run (one request): START -> guard_input -> remember -> plan -> work -> critique -> policy ->
+guard_output -> review -> act -> finish -> END
 
-- `reflect` is Reflexion on every normal run: it may propose one pending lesson from the run's
-  own feedback (reviewer decision, objections, blocks, replans). A person must approve it. A run
-  that a guardrail blocked ends without it.
+A close (input `{"close": true}`): START -> reflect -> END
+
+- `remember` starts the session memory once per thread: it copies the approved general lessons
+  into the session's LangMem namespace. Every agent has the LangMem tools for that namespace.
+- `finish` keeps a short outcome of each run that no guardrail blocked.
+- `reflect` is Reflexion when the session closes. From the outcomes and from what the agents
+  did to the session memory, it proposes pending general lessons: new ones, corrections, and
+  retirements. A person must approve each one.
 - `work` is C0 (fixed workflow), C1 (one agent with all tools), or C2 (a supervisor that
   calls specialists as tools, with a typed hand-off).
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded).
@@ -51,13 +56,13 @@ from capstone.schemas import (
     InputState,
     Lesson,
     Plan,
-    Reflection,
     Report,
     Result,
+    SessionReflection,
     State,
 )
 from capstone.settings import Evidence, Settings
-from capstone.tools import agent_tools, middleware
+from capstone.tools import agent_tools, middleware, session_memory_tools
 
 ACTIONS = ("actions",)
 log = get_logger("capstone.graph")
@@ -65,6 +70,14 @@ log = get_logger("capstone.graph")
 
 def thread() -> str | None:
     return get_config().get("configurable", {}).get("thread_id")
+
+
+def session() -> tuple[str, ...]:
+    """The session memory namespace, from the same config keys that the LangMem tools use."""
+    configurable = get_config().get("configurable", {})
+    return memory.session_namespace(
+        configurable.get("user_id") or memory.ANONYMOUS, configurable["thread_id"]
+    )
 
 
 def action_namespace(tenant: str | None) -> tuple[str, ...]:
@@ -152,7 +165,10 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             start_on="human",
         )
 
-    def agent(name: str, prompt: str, agent_tools_: list[BaseTool], output):
+    remembering = session_memory_tools() if features.session_memory else []
+
+    def agent(name: str, prompt: str, agent_tools_: list[BaseTool], output, remember=True):
+        agent_tools_ = [*agent_tools_, *(remembering if remember else [])]
         return create_agent(
             models.default,
             agent_tools_,
@@ -166,7 +182,9 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     actions = action_catalogue([by_name[n] for n in settings.action_tools if n in by_name])
     planner = agent("planner", f"{prompts['plan']}\n\nAgents:\n{roster}{actions}", [], Plan)
     critic = agent("critic", prompts["critic"], [], Critique)
-    reflector = agent("reflector", prompts["reflect"], [], Reflection)
+    reflector = agent(
+        "reflector", prompts["reflect_session"], [], SessionReflection, remember=False
+    )
 
     if settings.graph == "fixed":
         worker = agent("fixed", prompts["fixed"] + actions, [], Result)
@@ -193,6 +211,9 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
 
     async def guard_input(state: State):
         # A new request on a thread starts a new run; only `messages` and `evidence` carry over.
+        if "session_tenant" in state and tenant_of(state) != state["session_tenant"]:
+            log.warning("tenant_changed_in_session", thread_id=thread())
+            return {"status": "blocked", "violations": ["tenant_changed_in_session"]}
         fresh = {
             "plan": {},
             "replans": 0,
@@ -203,7 +224,6 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             "payload_sha256": "",
             "review": {},
             "action_result": None,
-            "proposed_lesson": "",
         }
         if not features.guardrails:
             return {
@@ -224,6 +244,22 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             "request": request,
             "messages": [HumanMessage(request)],
         }
+
+    async def remember(state: State, runtime: Runtime):
+        """Start the session memory once per thread, with a copy of the general lessons. The
+        first request fixes the session's tenant."""
+        pinned = {} if "session_tenant" in state else {"session_tenant": tenant_of(state)}
+        if not features.session_memory or runtime.store is None or "baseline" in state:
+            return pinned
+        lessons = await memory.general_lessons(
+            runtime.store,
+            settings.memory.playbook,
+            settings.memory.seed_lessons,
+            tenant_of(state),
+        )
+        baseline = await memory.seed(runtime.store, session(), lessons)
+        log.info("session_memory_seeded", thread_id=thread(), lessons=len(baseline))
+        return {**pinned, "baseline": baseline}
 
     async def plan(state: State, runtime: Runtime):
         lessons = []
@@ -352,47 +388,79 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
 
         return route
 
-    def after_policy(state: State) -> Literal["guard_output", "reflect"]:
-        return "guard_output" if state.get("status") == "running" else "reflect"
+    def after_policy(state: State) -> Literal["guard_output", "finish"]:
+        return "guard_output" if state.get("status") == "running" else "finish"
 
-    def after_guard_output(state: State) -> Literal["review", "reflect", "__end__"]:
+    def after_guard_output(state: State) -> Literal["review", "finish", "__end__"]:
         if state.get("status") == "running":
             return "review"
-        return "reflect" if state.get("status") == "done" else END
+        return "finish" if state.get("status") == "done" else END
 
-    async def reflect(state: State, runtime: Runtime):
-        """Reflexion on a normal run: at most one pending lesson from the run's own feedback.
-        A run that a guardrail blocked never gets here. A failure here does not fail the run."""
-        if not features.reflexion or runtime.store is None:
-            return {}
+    def start(state: State) -> Literal["guard_input", "reflect"]:
+        return "reflect" if state.get("close") else "guard_input"
+
+    async def finish(state: State):
+        """Keep a short outcome of this run for the reflect step at session close."""
         review_ = state.get("review") or {}
-        case = {
+        outcome = {
             "request": state["request"],
-            "plan": state.get("plan"),
-            "answer": state.get("result", {}).get("answer"),
-            "action": state.get("result", {}).get("action"),
             "status": state.get("status"),
+            "answer": (state.get("result", {}).get("answer") or "")[:1000],
+            "action": state.get("result", {}).get("action"),
             "critic_objections": state.get("critique", {}).get("objections", []),
             "policy_violations": state.get("violations", []),
             "replans": state.get("replans", 0),
             "review": {k: review_.get(k) for k in ("decision", "reason") if review_.get(k)},
         }
+        return {"outcomes": [*state.get("outcomes", []), outcome]}
+
+    async def reflect(state: State, runtime: Runtime):
+        """Reflexion at session close. It proposes pending general lessons from the session's
+        outcomes and its memory changes. A failure here keeps the session open for a retry."""
+        if not features.reflexion or runtime.store is None:
+            return {"close": False}
         try:
-            found = await structured(reflector, json.dumps(case, default=str))
-        except Exception as error:  # noqa: BLE001 - the run is already finished
+            return {"close": False, **await propose_from_session(state, runtime.store)}
+        except Exception as error:  # noqa: BLE001 - the session stays open, so close it again
             log.warning("reflect_failed", thread_id=thread(), error=type(error).__name__)
-            return {}
-        if not found.get("lesson"):
-            log.info("reflect", thread_id=thread(), lesson=False)
-            return {}
-        lesson = Lesson.model_validate(found["lesson"])
-        key = await memory.propose(runtime.store, lesson, f"run:{thread()}", tenant_of(state))
-        log.info("reflect", thread_id=thread(), lesson=True)
-        return {"proposed_lesson": key}
+            return {"close": False}
+
+    async def propose_from_session(state: State, store) -> dict:
+        baseline = state.get("baseline", {})
+        now_ = await memory.snapshot(store, session()) if features.session_memory else {}
+        changed = memory.changes(baseline, now_)
+        case = {"outcomes": state.get("outcomes", []), **changed}
+        if not any(case.values()):
+            log.info("reflect", thread_id=thread(), lessons=0)
+            return {"proposed_lessons": []}
+        found = SessionReflection.model_validate(
+            await structured(reflector, json.dumps(case, default=str))
+        )
+        source, tenant = f"session:{thread()}", state.get("session_tenant")
+        keys = [await memory.propose(store, x, source, tenant) for x in found.lessons]
+        touched = {
+            c["general_id"]
+            for c in changed["changed_general_lessons"] + changed["deleted_general_lessons"]
+        }
+        for correction in found.corrections:
+            old = await store.aget(memory.LESSONS, correction.general_id)
+            if correction.general_id not in touched or old is None:
+                log.warning("reflect_unknown_general_id", thread_id=thread())
+                continue
+            if correction.lesson is not None:
+                lesson, kind = correction.lesson, {"replaces": correction.general_id}
+            else:
+                lesson = Lesson.model_validate({k: old.value[k] for k in ("text", "applies_when")})
+                kind = {"retires": correction.general_id}
+            # A change to a shared lesson is a shared proposal: it changes it for every tenant.
+            scope = old.value.get("tenant")
+            keys.append(await memory.propose(store, lesson, source, scope, **kind))
+        log.info("reflect", thread_id=thread(), lessons=len(keys))
+        return {"outcomes": [], "baseline": memory.rebase(baseline, now_), "proposed_lessons": keys}
 
     async def review(
         state: State,
-    ) -> Command[Literal["review", "act", "policy", "reflect"]]:
+    ) -> Command[Literal["review", "act", "policy", "finish"]]:
         action = state["result"]["action"]
         expected = payload_hash(action)
         decision = interrupt({"action": action, "payload_sha256": expected})
@@ -416,7 +484,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         if kind == "reject":
             reply = {"error": "rejected_by_reviewer", "reason": decision.get("reason")}
             return Command(
-                goto="reflect",
+                goto="finish",
                 update={
                     "status": "rejected",
                     "review": decision,
@@ -467,6 +535,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     retry = RetryPolicy(max_attempts=3)
     graph = StateGraph(State, input_schema=InputState)
     graph.add_node("guard_input", guard_input)
+    graph.add_node("remember", remember)
     graph.add_node("plan", plan, retry_policy=retry)
     graph.add_node("work", work, retry_policy=retry)
     graph.add_node("critique", critique, retry_policy=retry)
@@ -474,15 +543,18 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     graph.add_node("guard_output", guard_output, retry_policy=retry)
     graph.add_node("review", review)
     graph.add_node("act", act)
+    graph.add_node("finish", finish)
     graph.add_node("reflect", reflect)
-    graph.add_edge(START, "guard_input")
-    graph.add_conditional_edges("guard_input", stop_or("plan"), ["plan", END])
+    graph.add_conditional_edges(START, start)
+    graph.add_conditional_edges("guard_input", stop_or("remember"), ["remember", END])
+    graph.add_edge("remember", "plan")
     graph.add_edge("plan", "work")
     graph.add_conditional_edges("work", after_work)
     graph.add_conditional_edges("critique", after_critique)
     graph.add_conditional_edges("policy", after_policy)
     graph.add_conditional_edges("guard_output", after_guard_output)
-    graph.add_edge("act", "reflect")
+    graph.add_edge("act", "finish")
+    graph.add_edge("finish", END)
     graph.add_edge("reflect", END)
     return graph
 

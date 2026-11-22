@@ -11,7 +11,7 @@ from langchain_core.tools import BaseTool
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from capstone import inference, metrics, tracing
+from capstone import inference, memory, metrics, tracing
 from capstone.graph import Models, build
 from capstone.logs import get_logger
 from capstone.settings import Settings
@@ -70,9 +70,12 @@ class Engine:
     store: BaseStore
     tools: list[BaseTool]
 
-    def config(self, thread_id: str, callbacks: list | None = None) -> dict:
+    def config(
+        self, thread_id: str, callbacks: list | None = None, user_id: str | None = None
+    ) -> dict:
+        """`user_id` is always set, because the LangMem namespace template needs it."""
         return {
-            "configurable": {"thread_id": thread_id},
+            "configurable": {"thread_id": thread_id, "user_id": user_id or memory.ANONYMOUS},
             "recursion_limit": 60,
             "callbacks": [*tracing.callbacks(self.settings), *(callbacks or [])],
             "metadata": tracing.metadata(self.settings, thread_id),
@@ -86,21 +89,41 @@ class Engine:
         decision=None,
         callbacks: list | None = None,
         tenant: str | None = None,
+        user_id: str | None = None,
+        close: bool = False,
     ):
-        """Start a thread, continue it after a crash (no arguments), or answer a review."""
-        if request is not None:
-            payload: Any = {"request": request, **({"tenant": tenant} if tenant else {})}
+        """Start a run, continue it after a crash (no arguments), answer a review, or close the
+        session. A thread keeps the user of its first request."""
+        saved = (await self.status(thread_id))["state"]
+        user_id = saved.get("user_id") or user_id or memory.ANONYMOUS
+        if close:
+            payload: Any = {"close": True}
+        elif request is not None:
+            payload = {
+                "request": request,
+                "close": False,
+                "user_id": user_id,
+                **({"tenant": tenant} if tenant else {}),
+            }
         elif decision is not None:
             payload = Command(resume=decision)
         else:
             payload = None
         started = time.monotonic()
-        kind = "start" if request is not None else "review" if decision is not None else "resume"
+        kind = (
+            "close"
+            if close
+            else "start"
+            if request is not None
+            else "review"
+            if decision is not None
+            else "resume"
+        )
         log.info("run_start", thread_id=thread_id, kind=kind, config=self.settings.version)
         failed = None
         try:
             async for update in self.graph.astream(
-                payload, self.config(thread_id, callbacks), stream_mode="updates"
+                payload, self.config(thread_id, callbacks, user_id), stream_mode="updates"
             ):
                 yield jsonable(update)
         except BaseException as error:
@@ -124,8 +147,15 @@ class Engine:
         decision=None,
         callbacks: list | None = None,
         tenant: str | None = None,
+        user_id: str | None = None,
     ) -> dict:
-        async for _ in self.stream(thread_id, request, decision, callbacks, tenant):
+        async for _ in self.stream(thread_id, request, decision, callbacks, tenant, user_id):
+            pass
+        return await self.status(thread_id)
+
+    async def close(self, thread_id: str) -> dict:
+        """Close the session: the reflect step proposes general lessons from it."""
+        async for _ in self.stream(thread_id, close=True):
             pass
         return await self.status(thread_id)
 

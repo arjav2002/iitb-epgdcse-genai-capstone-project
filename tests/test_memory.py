@@ -55,3 +55,46 @@ async def test_a_tenant_sees_shared_lessons_and_its_own_only(store):
     assert len(await memory.listed(store, tenant="b")) == 2
     assert await memory.freeze(store, "a-v1", "a") == 2
     assert sorted(await memory.relevant(store, "x", "a-v1", 5, "a")) == ["For a.", "Shared."]
+
+
+def test_changes_find_new_changed_and_deleted_memories():
+    baseline = {
+        "k1": {"content": "Kept.", "general_id": "g1"},
+        "k2": {"content": "Old.", "general_id": "g2"},
+        "k3": {"content": "Gone.", "general_id": "g3"},
+        "k4": {"content": "Mine.", "general_id": None},
+    }
+    now = {"k1": "Kept.", "k2": "New.", "k4": "Mine, edited.", "k5": "Fresh."}
+    assert memory.changes(baseline, now) == {
+        "new_memories": ["Mine, edited.", "Fresh."],
+        "changed_general_lessons": [{"general_id": "g2", "before": "Old.", "after": "New."}],
+        "deleted_general_lessons": [{"general_id": "g3", "text": "Gone."}],
+    }
+    rebased = memory.rebase(baseline, now)
+    assert memory.changes(rebased, now) == {
+        "new_memories": [],
+        "changed_general_lessons": [],
+        "deleted_general_lessons": [],
+    }
+    assert rebased["k2"]["general_id"] == "g2" and rebased["k5"]["general_id"] is None
+
+
+async def test_a_session_starts_with_the_newest_general_lessons(store):
+    for text in ("One.", "Two.", "Three."):
+        key = await memory.propose(store, Lesson(text=text, applies_when=["x"]), "c")
+        await memory.review(store, key, True, "r", "ok")
+    lessons = await memory.general_lessons(store, "", 2)
+    baseline = await memory.seed(store, ("memories", "u", "t"), lessons)
+    assert len(baseline) == 2
+    assert {v["general_id"] for v in baseline.values()} == set(lessons)
+    assert all(len(k) == 36 for k in baseline)  # UUIDs, as the LangMem tools need
+
+
+async def test_a_tenant_proposal_cannot_take_a_shared_lesson_out_of_use(store):
+    shared = await memory.propose(store, Lesson(text="Shared.", applies_when=["x"]), "c")
+    await memory.review(store, shared, True, "r", "ok")
+    change = await memory.propose(
+        store, Lesson(text="For a.", applies_when=["x"]), "c", tenant="a", replaces=shared
+    )
+    await memory.review(store, change, True, "r", "ok")
+    assert (await store.aget(memory.LESSONS, shared)).value["status"] == "approved"

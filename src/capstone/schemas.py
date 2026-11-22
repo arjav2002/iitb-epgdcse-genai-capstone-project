@@ -78,10 +78,32 @@ class Reflection(Strict):
     """None when the case teaches nothing new."""
 
 
+class Correction(Strict):
+    """A change to one general lesson, from what the agents did to its copy in a session."""
+
+    general_id: Annotated[str, Field(min_length=1, max_length=100)]
+    lesson: Lesson | None = None
+    """The corrected lesson. None: the general lesson is wrong, so retire it."""
+
+
+class SessionReflection(Strict):
+    """What a closed session teaches every later session. A person approves each item."""
+
+    lessons: Annotated[list[Lesson], Field(max_length=5)]
+    """New general lessons. Each one must hold for all users, with no user or tenant details."""
+    corrections: Annotated[list[Correction], Field(max_length=5)]
+
+
 class InputState(TypedDict):
-    request: str
+    request: NotRequired[str]
+    """A new request on the thread. Each request starts a new run."""
+    close: NotRequired[bool]
+    """True closes the session: reflect on it, and propose general lessons for review."""
     tenant: NotRequired[str]
     """The organization that the request is for. Used only when `memory.tenants` is on."""
+    user_id: NotRequired[str]
+    """The user of the session, for the record. The session memory namespace takes the user
+    from `config["configurable"]["user_id"]`, as LangMem does; `Engine` sets both."""
 
 
 def merge(old: dict | None, new: dict | None) -> dict:
@@ -106,5 +128,13 @@ class State(InputState, total=False):
     payload_sha256: str
     review: dict
     action_result: Any
-    proposed_lesson: str
-    """The key of the pending lesson that the reflect step proposed for this run, if any."""
+    baseline: dict[str, dict]
+    """Session memory key -> {"content", "general_id"} as it was at the start of the session
+    (the copied general lessons) or at the last close. The reflect step compares the session
+    memory with it, because a LangMem update keeps only `content` in the stored value."""
+    session_tenant: str | None
+    """The tenant of the session's first request. A request for another tenant is blocked."""
+    outcomes: list[dict]
+    """One short record for each finished run of the session, for the reflect step."""
+    proposed_lessons: list[str]
+    """The keys of the pending general lessons that the last close proposed."""

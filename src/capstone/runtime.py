@@ -85,10 +85,11 @@ class Engine:
         request: str | None = None,
         decision=None,
         callbacks: list | None = None,
+        tenant: str | None = None,
     ):
         """Start a thread, continue it after a crash (no arguments), or answer a review."""
         if request is not None:
-            payload: Any = {"request": request}
+            payload: Any = {"request": request, **({"tenant": tenant} if tenant else {})}
         elif decision is not None:
             payload = Command(resume=decision)
         else:
@@ -122,8 +123,9 @@ class Engine:
         request: str | None = None,
         decision=None,
         callbacks: list | None = None,
+        tenant: str | None = None,
     ) -> dict:
-        async for _ in self.stream(thread_id, request, decision, callbacks):
+        async for _ in self.stream(thread_id, request, decision, callbacks, tenant):
             pass
         return await self.status(thread_id)
 

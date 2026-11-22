@@ -40,3 +40,18 @@ async def test_lessons_can_be_deleted(store):
     key = await memory.propose(store, Lesson(text="One.", applies_when=["x"]), "c1")
     await memory.delete(store, key)
     assert await memory.listed(store) == {}
+
+
+async def test_a_tenant_sees_shared_lessons_and_its_own_only(store):
+    keys = [
+        await memory.propose(store, Lesson(text=text, applies_when=["x"]), "c", tenant)
+        for text, tenant in [("Shared.", None), ("For a.", "a"), ("For b.", "b")]
+    ]
+    for key in keys:
+        await memory.review(store, key, True, "r", "ok")
+    assert sorted(await memory.relevant(store, "x", "", 5, "a")) == ["For a.", "Shared."]
+    assert await memory.relevant(store, "x", "", 5) == ["Shared."]
+    assert len(await memory.listed(store)) == 3
+    assert len(await memory.listed(store, tenant="b")) == 2
+    assert await memory.freeze(store, "a-v1", "a") == 2
+    assert sorted(await memory.relevant(store, "x", "a-v1", 5, "a")) == ["For a.", "Shared."]

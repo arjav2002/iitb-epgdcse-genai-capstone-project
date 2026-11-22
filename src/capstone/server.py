@@ -20,7 +20,7 @@ from capstone.tools import load_tools
 async def graph(runtime: ServerRuntime):
     logs.configure(os.environ.get("CAPSTONE_LOG_LEVEL", "INFO"))
     metrics.enable()
-    settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.toml"))
+    settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.json"))
     tools = await load_tools(settings) if runtime.execution_runtime else []
     compiled = build(settings, default_models(settings), tools).compile()
     yield compiled.with_config(

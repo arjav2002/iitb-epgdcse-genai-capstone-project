@@ -3,6 +3,7 @@ import json
 from langchain_core.messages import AIMessage, ToolMessage
 
 from capstone import citations
+from capstone.settings import Evidence
 
 
 def test_passages_are_found_in_any_tool_result_shape():
@@ -36,3 +37,10 @@ def test_check_needs_a_known_passage_and_an_exact_quote():
         "citation_unknown_passage:p2",
         "citation_quote_not_in_passage:p1",
     ]
+
+
+def test_passage_keys_come_from_the_settings():
+    keys = Evidence(id_keys=["ref"], text_keys=["body"])
+    value = {"ref": "r1", "body": "Text.", "id": "x", "text": "Other."}
+    assert citations.passages(value, keys) == {"r1": "Text."}
+    assert citations.passages(value) == {"x": "Other."}

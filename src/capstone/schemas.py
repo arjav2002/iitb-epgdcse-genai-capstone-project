@@ -1,6 +1,6 @@
 """Typed state and the typed outputs of the model steps."""
 
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
@@ -73,6 +73,8 @@ class Lesson(Strict):
 
 class InputState(TypedDict):
     request: str
+    tenant: NotRequired[str]
+    """The organization that the request is for. Used only when `memory.tenants` is on."""
 
 
 def merge(old: dict | None, new: dict | None) -> dict:

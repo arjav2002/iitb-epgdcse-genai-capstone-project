@@ -1,7 +1,7 @@
 # Capstone engine
 
 A use-case-neutral, multi-agent engine built on LangGraph and LangChain.
-You change agents, tools, MCP servers, memory, and switches in one config file.
+The graph shape, the agents, and the prompts are code. All other settings are in one JSON file.
 
 
 The old CVE workflow is kept at the tag `cve-workflow-v1`.
@@ -25,20 +25,46 @@ A citation is `{passage_id, quote}`. It is valid only if a tool returned that pa
 run, and the quote is an exact part of the passage text (`capstone.citations`).
 
 - The `work` step collects passages from all tool results, including the results of each specialist.
-- After an invalid citation, `work` answers again one time with feedback (`CITATION_RETRIES` in `graph.py`).
+- After an invalid citation, `work` answers again with feedback (`budget.citation_retries` times).
 - The `policy` step checks again and blocks the result if a citation is still invalid.
-- For a server with other field names, add them to `ID_KEYS` and `TEXT_KEYS` in `citations.py`.
+- For a server with other field names, add them to `evidence.id_keys` and `evidence.text_keys`.
+- To switch the check off, set `features.citation_check` to `false`.
 
 
 ## Config
 
-There is one config file, `configs/base.toml`. It holds prompts, model IDs, agents, MCP servers,
-budgets, and switches. All features are on.
+Settings are JSON (`capstone.settings`). Unknown keys fail. All features are on.
 
-- Add an MCP server: add a `[servers.<name>]` entry. It goes unchanged to `MultiServerMCPClient`.
-- Give a tool to an agent: add its name to `[agents.<name>].tools`.
+- `configs/base.json`: the use-case-neutral team, with no MCP servers.
+- `configs/cve.json`: Riya's CVE team, with Mrunal's MCP servers on `127.0.0.1:8001`, `8002`, and `8004`.
+
+- Add an MCP server: add an entry to `servers`. It goes unchanged to `MultiServerMCPClient`.
 - Allow a write: add the tool to `action_tools`. Only the `act` step calls it, after approval.
-- Tracing: set `[tracing].backend` to `langsmith` or `langfuse`.
+- Tracing: set `tracing.backend` to `langsmith` or `langfuse`.
+
+
+## Teams
+
+Agents and prompts are code. `team` in the settings names a `capstone.team.Team` as `module:NAME`.
+A team has the specialists and the prompts of the graph steps.
+
+- `capstone.team:TEAM`: the neutral team (researcher, analyst, reviewer).
+- `capstone.modules.cve_intelligence.team:TEAM`: Riya's team. It uses her `AGENT_CONTRACTS`
+  and her `prompts/cve/*.txt` unchanged. Her decider prompt is added to the supervisor, and
+  her critic prompt is the critic step.
+
+To add, remove, or change an agent, or to give it a tool, edit its team.
+
+
+## Tenants
+
+A tenant is one organization whose data must stay apart from other organizations.
+Set `memory.tenants` to `true` to keep their memory apart.
+
+- A run takes an optional `tenant`: `{"request": ..., "tenant": "org-a"}`, `capstone run --tenant`, or `tenant` in an eval case.
+- A lesson with no tenant is shared. A tenant sees the shared lessons and its own lessons only.
+- Action records are kept for each tenant.
+- The tenant is trusted operator input. It is not bound to the API token.
 
 
 ## Logs
@@ -102,7 +128,7 @@ Put `OPENROUTER_API_KEY` and `CAPSTONE_API_TOKEN` in `.env` (git-ignored) or in 
 ```
 uv sync
 uv run langgraph dev             # API and Studio on port 2024
-uv run capstone run "your request"
+uv run capstone --config configs/cve.json run "your request"
 uv run capstone review <thread> approve --sha <payload_sha256> --reviewer you
 uv run capstone resume <thread>
 uv run capstone eval cases/ --split dev --min-pass-rate 0.8

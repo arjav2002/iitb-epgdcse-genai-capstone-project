@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -10,10 +11,19 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
 from pydantic import Field
 
+from capstone import team
 from capstone.graph import Models
 from capstone.settings import Settings, load_settings
 
 ROOT = Path(__file__).resolve().parents[1]
+TEAM = dataclasses.replace(
+    team.TEAM,
+    agents={
+        **team.TEAM.agents,
+        "researcher": dataclasses.replace(team.TEAM.agents["researcher"], tools=("lookup",)),
+    },
+)
+"""The neutral team, with the example `lookup` tool for the researcher."""
 
 
 class ScriptedModel(BaseChatModel):
@@ -63,9 +73,9 @@ def result(answer="The answer.", citations=(), action=None, **extra):
 @pytest.fixture
 def settings(tmp_path):
     def make(**changes):
-        data = load_settings(ROOT / "configs" / "base.toml").model_dump()
+        data = load_settings(ROOT / "configs" / "base.json").model_dump()
         data["database"] = str(tmp_path / "test.sqlite")
-        data["agents"]["researcher"]["tools"] = ["lookup"]
+        data["team"] = "conftest:TEAM"
         data["action_tools"] = ["record"]
         data["approval_argument"] = "approval"
         for key, value in changes.items():

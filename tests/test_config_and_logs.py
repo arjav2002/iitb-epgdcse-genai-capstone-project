@@ -1,3 +1,4 @@
+import json
 import logging
 from pathlib import Path
 
@@ -7,11 +8,14 @@ from capstone import guardrails, logs
 from capstone.settings import load_settings
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs" / "base.toml"
+CONFIG = ROOT / "configs" / "base.json"
 
 
-def test_there_is_one_config_file():
-    assert [p.name for p in (ROOT / "configs").rglob("*.toml")] == ["base.toml"]
+def test_settings_are_json_only():
+    configs = sorted(p.name for p in (ROOT / "configs").iterdir())
+    assert configs == ["base.json", "cve.json"]
+    for name in configs:
+        load_settings(ROOT / "configs" / name)
 
 
 def test_the_config_loads_with_all_features_on():
@@ -21,8 +25,10 @@ def test_the_config_loads_with_all_features_on():
 
 
 def test_unknown_config_keys_fail(tmp_path):
-    bad = tmp_path / "bad.toml"
-    bad.write_text(CONFIG.read_text("utf-8") + '\nexperiments = { e1 = { graph = "fixed" } }\n')
+    data = json.loads(CONFIG.read_text("utf-8"))
+    data["experiments"] = {"e1": {"graph": "fixed"}}
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps(data), "utf-8")
     with pytest.raises(ValueError):
         load_settings(bad)
 

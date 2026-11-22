@@ -26,7 +26,7 @@ def show(value) -> None:
 async def run(args) -> int:
     async with open_engine(settings_of(args)) as engine:
         thread_id = args.thread or uuid4().hex
-        async for update in engine.stream(thread_id, args.request):
+        async for update in engine.stream(thread_id, args.request, tenant=args.tenant):
             show(update)
         show(await engine.status(thread_id))
     return 0
@@ -128,25 +128,31 @@ async def lessons(args) -> int:
     async with open_engine(settings_of(args), tools=[]) as engine:
         store = engine.store
         if args.action == "list":
-            show(await memory.listed(store, status=args.status))
+            show(await memory.listed(store, status=args.status, tenant=args.tenant or ...))
         elif args.action == "review":
             show(await memory.review(store, args.key, args.approve, args.reviewer, args.reason))
         elif args.action == "delete":
             await memory.delete(store, args.key)
         elif args.action == "freeze":
-            show({"playbook": args.name, "lessons": await memory.freeze(store, args.name)})
+            show(
+                {
+                    "playbook": args.name,
+                    "lessons": await memory.freeze(store, args.name, args.tenant),
+                }
+            )
     return 0
 
 
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="capstone")
-    root.add_argument("--config", default="configs/base.toml")
+    root.add_argument("--config", default="configs/base.json")
     root.add_argument("--log-level", default="INFO")
     commands = root.add_subparsers(dest="command", required=True)
 
     p = commands.add_parser("run")
     p.add_argument("request")
     p.add_argument("--thread")
+    p.add_argument("--tenant", help="The organization (used when memory.tenants is on).")
     p.set_defaults(handler=run)
 
     p = commands.add_parser("review")
@@ -187,6 +193,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--reviewer", default="")
     p.add_argument("--reason", default="")
     p.add_argument("--name", help="Playbook name for freeze.")
+    p.add_argument("--tenant", help="Only shared lessons and this tenant's lessons.")
     p.set_defaults(handler=lessons)
     return root
 

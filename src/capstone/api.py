@@ -40,8 +40,9 @@ async def prometheus_metrics():
 
 
 @app.get("/lessons")
-async def lessons(store: Store, status: str | None = None):
-    return await memory.listed(store, status=status)
+async def lessons(store: Store, status: str | None = None, tenant: str | None = None):
+    """All lessons, or only the shared lessons and the lessons of `tenant`."""
+    return await memory.listed(store, status=status, tenant=tenant or ...)
 
 
 @app.post("/lessons/{key}/review")
@@ -59,8 +60,8 @@ async def delete_lesson(key: str, store: Store):
 
 
 @app.post("/playbooks/{name}/freeze")
-async def freeze(name: str, store: Store):
+async def freeze(name: str, store: Store, tenant: str | None = None):
     try:
-        return {"playbook": name, "lessons": await memory.freeze(store, name)}
+        return {"playbook": name, "lessons": await memory.freeze(store, name, tenant)}
     except ValueError as error:
         raise HTTPException(409, str(error)) from None

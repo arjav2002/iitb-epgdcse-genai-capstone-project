@@ -1,0 +1,48 @@
+import dataclasses
+
+import pytest
+from conftest import ROOT
+
+from capstone import team
+from capstone.modules.cve_intelligence.agent_contracts import AGENT_CONTRACTS
+from capstone.settings import load_settings
+
+
+def test_the_configs_name_teams_that_load():
+    for name in ("base.json", "cve.json"):
+        team.load(load_settings(ROOT / "configs" / name).team)
+
+
+def test_a_team_needs_agents_and_every_step_prompt(monkeypatch):
+    import conftest
+
+    monkeypatch.setattr(conftest, "EMPTY", dataclasses.replace(team.TEAM, agents={}), raising=False)
+    monkeypatch.setattr(
+        conftest, "NO_CRITIC", dataclasses.replace(team.TEAM, prompts={}), raising=False
+    )
+    with pytest.raises(ValueError, match="at least one agent"):
+        team.load("conftest:EMPTY")
+    with pytest.raises(ValueError, match="no prompt"):
+        team.load("conftest:NO_CRITIC")
+
+
+def test_riyas_cve_team_uses_her_contracts_and_prompts():
+    cve = team.load("capstone.modules.cve_intelligence.team:TEAM")
+    assert set(cve.agents) == {
+        "proposer",
+        "threat_intel",
+        "infra_sre",
+        "business_owner",
+        "compliance",
+    }
+    for name, agent in cve.agents.items():
+        assert agent.description == AGENT_CONTRACTS[name].purpose
+        assert agent.tools and "search_knowledge" in agent.tools
+    prompts = [a.prompt for a in cve.agents.values()] + [
+        cve.prompts["supervisor"],
+        cve.prompts["critic"],
+    ]
+    for text in prompts:
+        assert "{role}" not in text and "{task}" not in text
+        assert "OUTPUT REQUIREMENTS" not in text and "AgentTurn" not in text
+    assert AGENT_CONTRACTS["decider"].name in cve.prompts["supervisor"]

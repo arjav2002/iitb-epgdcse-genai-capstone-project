@@ -1,4 +1,7 @@
-"""The LangGraph graph. Change agents, tools, prompts, and switches in the config, not here.
+"""The LangGraph graph. The shape of the graph is here, in code.
+
+Agents and prompts are code too (`capstone.team`). The JSON settings choose the team, the
+models, the MCP servers, the budgets, and the feature switches.
 
 START -> guard_input -> plan -> work -> critique -> policy -> guard_output -> review -> act -> END
 
@@ -27,19 +30,22 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, RetryPolicy, interrupt
 
 from capstone import citations, guardrails, memory, policies
+from capstone import team as teams
 from capstone.logs import get_logger
 from capstone.schemas import Action, Critique, Handoff, InputState, Plan, Report, Result, State
-from capstone.settings import Settings
+from capstone.settings import Evidence, Settings
 from capstone.tools import agent_tools, middleware
 
 ACTIONS = ("actions",)
-CITATION_RETRIES = 1
-"""Extra answers that the work step may give after invalid citations."""
 log = get_logger("capstone.graph")
 
 
 def thread() -> str | None:
     return get_config().get("configurable", {}).get("thread_id")
+
+
+def action_namespace(tenant: str | None) -> tuple[str, ...]:
+    return (*ACTIONS, "tenant", tenant) if tenant else ACTIONS
 
 
 @dataclass
@@ -77,9 +83,14 @@ def section(title: str, value) -> str:
 
 
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
-    prompts, features, budget = settings.prompts, settings.features, settings.budget
+    features, budget, keys = settings.features, settings.budget, settings.evidence
+    crew = teams.load(settings.team)
+    prompts = crew.prompts
     by_name = {t.name: t for t in tools}
     rules = policies.load(settings.policies)
+
+    def tenant_of(state: State) -> str | None:
+        return state.get("tenant") or None if settings.memory.tenants else None
 
     def agent(name: str, prompt: str, agent_tools_: list[BaseTool], output):
         return create_agent(
@@ -91,21 +102,27 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             name=name,
         )
 
-    roster = "\n".join(f"- {n}: {a.description}" for n, a in settings.agents.items())
+    roster = crew.roster()
     planner = agent("planner", f"{prompts['plan']}\n\nAgents:\n{roster}", [], Plan)
     critic = agent("critic", prompts["critic"], [], Critique)
 
     if settings.graph == "fixed":
         worker = agent("fixed", prompts["fixed"], [], Result)
     elif settings.graph == "single":
-        names = [n for a in settings.agents.values() for n in a.tools]
-        worker = agent("single", prompts["single"], agent_tools(tools, names), Result)
+        worker = agent("single", prompts["single"], agent_tools(tools, crew.tools()), Result)
     else:
-        team = [
-            specialist(n, a.description, agent(n, a.prompt, agent_tools(tools, a.tools), Report))
-            for n, a in settings.agents.items()
+        specialists = [
+            specialist(
+                n,
+                a.description,
+                agent(n, a.prompt, agent_tools(tools, list(a.tools)), Report),
+                keys,
+            )
+            for n, a in crew.agents.items()
         ]
-        worker = agent("supervisor", f"{prompts['supervisor']}\n\nAgents:\n{roster}", team, Result)
+        worker = agent(
+            "supervisor", f"{prompts['supervisor']}\n\nAgents:\n{roster}", specialists, Result
+        )
 
     async def guard_input(state: State):
         if not features.guardrails:
@@ -128,6 +145,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
                 state["request"],
                 settings.memory.playbook,
                 settings.memory.max_lessons,
+                tenant_of(state),
             )
         content = (
             state["request"]
@@ -165,12 +183,12 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         if settings.graph == "fixed":
             fixed = await fixed_evidence(state["request"])
             content += section("Evidence", fixed)
-            evidence = citations.passages(fixed)
+            evidence = citations.passages(fixed, keys)
         else:
             evidence = {}
         result, messages = await ask(worker, content)
-        evidence |= citations.from_messages(messages)
-        for _ in range(CITATION_RETRIES):
+        evidence |= citations.from_messages(messages, keys)
+        for _ in range(budget.citation_retries if features.citation_check else 0):
             seen = {**state.get("evidence", {}), **evidence}
             if not (invalid := citations.check(result["citations"], seen)):
                 break
@@ -178,7 +196,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             feedback = citations.FEEDBACK.format(violations=", ".join(invalid))
             retry = content + section("Your earlier answer", result) + section("Fix", feedback)
             result, messages = await ask(worker, retry)
-            evidence |= citations.from_messages(messages)
+            evidence |= citations.from_messages(messages, keys)
         return {"result": result, "evidence": evidence}
 
     async def fixed_evidence(request: str) -> dict:
@@ -217,9 +235,10 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         if not features.policy_gate:
             return {"violations": []}
         violations = policies.evaluate(rules, dict(state))
-        violations += citations.check(
-            state["result"].get("citations", []), state.get("evidence", {})
-        )
+        if features.citation_check:
+            violations += citations.check(
+                state["result"].get("citations", []), state.get("evidence", {})
+            )
         if violations:
             log.warning("policy_block", thread_id=thread(), violations=violations)
         return {"violations": violations, **({"status": "blocked"} if violations else {})}
@@ -287,8 +306,8 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         tool = by_name.get(action["tool"])
         if action["tool"] not in settings.action_tools or tool is None:
             return {"status": "blocked", "violations": ["action_tool_not_permitted"]}
-        store = runtime.store
-        if store is not None and (done := await store.aget(ACTIONS, sha)) is not None:
+        store, actions = runtime.store, action_namespace(tenant_of(state))
+        if store is not None and (done := await store.aget(actions, sha)) is not None:
             return {"status": "done", "action_result": done.value["result"]}
         arguments = dict(action["arguments"])
         if settings.approval_argument:
@@ -301,7 +320,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
                 "result": output,
                 "at": datetime.now(UTC).isoformat(timespec="seconds"),
             }
-            await store.aput(ACTIONS, sha, record)
+            await store.aput(actions, sha, record)
         return {"status": "done", "action_result": output}
 
     retry = RetryPolicy(max_attempts=3)
@@ -325,7 +344,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     return graph
 
 
-def specialist(name: str, description: str, agent) -> BaseTool:
+def specialist(name: str, description: str, agent, keys: Evidence | None = None) -> BaseTool:
     """The documented subagents pattern: a specialist is a tool of the supervisor.
 
     The report goes to the supervisor. The passages that the specialist's tools returned go in
@@ -333,7 +352,7 @@ def specialist(name: str, description: str, agent) -> BaseTool:
 
     async def call(task: str, context: str = "") -> tuple[str, dict]:
         report, messages = await ask(agent, Handoff(task=task, context=context).model_dump_json())
-        seen = citations.from_messages(messages)
+        seen = citations.from_messages(messages, keys or Evidence())
         return json.dumps(report), {citations.ARTIFACT: seen}
 
     return StructuredTool.from_function(

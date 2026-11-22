@@ -1,0 +1,55 @@
+{
+  "version": "base-2",
+  "graph": "team",
+  "team": "capstone.team:TEAM",
+  "database": "artifacts/capstone.sqlite",
+  "models": {
+    "default": "nvidia/nemotron-3.5-lightning:free",
+    "judge": "google/gemma-4-31b-it:free",
+    "guard": "",
+    "max_tokens": 4000,
+    "timeout": 90
+  },
+  "budget": {
+    "model_calls": 10,
+    "tool_calls": 6,
+    "revision_rounds": 2,
+    "replans": 1,
+    "citation_retries": 1
+  },
+  "features": {
+    "critic": true,
+    "citation_check": true,
+    "guardrails": true,
+    "lessons": true,
+    "policy_gate": true
+  },
+  "memory": {
+    "trim_tool_tokens": 30000,
+    "max_lessons": 3,
+    "playbook": "",
+    "tenants": false
+  },
+  "evidence": {
+    "id_keys": [
+      "passage_id",
+      "id"
+    ],
+    "text_keys": [
+      "text",
+      "content"
+    ]
+  },
+  "tracing": {
+    "backend": "none",
+    "project": "capstone"
+  },
+  "fixed": {
+    "tools": [],
+    "query_argument": "query"
+  },
+  "servers": {},
+  "policies": [],
+  "action_tools": [],
+  "approval_argument": ""
+}

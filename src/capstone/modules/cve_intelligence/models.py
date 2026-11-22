@@ -1,4 +1,3 @@
-
 from datetime import datetime
 from typing import Literal
 
@@ -82,6 +81,4 @@ class CVEAssessment(BaseModel):
     cve: CVEIntelligence
     affected_assets: list[AssetExposure] = Field(default_factory=list)
     business_impacts: list[BusinessImpact] = Field(default_factory=list)
-    remediation_options: list[RemediationOption] = Field(
-        default_factory=list
-    )
+    remediation_options: list[RemediationOption] = Field(default_factory=list)

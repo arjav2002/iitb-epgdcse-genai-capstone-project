@@ -4,19 +4,19 @@ A citation is a passage ID and an exact quote. It is valid only when a tool retu
 passage in this run and the quote is a part of the passage text. A model cannot cite a passage
 that it did not see, or put words into a passage that it did see.
 
-To read the passages of a new MCP server, add its field names to `ID_KEYS` and `TEXT_KEYS`."""
+The passage field names are in the settings (`evidence.id_keys`, `evidence.text_keys`)."""
 
 import json
 from typing import Any
 
 from langchain_core.messages import BaseMessage, ToolMessage
 
-ID_KEYS = ("passage_id", "id")
-TEXT_KEYS = ("text", "content")
-"""The first of these fields in a dict gives the passage ID and the passage text."""
+from capstone.settings import Evidence
+
+DEFAULT = Evidence()
 
 
-def passages(value: Any) -> dict[str, str]:
+def passages(value: Any, keys: Evidence = DEFAULT) -> dict[str, str]:
     """Every `{id, text}` passage inside a tool result. JSON in strings is opened too."""
     found: dict[str, str] = {}
 
@@ -34,8 +34,8 @@ def passages(value: Any) -> dict[str, str]:
         elif isinstance(item, dict) and item.get("type") == "text":
             walk(item.get("text"))  # an MCP content block, not a passage
         elif isinstance(item, dict):
-            pid = next((item[k] for k in ID_KEYS if isinstance(item.get(k), str | int)), None)
-            body = next((item[k] for k in TEXT_KEYS if isinstance(item.get(k), str)), None)
+            pid = next((item[k] for k in keys.id_keys if isinstance(item.get(k), str | int)), None)
+            body = next((item[k] for k in keys.text_keys if isinstance(item.get(k), str)), None)
             if pid is not None and body is not None:
                 found[str(pid)] = body
             for part in item.values():
@@ -49,17 +49,17 @@ ARTIFACT = "capstone_evidence"
 """A specialist's tool artifact holds `{ARTIFACT: {passage_id: text}}` for its tools' passages."""
 
 
-def from_messages(messages: list[BaseMessage]) -> dict[str, str]:
+def from_messages(messages: list[BaseMessage], keys: Evidence = DEFAULT) -> dict[str, str]:
     """The passages in the tool results of one agent run, including its specialists' runs."""
     found: dict[str, str] = {}
     for message in messages:
         if isinstance(message, ToolMessage):
-            found |= passages(message.content)
+            found |= passages(message.content, keys)
             artifact = message.artifact
             if isinstance(artifact, dict) and isinstance(artifact.get(ARTIFACT), dict):
                 found |= artifact[ARTIFACT]
             else:
-                found |= passages(artifact)
+                found |= passages(artifact, keys)
     return found
 
 

@@ -1,7 +1,10 @@
+import pytest
 from conftest import ACTION, CITE, NO_OBJECTIONS, PLAN, REPORT, result
 
+from capstone import memory
 from capstone.graph import payload_hash
 from capstone.runtime import open_engine
+from capstone.schemas import Lesson
 
 TEAM = {
     "Plan": [PLAN],
@@ -265,3 +268,28 @@ async def test_a_run_logs_its_steps_through_the_logger(settings, scripted, local
     tool_call = next(f for e, f in events if e == "tool_call")
     assert tool_call["args"] == {"query": "[REDACTED]"}
     assert all(f.get("thread_id") == "t1" for e, f in events if e in ("plan", "review"))
+
+
+async def test_citation_check_can_be_switched_off(settings, scripted, local_tools):
+    made_up = {"passage_id": "p9", "quote": "Not seen"}
+    models = scripted(Plan=[PLAN], Result=[result(citations=[made_up])])
+    config = settings(graph="single", features={"critic": False, "citation_check": False})
+    async with open_engine(config, models, local_tools[0]) as engine:
+        outcome = await engine.run("t1", "Question")
+    assert outcome["status"] == "done"
+
+
+@pytest.mark.parametrize("tenants", [True, False])
+async def test_the_plan_gets_only_the_lessons_that_the_tenant_may_see(
+    settings, scripted, local_tools, tenants
+):
+    models = scripted(Plan=[PLAN], Result=[result()])
+    config = settings(features={"critic": False}, memory={"tenants": tenants})
+    async with open_engine(config, models, local_tools[0]) as engine:
+        for text, tenant in [("Shared.", None), ("For a.", "a"), ("For b.", "b")]:
+            lesson = Lesson(text=text, applies_when=["question"])
+            key = await memory.propose(engine.store, lesson, "c", tenant)
+            await memory.review(engine.store, key, True, "r", "ok")
+        outcome = await engine.run("t1", "Question", tenant="a")
+    expected = ["For a.", "Shared."] if tenants else ["Shared."]
+    assert sorted(outcome["state"]["lessons"]) == expected

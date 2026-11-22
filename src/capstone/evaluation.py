@@ -22,7 +22,7 @@ from langchain.agents.structured_output import ToolStrategy
 from langchain_core.callbacks import AsyncCallbackHandler, UsageMetadataCallbackHandler
 from pydantic import BaseModel
 
-from capstone import memory
+from capstone import memory, team
 from capstone.logs import get_logger
 from capstone.schemas import Lesson
 
@@ -100,7 +100,9 @@ async def run_case(engine, case: dict, judge_with, timeout: float) -> dict:
     try:
         async with asyncio.timeout(timeout):
             callbacks = [recorder, usage]
-            outcome = await engine.run(thread_id, case["request"], callbacks=callbacks)
+            outcome = await engine.run(
+                thread_id, case["request"], callbacks=callbacks, tenant=case.get("tenant")
+            )
             if outcome["status"] == "awaiting_review" and "review" in case:
                 decision = dict(case["review"])
                 if decision.get("decision") == "approve":
@@ -202,7 +204,7 @@ def cohen_kappa(a: list[bool], b: list[bool]) -> float:
 async def reflect(engine, model, rows: list[dict], cases: list[dict]) -> list[str]:
     """Reflexion: turn each failed development case into one pending lesson."""
     by_id = {c["id"]: c for c in cases}
-    prompt = engine.settings.prompts["reflect"]
+    prompt = team.load(engine.settings.team).prompts["reflect"]
     agent = create_agent(model, [], system_prompt=prompt, response_format=ToolStrategy(Lesson))
     keys = []
     for row in rows:
@@ -219,7 +221,9 @@ async def reflect(engine, model, rows: list[dict], cases: list[dict]) -> list[st
             default=str,
         )
         out = await agent.ainvoke({"messages": [{"role": "user", "content": content}]})
-        keys.append(await memory.propose(engine.store, out["structured_response"], row["id"]))
+        tenant = case.get("tenant") if engine.settings.memory.tenants else None
+        lesson = out["structured_response"]
+        keys.append(await memory.propose(engine.store, lesson, row["id"], tenant))
     return keys
 
 

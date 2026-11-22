@@ -1,10 +1,13 @@
-"""One versioned config file holds prompts, model IDs, agents, MCP servers, and switches."""
+"""Settings come from one versioned JSON file: model IDs, MCP servers, budgets, and switches.
 
-import tomllib
+Agents and prompts are code (`capstone.team`); `team` names the team to use. The graph shape is
+code (`capstone.graph`). Unknown keys fail, so a typing error in the file is not ignored."""
+
+import json
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
 class Strict(BaseModel):
@@ -29,10 +32,14 @@ class Budget(Strict):
     """Calls of each tool in one agent run."""
     revision_rounds: int = 2
     replans: int = 1
+    citation_retries: int = 1
+    """Extra answers that the work step may give after invalid citations."""
 
 
 class Features(Strict):
     critic: bool = True
+    citation_check: bool = True
+    """Each citation must name a passage that a tool returned in this run, with an exact quote."""
     guardrails: bool = True
     lessons: bool = True
     policy_gate: bool = True
@@ -52,38 +59,42 @@ class Fixed(Strict):
     query_argument: str = "query"
 
 
+class Evidence(Strict):
+    """How to find passages in tool results: the first matching key gives the ID and the text."""
+
+    id_keys: list[str] = ["passage_id", "id"]
+    text_keys: list[str] = ["text", "content"]
+
+
 class Memory(Strict):
     trim_tool_tokens: int = 30000
     """Short-term memory: clear older tool results above this many tokens."""
     max_lessons: int = 3
     playbook: str = ""
     """A frozen playbook name. Empty: use the approved lessons as they are now."""
-
-
-class Agent(Strict):
-    description: str
-    prompt: str
-    tools: list[str] = []
-    """The only tools that this agent may call."""
+    tenants: bool = False
+    """Keep the lessons and action records of each tenant apart. Shared lessons (no tenant)
+    still apply to every tenant. Off: all memory is shared."""
 
 
 class Settings(Strict):
     version: str
     graph: Literal["fixed", "single", "team"] = "team"
     """C0 fixed workflow, C1 single agent, or C2 supervisor and specialists."""
+    team: str = "capstone.team:TEAM"
+    """The agents and prompts, as `module:NAME` of a `capstone.team.Team` in code."""
     database: str = "artifacts/capstone.sqlite"
     """A SQLite file, or a postgresql:// URL, for checkpoints and the long-term store."""
     models: Models
     budget: Budget = Budget()
     features: Features = Features()
     memory: Memory = Memory()
+    evidence: Evidence = Evidence()
     tracing: Tracing = Tracing()
-    prompts: dict[str, str]
-    agents: dict[str, Agent] = Field(min_length=1)
     servers: dict[str, dict[str, Any]] = {}
     """MCP connections, passed unchanged to `MultiServerMCPClient`. For example
-    `{transport = "stdio", command = "python", args = [...]}` in development, or
-    `{transport = "streamable_http", url = "http://knowledge:8000/mcp"}` in Docker."""
+    `{"transport": "stdio", "command": "python", "args": [...]}` in development, or
+    `{"transport": "streamable_http", "url": "http://knowledge:8000/mcp"}` in Docker."""
     fixed: Fixed = Fixed()
     policies: list[str] = []
     """Policy rules as `module:function`. Each takes the state and returns violations."""
@@ -94,5 +105,5 @@ class Settings(Strict):
     write server can check it again."""
 
 
-def load_settings(path: Path | str = "configs/base.toml") -> Settings:
-    return Settings.model_validate(tomllib.loads(Path(path).read_text(encoding="utf-8")))
+def load_settings(path: Path | str = "configs/base.json") -> Settings:
+    return Settings.model_validate(json.loads(Path(path).read_text(encoding="utf-8")))

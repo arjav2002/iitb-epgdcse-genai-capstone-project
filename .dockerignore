@@ -3,5 +3,6 @@
 !pyproject.toml
 !src/
 !configs/
+!prompts/
 **/__pycache__
 **/*.py[cod]

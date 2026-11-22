@@ -201,38 +201,32 @@ def cohen_kappa(a: list[bool], b: list[bool]) -> float:
     return 1.0 if expected == 1 else round((observed - expected) / (1 - expected), 3)
 
 
-async def reflect(engine, model, rows: list[dict], cases: list[dict]) -> list[str]:
-    """Reflexion on failed development cases: LangMem's prompt optimizer proposes changes to the
-    agents' prompts (procedural memory). Each change is pending until a person approves it."""
+async def reflect(engine, model, rows: list[dict], cases: list[dict]) -> dict[str, str]:
+    """Reflexion on failed development cases: LangMem's prompt optimizer proposes prompt
+    changes. Returns agent -> prompt. Prompts are code, so a person reviews each change."""
     settings = engine.settings
     crew = team.load(settings.team)
     by_id = {c["id"]: c for c in cases}
-    groups: dict[str | None, list] = {}
+    trajectories = []
     for row in rows:
         case = by_id[row["id"]]
         if row["passed"] or case.get("split") != "dev":
             continue
-        tenant = case.get("tenant") if settings.memory.tenants else None
         run = [
             HumanMessage(case["request"]),
             AIMessage(json.dumps(row.get("result"), default=str)),
         ]
         feedback = json.dumps({"expected": case.get("expect"), "failures": row["failures"]})
-        groups.setdefault(tenant, []).append((run, feedback))
-    keys = []
-    for tenant, trajectories in groups.items():
-        keys += await memory.improve_prompts(
-            engine.store,
-            model,
-            settings.memory.optimizer,
-            crew.agent_prompts(settings.graph),
-            trajectories,
-            crew.prompts["improve"],
-            tenant,
-            settings.memory.playbook,
-            source="eval:dev",
-        )
-    return keys
+        trajectories.append((run, feedback))
+    if not trajectories:
+        return {}
+    return await memory.optimize_prompts(
+        model,
+        settings.memory.optimizer,
+        crew.agent_prompts(settings.graph),
+        trajectories,
+        crew.prompts["improve"],
+    )
 
 
 def gate(report: dict, min_pass_rate: float) -> bool:

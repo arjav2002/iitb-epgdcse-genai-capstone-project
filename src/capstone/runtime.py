@@ -11,10 +11,10 @@ from langchain_core.tools import BaseTool
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from capstone import inference, metrics, tracing
-from capstone.graph import Models, build
+from capstone import inference, memory, metrics, tracing
+from capstone.graph import Models, action_namespace, build
 from capstone.logs import get_logger
-from capstone.settings import Settings
+from capstone.settings import Index, Settings
 from capstone.tools import load_tools
 
 log = get_logger("capstone.runtime")
@@ -34,15 +34,23 @@ def default_models(settings: Settings) -> Models:
     )
 
 
+def store_index(index: Index | None, embeddings=None) -> dict | None:
+    """The store's vector index. `embeddings` replaces the deployed model (for tests)."""
+    if index is None:
+        return None
+    embed = embeddings or inference.DeployedEmbeddings(index.embedding, caller="store")
+    return {"dims": index.dims, "embed": embed, "fields": index.fields}
+
+
 @asynccontextmanager
-async def persistence(database: str):
+async def persistence(database: str, index: dict | None = None):
     """SQLite for development and tests; Postgres in Docker."""
     if database.startswith(("postgres://", "postgresql://")):
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
         from langgraph.store.postgres.aio import AsyncPostgresStore
 
         saver_cm = AsyncPostgresSaver.from_conn_string(database)
-        store_cm = AsyncPostgresStore.from_conn_string(database)
+        store_cm = AsyncPostgresStore.from_conn_string(database, index=index)
     else:
         from pathlib import Path
 
@@ -52,7 +60,7 @@ async def persistence(database: str):
         if database != ":memory:":
             Path(database).parent.mkdir(parents=True, exist_ok=True)
         saver_cm = AsyncSqliteSaver.from_conn_string(database)
-        store_cm = AsyncSqliteStore.from_conn_string(database)
+        store_cm = AsyncSqliteStore.from_conn_string(database, index=index)
     async with saver_cm as saver, store_cm as store:
         await saver.setup()
         await store.setup()
@@ -151,6 +159,23 @@ class Engine:
             pass
         return await self.status(thread_id)
 
+    async def forget_thread(self, thread_id: str) -> dict:
+        """Delete the thread's checkpoints and its session memory."""
+        await self.graph.checkpointer.adelete_thread(thread_id)
+        items = await memory.forget_thread(self.store, thread_id)
+        log.info("forget_thread", thread_id=thread_id, items=items)
+        return {"thread_id": thread_id, "items": items}
+
+    async def forget_tenant(self, tenant: str) -> dict:
+        """Delete every thread of the tenant, and all of the tenant's own memory and records.
+        Shared general memory stays: it holds no tenant details."""
+        threads = await memory.tenant_threads(self.store, tenant)
+        for thread_id in threads:
+            await self.graph.checkpointer.adelete_thread(thread_id)
+        items = await memory.forget_tenant(self.store, tenant, action_namespace(tenant))
+        log.info("forget_tenant", threads=len(threads), items=items)
+        return {"tenant": tenant, "threads": threads, "items": items}
+
     async def status(self, thread_id: str) -> dict:
         snapshot = await self.graph.aget_state({"configurable": {"thread_id": thread_id}})
         values = dict(snapshot.values)
@@ -169,10 +194,13 @@ async def open_engine(
     settings: Settings,
     models: Models | None = None,
     tools: list[BaseTool] | None = None,
+    embeddings=None,
 ) -> AsyncIterator[Engine]:
     async with AsyncExitStack() as stack:
         metrics.enable()
-        saver, store = await stack.enter_async_context(persistence(settings.database))
+        saver, store = await stack.enter_async_context(
+            persistence(settings.database, store_index(settings.memory.index, embeddings))
+        )
         tools = await load_tools(settings) if tools is None else tools
         log.info(
             "engine_open",

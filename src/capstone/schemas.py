@@ -92,13 +92,6 @@ class Episode(Strict):
     """How it went, with the feedback: critic, policy, guardrails, and the reviewer."""
 
 
-class AgentPrompt(Strict):
-    """Procedural memory: the instructions (system prompt) of one agent."""
-
-    agent: Annotated[str, Field(min_length=1, max_length=100)]
-    prompt: Annotated[str, Field(min_length=1, max_length=20000)]
-
-
 class InputState(TypedDict):
     request: NotRequired[str]
     """A new request on the thread. Each request starts a new run."""
@@ -130,8 +123,8 @@ class State(InputState, total=False):
     review: dict
     action_result: Any
     baseline: dict[str, dict]
-    """Session memory key -> {"content", "general_id"} as it was at the start of the session
-    (the copied general facts) or at the last close. The reflect step compares the session
+    """Session memory key -> {"content", "general": [scope, key]} as it was at the start of the
+    session (the copied general facts) or at the last close. The reflect step compares the session
     memory with it, because a LangMem update keeps only `content` in the stored value."""
     session_tenant: str | None
     """The tenant of the session's first request. A request for another tenant is blocked."""
@@ -139,5 +132,17 @@ class State(InputState, total=False):
     """The keys of the session's episodes that a close already proposed."""
     messages_closed: int
     """How many `messages` a close already gave to the prompt optimizer."""
-    proposed: dict[str, list[str]]
-    """Memory kind -> the keys of the pending general memory that the last close proposed."""
+    run_start: int
+    """The length of `messages` before this run's request, so the run's own messages are known."""
+    memory_requests: list[dict]
+    """The general-memory approval requests (LangChain `ActionRequest`s) that wait for review."""
+    memory_written: list[dict]
+    """What the last memory review wrote: the request, the decision, and the key."""
+    proposed_prompts: Annotated[dict[str, str], merge]
+    """Agent -> a prompt change that the optimizer proposed. Prompts are code: a person reviews
+    the change as a code change (`capstone prompts diff`)."""
+    summarized_messages: list[AnyMessage]
+    """With `memory.summarize`: the history that the agents see, with a LangMem summary of the
+    older messages in place of them."""
+    context: dict
+    """LangMem's running summary of the thread (`SummarizationNode`)."""

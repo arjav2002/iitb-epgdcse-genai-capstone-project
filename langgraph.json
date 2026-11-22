@@ -5,6 +5,13 @@
   "graphs": {
     "capstone": "capstone.server:graph"
   },
+  "store": {
+    "index": {
+      "embed": "./src/capstone/server.py:embed_texts",
+      "dims": 1536,
+      "fields": ["content"]
+    }
+  },
   "http": {
     "app": "capstone.api:app",
     "enable_custom_route_auth": true

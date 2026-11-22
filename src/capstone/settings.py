@@ -44,14 +44,18 @@ class Features(Strict):
     session_memory: bool = True
     """Semantic memory: every agent gets LangMem tools for the session memory of facts
     (`Triple`s). A new session starts with a copy of the approved general facts in it."""
+    session_upkeep: bool = True
+    """After each run, LangMem's store manager corrects or removes the session facts that the
+    run contradicts. One more model call for each run."""
     episodic_memory: bool = True
     """Each run is kept as an `Episode`. Approved general episodes are few-shot examples for
     every agent."""
     procedural_memory: bool = True
-    """Every agent uses the newest approved version of its prompt, not the one in code."""
+    """At close, LangMem's prompt optimizer proposes prompt changes. Prompts are code, so a
+    person reviews each change as a code change (`capstone prompts diff`)."""
     reflexion: bool = True
-    """When a session closes, propose general memory from it: facts, episodes, and changes to
-    the agents' prompts. A person must approve each one, and can edit it first."""
+    """When a session closes, propose changes to general memory (facts and episodes) and to the
+    prompts. A person approves, edits, or rejects each memory change."""
     policy_gate: bool = True
     """Code rules that can block a result. With the gate off, the action step never writes."""
 
@@ -76,20 +80,43 @@ class Evidence(Strict):
     text_keys: list[str] = ["text", "content"]
 
 
+class Index(Strict):
+    """The store's vector index, the same for session and general memory. The archive is
+    never indexed. After a change of model, run `capstone memory reindex`."""
+
+    embedding: str
+    """An embedding model, called through `capstone.inference` like every other model."""
+    dims: int
+    fields: list[str] = ["content"]
+
+
 class Memory(Strict):
     history_tokens: int = 8000
     """Short-term memory: the planner and the work step see the thread's `messages`, trimmed to
     the last this many tokens. 0: no history, so each run starts with only its request."""
     trim_tool_tokens: int = 30000
     """Short-term memory: clear older tool results above this many tokens."""
+    summarize: bool = False
+    """Short-term memory: LangMem's `SummarizationNode` replaces the older messages with a
+    running summary, in place of only trimming them."""
+    summary_tokens: int = 256
+    """The longest summary, in tokens."""
+    summarize_after_tokens: int = 0
+    """Summarize only when the history is longer than this. 0: at `history_tokens`."""
+    index: Index | None = None
+    """None: no vector search. Search then returns the newest items."""
     seed_facts: int = 20
     """Copy at most this many approved general facts (newest first) into a new session."""
     facts_in_prompt: int = 10
     """Show each agent at most this many facts of its session memory. It can search for more."""
     examples: int = 3
     """Show each agent at most this many general episodes that match the request."""
+    similar: int = 5
+    """At close, give the store manager this many similar general items for each new one."""
+    max_episodes: int = 200
+    """Keep at most this many general episodes in each scope. The oldest go to the archive."""
     optimizer: Literal["prompt_memory", "metaprompt", "gradient"] = "prompt_memory"
-    """The LangMem prompt optimizer that proposes prompt changes when a session closes."""
+    """The LangMem prompt optimizer that proposes prompt changes at close and in eval."""
     playbook: str = ""
     """A frozen playbook name. Empty: use the approved general memory as it is now."""
     tenants: bool = False

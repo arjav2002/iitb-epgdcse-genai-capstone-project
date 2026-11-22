@@ -31,32 +31,28 @@ async def test_no_token_configured_fails_closed(monkeypatch):
         await authenticate("Bearer anything")
 
 
-async def test_edit_review_freeze_and_delete_memory(client):
+async def test_list_freeze_and_forget_memory(client):
     http, memory_store = client
-    prompt = {"agent": "critic", "prompt": "Check the sources."}
-    key = await memory.propose(memory_store, "procedural", prompt, source="dev-1")
-    pending = http.get("/memory/procedural", params={"status": "pending"}).json()
-    assert pending[key]["content"] == prompt
+    fact = {"subject": "KEV", "predicate": "is checked before", "object": "EPSS", "context": None}
+    args = {"action": "create", "scope": "a", "content": fact}
+    key = await memory.write(memory_store, "semantic", args, "test")
+    await memory.register(memory_store, "a", "t1")
+    assert http.get("/memory/semantic").json() == {}
+    listed = http.get("/memory/semantic", params={"tenant": "a"}).json()
+    assert listed[key]["content"] == fact
+    assert http.get("/memory/procedural").status_code == 422
+    assert http.get("/memory/semantic", params={"tenant": "_shared"}).status_code == 422
 
-    edited = {"agent": "critic", "prompt": "Check every source."}
-    body = {"content": edited, "editor": "lead"}
-    assert http.put(f"/memory/procedural/{key}", json=body).json()["content"] == edited
-    bad = {"content": {"agent": "critic"}, "editor": "lead"}
-    assert http.put(f"/memory/procedural/{key}", json=bad).status_code == 422
-    assert http.put(f"/memory/profile/{key}", json=body).status_code == 422
-
-    review = {"approve": True, "reviewer": "lead", "reason": "Helps."}
-    assert http.post(f"/memory/procedural/{key}/review", json=review).json()["status"] == "approved"
-    assert http.post(f"/memory/procedural/{key}/review", json=review).status_code == 409
-    assert http.put(f"/memory/procedural/{key}", json=body).status_code == 409
-    assert http.post("/memory/procedural/nope/review", json=review).status_code == 404
-
-    counts = {"semantic": 0, "episodic": 0, "procedural": 1}
-    assert http.post("/playbooks/v1/freeze").json() == {"playbook": "v1", "items": counts}
+    counts = {"semantic": 1, "episodic": 0}
+    frozen = http.post("/playbooks/v1/freeze", params={"tenant": "a"}).json()
+    assert frozen == {"playbook": "v1", "items": counts}
     assert http.post("/playbooks/v1/freeze").status_code == 409
 
-    assert http.delete(f"/memory/procedural/{key}").json() == {"deleted": key}
-    assert http.get("/memory/procedural").json() == {}
+    assert http.post("/threads/t1/forget").json() == {"thread_id": "t1", "items": 0}
+    await memory.register(memory_store, "a", "t2")
+    gone = http.post("/tenants/a/forget").json()
+    assert gone["threads"] == ["t2"] and gone["items"] >= 2
+    assert http.get("/memory/semantic", params={"tenant": "a"}).json() == {}
 
 
 def test_metrics_count_log_events_and_need_no_secret_labels(client):

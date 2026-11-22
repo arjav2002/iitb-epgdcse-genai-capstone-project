@@ -1,5 +1,5 @@
 {
-  "version": "base-4",
+  "version": "base-5",
   "graph": "team",
   "team": "capstone.team:TEAM",
   "database": "artifacts/capstone.sqlite",
@@ -22,6 +22,7 @@
     "citation_check": true,
     "guardrails": true,
     "session_memory": true,
+    "session_upkeep": true,
     "episodic_memory": true,
     "procedural_memory": true,
     "reflexion": true,
@@ -30,12 +31,24 @@
   "memory": {
     "history_tokens": 8000,
     "trim_tool_tokens": 30000,
+    "summarize": false,
+    "summary_tokens": 256,
+    "summarize_after_tokens": 0,
     "seed_facts": 20,
     "facts_in_prompt": 10,
     "examples": 3,
+    "similar": 5,
+    "max_episodes": 200,
     "optimizer": "prompt_memory",
     "playbook": "",
-    "tenants": false
+    "tenants": false,
+    "index": {
+      "embedding": "openai/text-embedding-3-small",
+      "dims": 1536,
+      "fields": [
+        "content"
+      ]
+    }
   },
   "evidence": {
     "id_keys": [

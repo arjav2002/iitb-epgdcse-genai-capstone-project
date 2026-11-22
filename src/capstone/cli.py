@@ -1,7 +1,8 @@
-"""Command line: run, review, resume, close, evaluate, manage memory, and draw the graph."""
+"""Command line: run, review, resume, close, evaluate, memory, prompts, forget, and the graph."""
 
 import argparse
 import asyncio
+import difflib
 import json
 from pathlib import Path
 from uuid import uuid4
@@ -9,6 +10,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 
 from capstone import evaluation, logs, memory
+from capstone import team as teams
 from capstone.runtime import chat_model, open_engine
 from capstone.settings import Settings, load_settings
 
@@ -56,7 +58,14 @@ async def resume(args) -> int:
 async def close(args) -> int:
     async with open_engine(settings_of(args)) as engine:
         outcome = await engine.close(args.thread)
-        show({"thread_id": args.thread, "proposed": outcome["state"].get("proposed")})
+        show(
+            {
+                "thread_id": args.thread,
+                "status": outcome["status"],
+                "memory_review": outcome["review"],
+                "proposed_prompts": sorted(outcome["state"].get("proposed_prompts", {})),
+            }
+        )
     return 0
 
 
@@ -142,18 +151,62 @@ async def memory_command(args) -> int:
     async with open_engine(settings_of(args), tools=[]) as engine:
         store = engine.store
         if args.action == "list":
-            show(await memory.listed(store, args.kind, args.status, args.tenant or ...))
-        elif args.action == "edit":
-            content = json.loads(Path(args.content).read_text("utf-8"))
-            show(await memory.edit(store, args.kind, args.key, content, args.reviewer))
+            scope = memory.scope_of(args.tenant)
+            show(await memory.listed(store, args.kind, scope, args.archived))
         elif args.action == "review":
-            review = (args.kind, args.key, args.approve, args.reviewer, args.reason)
-            show(await memory.review(store, *review))
-        elif args.action == "delete":
-            await memory.delete(store, args.kind, args.key)
+            return await memory_review(engine, args)
         elif args.action == "freeze":
             items = await memory.freeze(store, args.name, args.tenant)
             show({"playbook": args.name, "items": items})
+        elif args.action == "reindex":
+            show({"reindexed": await memory.reindex(store)})
+    return 0
+
+
+async def memory_review(engine, args) -> int:
+    """Answer a thread's general-memory review: a LangChain `HITLResponse`, from a JSON file
+    (`{"decisions": [...]}`), or approve or reject every request."""
+    if not args.thread:
+        log.error("review_needs_thread", hint="use --thread")
+        return 2
+    current = await engine.status(args.thread)
+    asked = [r for r in current["review"] if "action_requests" in r]
+    if not asked:
+        log.error("no_memory_review", thread_id=args.thread)
+        return 2
+    count = len(asked[0]["action_requests"])
+    if args.decisions:
+        response = json.loads(Path(args.decisions).read_text("utf-8"))
+    elif args.all in ("approve", "reject"):
+        response = {"decisions": [{"type": args.all}] * count}
+    else:
+        show(asked[0])
+        return 0
+    show(await engine.run(args.thread, decision=response))
+    return 0
+
+
+async def prompts_command(args) -> int:
+    """Print the proposed prompt changes of a thread as a diff of the prompts in code."""
+    settings = settings_of(args)
+    current = teams.load(settings.team).agent_prompts(settings.graph)
+    async with open_engine(settings, tools=[]) as engine:
+        proposed = (await engine.status(args.thread))["state"].get("proposed_prompts", {})
+    for agent, text in sorted(proposed.items()):
+        before = current.get(agent, "").splitlines(keepends=True)
+        after = (text + "\n").splitlines(keepends=True)
+        print(
+            "".join(difflib.unified_diff(before, after, f"{agent} (code)", f"{agent} (proposed)"))
+        )
+    return 0
+
+
+async def forget(args) -> int:
+    async with open_engine(settings_of(args), tools=[]) as engine:
+        if args.what == "thread":
+            show(await engine.forget_thread(args.id))
+        else:
+            show(await engine.forget_tenant(args.id))
     return 0
 
 
@@ -201,18 +254,26 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("labels")
     p.set_defaults(handler=kappa)
 
-    p = commands.add_parser("memory", help="Review general memory, and freeze a playbook.")
-    p.add_argument("action", choices=["list", "edit", "review", "delete", "freeze"])
+    p = commands.add_parser("memory", help="General memory: list, review, freeze, reindex.")
+    p.add_argument("action", choices=["list", "review", "freeze", "reindex"])
     p.add_argument("--kind", choices=list(memory.KINDS), default="semantic")
-    p.add_argument("--status", choices=memory.STATUSES)
-    p.add_argument("--key")
-    p.add_argument("--content", help="For edit: a JSON file with the new content.")
-    p.add_argument("--approve", action=argparse.BooleanOptionalAction, default=False)
-    p.add_argument("--reviewer", default="")
-    p.add_argument("--reason", default="")
+    p.add_argument("--tenant", help="The tenant's own items (default: the shared items).")
+    p.add_argument("--archived", action="store_true", help="List the archive.")
+    p.add_argument("--thread", help="For review: the closed thread.")
+    p.add_argument("--decisions", help='For review: a JSON file {"decisions": [...]}.')
+    p.add_argument("--all", choices=["approve", "reject"], help="For review: one decision.")
     p.add_argument("--name", help="Playbook name for freeze.")
-    p.add_argument("--tenant", help="Only shared items and this tenant's items.")
     p.set_defaults(handler=memory_command)
+
+    p = commands.add_parser("prompts", help="Show proposed prompt changes as a diff.")
+    p.add_argument("action", choices=["diff"])
+    p.add_argument("thread")
+    p.set_defaults(handler=prompts_command)
+
+    p = commands.add_parser("forget", help="Delete a thread, or everything of a tenant.")
+    p.add_argument("what", choices=["thread", "tenant"])
+    p.add_argument("id")
+    p.set_defaults(handler=forget)
     return root
 
 

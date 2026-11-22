@@ -74,85 +74,120 @@ action as a tool call and its reply.
 
 ## Long-term memory
 
-Every agent has long-term memory, in the three LangMem kinds (`capstone.memory`). The
-`Recall` middleware puts it in each agent's system prompt before each model call.
+Every agent has long-term memory, in two LangMem kinds (`capstone.memory`). The `Recall`
+middleware puts it in each agent's system prompt before each model call.
 
 
 | Kind | What it holds | How an agent uses it |
 |---|---|---|
 | Semantic | Facts, as `Triple`s (subject, predicate, object, context). No user profile. | The facts of its session memory are in its prompt. It has the LangMem tools to manage them. |
 | Episodic | One `Episode` for each run (observation, thoughts, action, result). | General episodes that match the request are few-shot examples in its prompt. |
-| Procedural | An `AgentPrompt` for each agent. | Its prompt is the newest approved version, not the prompt in code. |
 
 
-General memory is in `("general", kind)`. Only approved items are in use. A frozen
-`memory.playbook` replaces the approved items for a fixed eval run.
+Every item has the same LangMem format, `{"kind": "Triple", "content": {...}}`, in one of
+three places:
+
+
+| Place | Namespace | Who writes it |
+|---|---|---|
+| Session | `("session", thread_id, kind)` | The agents and LangMem, with no approval. Only that thread uses it. |
+| General | `("general", scope, kind)` | Only an approved request (see Reflexion). Every session uses it. |
+| Archive | `("archive", scope, kind)` | The old version of each changed, removed, or capped general item. It is not indexed, and no agent or tool reads it. |
+
+
+- `scope` is a tenant, or `_shared` for the items that every tenant uses.
+- Times come from the store (`created_at`, `updated_at`), never from the model. Recall gives the
+  newest items first.
+- With `memory.index` set, the store has a vector index (`embedding`, `dims`, `fields`), and
+  recall finds the nearest items. The same index is used for session and general memory. With
+  `memory.index` set to `null`, recall finds the items that share the most words.
+  `capstone memory reindex` embeds all items again after a model change.
+- A frozen `memory.playbook` replaces the general items for a fixed eval run.
+- Prompts are not memory. They are code. A proposed change is reviewed as a code change (see
+  Reflexion).
 
 
 ## Session memory
 
 A session is one thread. Every agent has the LangMem tools `manage_memory` and `search_memory`
-for the session's own namespace, `("memories", thread_id)`. A memory is a `Triple`.
+for the session's own facts, `("session", thread_id, "semantic")`.
 
 
-- The `remember` step runs once for each thread. It copies the newest approved general facts
-  (at most `memory.seed_facts`) into the session namespace.
+- The `remember` step runs once for each thread. It copies the newest general facts (at most
+  `memory.seed_facts`) into the session.
 - Each agent sees at most `memory.facts_in_prompt` facts in its prompt. It can search for more.
 - The agents can add, change, and delete session facts. They cannot change the general facts.
+- After each run, LangMem's `create_memory_store_manager` changes or removes the session facts
+  that the run shows are no longer true (`features.session_upkeep`). It needs no approval.
 - There is no user. Session memory belongs to the thread, and it is only for that session.
-  What applies to all sessions goes to the general memory, through review (see Reflexion).
+- With `memory.summarize`, LangMem's `SummarizationNode` gives the agents a summary of the
+  older messages instead of the trimmed history.
 - Set `features.session_memory` to `false` to turn it off.
 
 
-A LangMem update writes the value again as only `{"content": ...}`. So the state keeps a
-`baseline` of the copied keys and their general fact IDs, and the copies have UUID keys,
-because the tools accept only a UUID as a memory ID.
+The state keeps a `baseline` of the copied facts and their general `[scope, key]`, so the close
+can see what the session changed.
 
 
 ## Episodes
 
 The `episode` step ends each run that no guardrail blocked. LangMem's `create_memory_manager`
-writes the run as one `Episode` in `("episodes", thread_id)`.
+writes the run as one `Episode` in `("session", thread_id, "episodic")`.
 
 - The input is the request and the outcome: plan, answer, action, critic objections, policy
   violations, replans, and the reviewer's decision and reason.
 - If the step fails, the run is still done. Only its episode is lost.
-- Each agent sees at most `memory.examples` general episodes that share words with the request.
+- Each agent sees at most `memory.examples` general episodes that match the request.
 - An episode is kept only when `features.reflexion` is on, because only a close uses it.
 - Set `features.episodic_memory` to `false` to turn it off.
 
 
 ## Reflexion
 
-When a session closes, the `reflect` step proposes general memory from the session. A person
-must approve each proposal, and can edit it first.
+When a session closes, the `reflect` step makes requests for the general-memory tools
+(`manage_general_semantic`, `manage_general_episodic`). The `memory_review` step asks a person
+to approve them, with the LangChain human-in-the-loop format.
 
 
-- Facts: LangMem's `create_memory_store_manager` edits draft copies of the general facts, in
-  `("drafts", thread_id)`. Its input is what the agents did to the session facts, and the new
-  episodes. A new draft is a new fact. A changed draft is a correction (`replaces`). A deleted
-  draft is a retirement (`retires`). The drafts are then removed.
-- Episodes: each new episode of the session is a proposal.
+- Facts: LangMem's `create_memory_store_manager` edits draft copies of similar general facts, in
+  `("drafts", thread_id, kind)`. Its input is what the agents did to the session facts, and the
+  new episodes. A new draft is a `create`, a changed draft is an `update`, and a removed draft
+  is a `delete`. The drafts are then removed.
+- Episodes: the same store manager compares the new episodes with similar general episodes
+  (`memory.similar`). It adds, merges, or removes episodes. When an episode adds nothing new,
+  there is no request. At most `memory.max_episodes` general episodes are kept in each scope.
+  The oldest go to the archive.
 - Prompts: LangMem's `create_multi_prompt_optimizer` (`memory.optimizer`) reads the session's
-  new messages, with the new episodes as feedback. It can change the prompt of any agent:
-  planner, worker, critic, and each specialist. Each change is a proposal that `replaces` the
-  agent's prompt in use. In a tenant's session, a change to a shared prompt is a new prompt for
-  that tenant only, and the shared prompt stays in use for the other tenants.
+  new messages, with the new episodes as feedback. The changes go to `proposed_prompts` in the
+  state. `capstone prompts diff <thread>` prints them as a diff, for a code review.
 - Close a session with `capstone close <thread>`, `Engine.close()`, or the input `{"close": true}`.
-- A reviewer can edit a pending proposal (`PUT /memory/{kind}/{key}` or `capstone memory edit`).
-  The first content stays in `proposed_content`.
-- Approve or reject it with `/memory/{kind}/{key}/review` or `capstone memory review`.
-  The approval of a correction or a retirement marks the old item `superseded` or `retired`.
-  An approved retirement gets the status `applied`, so it is never in use.
-- A correction to a shared fact is a shared proposal, even from a tenant's session. Its
-  `origin_tenant` shows that tenant. A proposal
-  can take an item out of use only if both have the same tenant scope.
+- The interrupt value is a `HITLRequest`: `action_requests` (`name`, `args`, `description`) and
+  `review_configs`. Resume the thread with a `HITLResponse`:
+  `{"decisions": [{"type": "approve"} | {"type": "edit", "edited_action": {...}} | {"type": "reject"}]}`,
+  one decision for each request. An edit can change only the content. A `delete` cannot be
+  edited. An invalid reply writes nothing, and the step asks again.
+- `capstone memory review --thread <id>` shows the requests. Add `--all approve`, `--all reject`,
+  or `--decisions <file.json>` to answer.
+- Only an approved or edited request is written, with LangMem's `manage_memory` tool. The old
+  version goes to the archive first.
+- A correction to a shared fact is a shared request, even from a tenant's session. A new item
+  from a tenant's session is in the tenant's scope.
 - A session with no new messages, episodes, or fact changes calls no model.
-- All model steps run first, and the proposals are written last. If a step fails, no proposal
-  is written and the session stays open. Close it again to retry.
+- All model steps run in `reflect`, and the writes run only in `memory_review`. If a model step
+  fails, no request is made and the session stays open. Close it again to retry.
 - `capstone eval` never closes a session, and it turns reflexion off, so held-out cases never
-  become memory. Approved memory, with the approved episodes, is still used. `--reflect` proposes prompt changes from failed dev cases only.
+  become memory. General memory is still used. `--reflect` proposes prompt changes from failed
+  dev cases only.
 - Set `features.reflexion` to `false` to turn it off.
+
+
+## Forget
+
+- `capstone forget thread <id>` (or `Engine.forget_thread`) deletes the thread's checkpoints
+  and its session memory.
+- `capstone forget tenant <name>` (or `Engine.forget_tenant`) deletes the tenant's threads, its
+  own general items and their archive, its playbook items, and its action records.
+- Shared items stay. They are general knowledge, not about one case or tenant.
 
 
 ## Tenants
@@ -206,15 +241,19 @@ module, so one log stream holds the token usage of all callers.
 - `graphs`: `capstone.server:graph` builds the graph. The server supplies the checkpointer
   and the store. It loads the MCP tools only for a run.
 - `http.app`: `capstone.api:app` adds only the routes that LangGraph does not have:
-  `/memory/{kind}`, `PUT /memory/{kind}/{key}`, `/memory/{kind}/{key}/review`,
-  `DELETE /memory/{kind}/{key}`, and `/playbooks/{name}/freeze`. `kind` is `semantic`,
-  `episodic`, or `procedural`.
+  `GET /memory/{kind}?tenant=&archived=`, `POST /playbooks/{name}/freeze`,
+  `POST /threads/{id}/forget`, and `POST /tenants/{tenant}/forget`. `kind` is `semantic` or
+  `episodic`. These forget routes delete the store items. Delete the threads with the LangGraph
+  route `DELETE /threads/{id}`.
+- `store.index`: the vector index of the server's store. `embed_texts` uses `memory.index` of
+  the JSON settings. Keep `dims` the same in both files.
 - `auth`: `capstone.auth:auth` checks `Authorization: Bearer <CAPSTONE_API_TOKEN>` on all routes.
   Without the token, every request is refused. Studio still works in `langgraph dev`.
 
 
 The LangGraph server gives the run routes: threads, runs, streaming, and resume.
-To answer a review, resume the thread with `Command(resume={"decision": ..., "payload_sha256": ...})`.
+To answer an action review, resume the thread with `Command(resume={"decision": ..., "payload_sha256": ...})`.
+To answer a memory review, resume it with `Command(resume={"decisions": [...]})`.
 
 
 The CLI runs the graph in the same process:
@@ -234,7 +273,10 @@ uv run capstone --config configs/cve.json run "your request"
 uv run capstone review <thread> approve --sha <payload_sha256> --reviewer you
 uv run capstone resume <thread>
 uv run capstone close <thread>
-uv run capstone memory list --kind procedural --status pending
+uv run capstone memory review --thread <thread> --all approve
+uv run capstone memory list --kind semantic --archived
+uv run capstone prompts diff <thread>
+uv run capstone forget thread <thread>
 uv run capstone eval cases/ --split dev --min-pass-rate 0.8
 uv run pytest -q
 ```

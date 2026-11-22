@@ -45,12 +45,12 @@ def session_memory_tools() -> list[BaseTool]:
     `Triple`. There is no user and no user profile."""
     from langmem import create_manage_memory_tool, create_search_memory_tool
 
-    from capstone.memory import SESSION_TEMPLATE
+    from capstone.memory import SESSION_FACTS
     from capstone.schemas import Triple
 
     tools = [
-        create_manage_memory_tool(namespace=SESSION_TEMPLATE, schema=Triple),
-        create_search_memory_tool(namespace=SESSION_TEMPLATE),
+        create_manage_memory_tool(namespace=SESSION_FACTS, schema=Triple),
+        create_search_memory_tool(namespace=SESSION_FACTS),
     ]
     for tool in tools:
         tool.metadata = {**(tool.metadata or {}), SESSION_MEMORY: True}

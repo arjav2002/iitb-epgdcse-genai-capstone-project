@@ -99,6 +99,8 @@ def settings(tmp_path):
         data["action_tools"] = ["record"]
         data["approval_argument"] = "approval"
         data["features"]["reflexion"] = False
+        data["features"]["session_upkeep"] = False
+        data["memory"]["index"] = None
         for key, value in changes.items():
             if isinstance(value, dict) and isinstance(data.get(key), dict):
                 data[key] = {**data[key], **value}

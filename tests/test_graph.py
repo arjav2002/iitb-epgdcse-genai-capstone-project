@@ -339,12 +339,12 @@ EPISODE = {
     "action": "Proposed a record.",
     "result": "The reviewer rejected it: wrong owner.",
 }
+SHARED = memory.SHARED
 
 
 async def general(store, kind="semantic", content=FACT, tenant=None) -> str:
-    key = await memory.propose(store, kind, content, "c", tenant)
-    await memory.review(store, kind, key, True, "r", "ok")
-    return key
+    args = {"action": "create", "scope": memory.scope_of(tenant), "content": content}
+    return await memory.write(store, kind, args, "test")
 
 
 def remember(content, action="create", id=None):
@@ -352,9 +352,15 @@ def remember(content, action="create", id=None):
     return {"call": "manage_memory", "args": args}
 
 
-def draft_id(thread: str, general_id: str) -> str:
+def langmem_id(namespace, key: str) -> str:
     """The ID that LangMem's store manager gives an existing memory."""
-    return uuid.uuid5(uuid.NAMESPACE_DNS, str((*memory.draft_namespace(thread), general_id))).hex
+    return uuid.uuid5(uuid.NAMESPACE_DNS, str((*namespace, key))).hex
+
+
+def patch(namespace, key, field, value):
+    edit = {"op": "replace", "path": f"/{field}", "value": value}
+    args = {"json_doc_id": langmem_id(namespace, key), "planned_edits": "fix", "patches": [edit]}
+    return ("PatchDoc", args)
 
 
 def system_prompts(model, output: str) -> list[str]:
@@ -365,6 +371,11 @@ def system_prompts(model, output: str) -> list[str]:
         for m in messages
         if isinstance(m, SystemMessage)
     ]
+
+
+def asked(outcome) -> list[dict]:
+    [review] = outcome["review"]
+    return review["action_requests"]
 
 
 async def test_agents_keep_session_memory_with_langmem(settings, scripted, local_tools):
@@ -386,10 +397,10 @@ async def test_a_new_session_starts_with_a_copy_of_the_general_facts(
         general_id = await general(engine.store)
         first = await engine.run("t1", "Question")
         await engine.run("t1", "Question again")
-        saved = await memory.snapshot(engine.store, memory.session_namespace("t1"))
+        [item] = await memory.items(engine.store, memory.session_namespace("t1"))
     [(key, copy)] = first["state"]["baseline"].items()
-    assert copy == {"content": FACT, "general_id": general_id}
-    assert saved == {key: FACT}  # seeded once, not on each request
+    assert copy == {"content": FACT, "general": [SHARED, general_id]}
+    assert item.key == key and item.value == {"kind": "Triple", "content": FACT}  # seeded once
 
 
 async def test_session_memory_off_gives_no_memory_tools(settings, scripted, local_tools):
@@ -402,41 +413,64 @@ async def test_session_memory_off_gives_no_memory_tools(settings, scripted, loca
     assert replies and replies[0].status == "error"  # an unknown tool
 
 
-async def test_every_agent_gets_its_approved_prompt_examples_and_facts(
-    settings, scripted, local_tools
-):
+async def test_every_agent_gets_the_code_prompt_examples_and_facts(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()], Critique=[NO_OBJECTIONS])
     config = settings(graph="single", features={"episodic_memory": True})
-    models.default.script["Episode"] = [EPISODE]
     async with open_engine(config, models, local_tools[0]) as engine:
-        for agent in ("planner", "single", "critic"):
-            prompt = {"agent": agent, "prompt": f"Approved prompt of the {agent}."}
-            await general(engine.store, "procedural", prompt)
         await general(engine.store, "episodic", EPISODE)
         await general(engine.store, "episodic", {**EPISODE, "observation": "Unrelated."})
         await general(engine.store)
         await engine.run("t1", "A question about owners")
+    from capstone import team
+
+    defaults = team.load(config.team).agent_prompts(config.graph)
     for output, agent in (("Plan", "planner"), ("Result", "single"), ("Critique", "critic")):
         [system] = system_prompts(models.default, output)
-        assert system.startswith(f"Approved prompt of the {agent}.")
+        assert system.startswith(defaults[agent].split("\n")[0])
         assert "wrong owner" in system and "Unrelated." not in system  # a matching example
         assert '"object": "EPSS"' in system  # the session facts
     assert system_prompts(models.default, "Plan")[0].count("Agents:") == 1
 
 
 @pytest.mark.parametrize("tenants", [True, False])
-async def test_an_agent_gets_only_the_prompts_that_the_tenant_may_see(
+async def test_a_session_gets_only_the_facts_that_the_tenant_may_see(
     settings, scripted, local_tools, tenants
 ):
     models = scripted(Plan=[PLAN], Result=[result()])
     config = settings(graph="single", features={"critic": False}, memory={"tenants": tenants})
     async with open_engine(config, models, local_tools[0]) as engine:
-        for text, tenant in [("Shared.", None), ("For a.", "a"), ("For b.", "b")]:
-            prompt = {"agent": "planner", "prompt": text}
-            await general(engine.store, "procedural", prompt, tenant)
+        for name, tenant in [("shared", None), ("for a", "a"), ("for b", "b")]:
+            await general(engine.store, content={**FACT, "object": name}, tenant=tenant)
         await engine.run("t1", "Question", tenant="a")
-    [system] = system_prompts(models.default, "Plan")
-    assert system.startswith("For a." if tenants else "Shared.")
+        seen = await memory.snapshot(engine.store, memory.session_namespace("t1"))
+    objects = sorted(f["object"] for f in seen.values())
+    assert objects == (["for a", "shared"] if tenants else ["shared"])
+
+
+async def test_after_a_run_langmem_corrects_the_session_facts_without_approval(
+    settings, scripted, local_tools, monkeypatch
+):
+    city = {"subject": "team A", "predicate": "is based in", "object": "Mumbai", "context": None}
+    models = scripted(Plan=[PLAN], Result=[remember(city), result()])
+    config = settings(graph="single", features={"critic": False, "session_upkeep": True})
+    namespace = memory.session_namespace("t1")
+    original = memory.upkeep
+
+    async def upkeep(store, *args):
+        # The key of the fact is known only after the agent saved it.
+        [item] = await memory.items(store, namespace)
+        fix = patch(namespace, item.key, "object", "Bengaluru")
+        models.default.script["Triple"] = [{"calls": [fix]}]
+        await original(store, *args)
+
+    monkeypatch.setattr(memory, "upkeep", upkeep)
+    async with open_engine(config, models, local_tools[0]) as engine:
+        outcome = await engine.run("t1", "Team A moved to Bengaluru. Where is it?")
+        [item] = await memory.items(engine.store, namespace)
+    assert outcome["status"] == "done"
+    assert item.value == {"kind": "Triple", "content": {**city, "object": "Bengaluru"}}
+    run = models.default.received[models.default.seen.index("Triple")]
+    assert any("moved to Bengaluru" in str(m.content) for m in run)
 
 
 async def test_each_run_is_kept_as_an_episode(settings, scripted, local_tools):
@@ -444,7 +478,7 @@ async def test_each_run_is_kept_as_an_episode(settings, scripted, local_tools):
     config = settings(graph="single", features={**REFLECT_ON, "episodic_memory": True})
     async with open_engine(config, models, local_tools[0]) as engine:
         outcome = await engine.run("t1", "Question")
-        saved = await memory.snapshot(engine.store, memory.episode_namespace("t1"))
+        saved = await memory.snapshot(engine.store, memory.session_namespace("t1", "episodic"))
     assert outcome["status"] == "done" and list(saved.values()) == [EPISODE]
     run = models.default.received[models.default.seen.index("Episode")]
     assert any('"answer": "The answer."' in str(m.content) for m in run)
@@ -458,14 +492,17 @@ async def test_a_failed_episode_does_not_fail_the_run(settings, scripted, local_
     assert outcome["status"] == "done"
 
 
-async def test_closing_a_session_proposes_facts_episodes_and_prompts(
+NEW_EPISODE = {**EPISODE, "result": "Check the owner before a record."}
+
+
+async def test_closing_a_session_asks_for_approval_and_writes_only_what_is_approved(
     settings, scripted, local_tools
 ):
     tools, _ = local_tools
     models = scripted(
         Plan=[PLAN, PLAN, PLAN],
         Result=[result(), result(action=ACTION), result()],
-        Episode=[EPISODE, EPISODE, EPISODE],
+        Episode=[EPISODE, EPISODE],
     )
     config = settings(graph="single", features={**REFLECT_ON, "episodic_memory": True})
     async with open_engine(config, models, tools) as engine:
@@ -478,54 +515,92 @@ async def test_closing_a_session_proposes_facts_episodes_and_prompts(
         ]
         await awaiting_review(engine)
         await engine.run("t1", decision={"decision": "reject", "reason": "wrong owner"})
-        patch = {"op": "replace", "path": "/predicate", "value": CORRECTED["predicate"]}
-        models.default.script["Triple"] = [
-            {
-                "calls": [
-                    ("Triple", GENERAL),
-                    (
-                        "PatchDoc",
-                        {
-                            "json_doc_id": draft_id("t1", general_id),
-                            "planned_edits": "correct it",
-                            "patches": [patch],
-                        },
-                    ),
-                ]
-            }
-        ]
+        drafts = memory.draft_namespace("t1", "semantic")
+        fix = patch(drafts, general_id, "predicate", CORRECTED["predicate"])
+        models.default.script["Triple"] = [{"calls": [("Triple", GENERAL), fix]}]
+        models.default.script["Episode"] = [{"calls": [("Episode", NEW_EPISODE)]}]
         models.default.script["Classify"] = [{"reasoning": "No owner check.", "which": ["planner"]}]
         models.default.script["GeneralResponse"] = [
             {"logic": "l", "update_prompt": True, "new_prompt": "Plan. Check the owner first."}
         ]
         closed = await engine.close("t1")
-        proposed = closed["state"]["proposed"]
-        facts = await memory.listed(engine.store, "semantic", status="pending")
-        [prompt_key] = proposed["procedural"]
-        prompt = (await memory.listed(engine.store, "procedural"))[prompt_key]
+        requests = asked(closed)
+        before = await memory.listed(engine.store, "semantic")
 
-        new_fact, correction = sorted(proposed["semantic"], key=lambda k: "replaces" in facts[k])
-        await memory.review(engine.store, "semantic", correction, True, "r", "ok")
-        old = await memory.listed(engine.store, "semantic", status="superseded")
-
-        edited = {"agent": "planner", "prompt": "Plan. Check the owner and the host first."}
-        await memory.edit(engine.store, "procedural", prompt_key, edited, "lead")
-        await memory.review(engine.store, "procedural", prompt_key, True, "lead", "ok")
+        by_action = {(r["name"], r["args"]["action"]): i for i, r in enumerate(requests)}
+        decisions = [None] * len(requests)
+        decisions[by_action[("manage_general_semantic", "create")]] = {"type": "approve"}
+        edited = {**CORRECTED, "context": "edited by the reviewer"}
+        change = requests[by_action[("manage_general_semantic", "update")]]
+        decisions[by_action[("manage_general_semantic", "update")]] = {
+            "type": "edit",
+            "edited_action": {
+                "name": change["name"],
+                "args": {**change["args"], "content": edited},
+            },
+        }
+        decisions[by_action[("manage_general_episodic", "create")]] = {"type": "reject"}
+        done = await engine.run("t1", decision={"decisions": decisions})
+        after = await memory.listed(engine.store, "semantic")
+        archived = await memory.listed(engine.store, "semantic", archived=True)
+        episodes = await memory.listed(engine.store, "episodic")
         await engine.run("t1", "Question again")
-        drafts = await memory.items(engine.store, memory.draft_namespace("t1"))
+        left = await memory.namespaces(engine.store, ("drafts",))
     session = models.default.received[models.default.seen.index("Triple")][-1].content
     assert "host-7" in session and "wrong owner" in session
-    assert facts[new_fact]["content"] == {**GENERAL, "context": None}
-    assert facts[correction]["content"] == CORRECTED and facts[correction]["replaces"] == general_id
-    assert list(old) == [general_id] and old[general_id]["by"] == correction
-    assert len(proposed["episodic"]) == 2 and facts[new_fact]["source"] == "session:t1"
-    assert prompt["content"] == {"agent": "planner", "prompt": "Plan. Check the owner first."}
-    assert system_prompts(models.default, "Plan")[-1].startswith(edited["prompt"])
-    assert drafts == {} and closed["state"]["close"] is False
+    assert closed["status"] == "awaiting_review" and len(requests) == 3
+    assert change["args"] == {
+        "action": "update",
+        "scope": SHARED,
+        "content": CORRECTED,
+        "id": general_id,
+    }
+    assert list(before) == [general_id]  # nothing is written before the approval
+    assert after[general_id] == {"kind": "Triple", "content": edited}
+    [new_key] = set(after) - {general_id}
+    assert after[new_key]["content"] == {**GENERAL, "context": None}
+    [old] = archived.values()
+    assert old["id"] == general_id and old["content"] == FACT and old["reason"] == "update"
+    assert old["source"] == "session:t1" and episodes == {}
+    assert [w["approved"] for w in done["state"]["memory_written"]].count(True) == 2
+    assert done["state"]["memory_requests"] == []
+    assert closed["state"]["proposed_prompts"] == {"planner": "Plan. Check the owner first."}
+    assert left == [] and closed["state"]["close"] is False
     assert closed["state"]["messages_closed"] == len(closed["state"]["messages"])
 
 
-async def test_a_deleted_copy_can_retire_its_general_fact(settings, scripted, local_tools):
+async def test_an_invalid_review_reply_writes_nothing_and_asks_again(
+    settings, scripted, local_tools
+):
+    models = scripted(Plan=[PLAN], Result=[remember(OWNER), result()])
+    models.default.script["Triple"] = [{"calls": [("Triple", GENERAL)]}]
+    features = {**REFLECT_ON, "procedural_memory": False}
+    async with open_engine(
+        settings(graph="single", features=features), models, local_tools[0]
+    ) as engine:
+        await engine.run("t1", "Question")
+        await engine.close("t1")
+        wrong = await engine.run("t1", decision={"decisions": []})
+        written = await memory.listed(engine.store, "semantic")
+        right = await engine.run("t1", decision={"decisions": [{"type": "approve"}]})
+    assert wrong["status"] == "awaiting_review" and written == {}
+    assert right["status"] != "awaiting_review"
+    assert right["state"]["memory_written"][0]["approved"] is True
+
+
+async def test_a_known_episode_makes_no_approval_request(settings, scripted, local_tools):
+    models = scripted(Plan=[PLAN], Result=[result()], Episode=[EPISODE, {"calls": []}])
+    features = {**REFLECT_ON, "episodic_memory": True, "procedural_memory": False}
+    config = settings(graph="single", features=features, memory={"examples": 0})
+    async with open_engine(config, models, local_tools[0]) as engine:
+        await general(engine.store, "episodic", EPISODE)
+        await engine.run("t1", "A question about owners")
+        closed = await engine.close("t1")
+    assert closed["status"] != "awaiting_review" and closed["review"] == []
+    assert closed["state"]["memory_requests"] == []
+
+
+async def test_a_deleted_copy_asks_to_remove_its_general_fact(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN, PLAN], Result=[result(), result()])
     features = {**REFLECT_ON, "procedural_memory": False}
     config = settings(graph="single", features=features)
@@ -534,16 +609,20 @@ async def test_a_deleted_copy_can_retire_its_general_fact(settings, scripted, lo
         [copy_key] = (await engine.run("t1", "Question"))["state"]["baseline"]
         models.default.script["Result"].insert(0, remember(None, "delete", copy_key))
         await engine.run("t1", "Question again")
-        remove = ("RemoveDoc", {"json_doc_id": draft_id("t1", general_id)})
+        drafts = memory.draft_namespace("t1", "semantic")
+        remove = ("RemoveDoc", {"json_doc_id": langmem_id(drafts, general_id)})
         models.default.script["Triple"] = [{"calls": [remove]}]
-        [key] = (await engine.close("t1"))["state"]["proposed"]["semantic"]
-        proposal = (await memory.listed(engine.store, "semantic", status="pending"))[key]
-        await memory.review(engine.store, "semantic", key, True, "r", "ok")
-        retired = await memory.listed(engine.store, "semantic", status="retired")
-        left = await memory.general_facts(engine.store, "", 20)
-    assert proposal["retires"] == general_id and proposal["content"] == FACT
-    assert list(retired) == [general_id]
-    assert left == {}  # the approved retirement is not a fact itself
+        [request] = asked(await engine.close("t1"))
+        await engine.run("t1", decision={"decisions": [{"type": "approve"}]})
+        left = await memory.listed(engine.store, "semantic")
+        [old] = (await memory.listed(engine.store, "semantic", archived=True)).values()
+    assert request["args"] == {
+        "action": "delete",
+        "scope": SHARED,
+        "content": FACT,
+        "id": general_id,
+    }
+    assert left == {} and old["reason"] == "delete" and old["content"] == FACT
 
 
 async def test_closing_an_empty_session_calls_no_model(settings, scripted, local_tools):
@@ -551,7 +630,8 @@ async def test_closing_an_empty_session_calls_no_model(settings, scripted, local
     async with open_engine(settings(features=REFLECT_ON), models, local_tools[0]) as engine:
         closed = await engine.close("t1")
     assert models.default.seen == []
-    assert closed["state"]["proposed"] == {"semantic": [], "episodic": [], "procedural": []}
+    assert closed["state"]["memory_requests"] == []
+    assert not closed["state"].get("proposed_prompts")
 
 
 async def test_a_failed_reflection_keeps_the_session_for_a_retry(settings, scripted, local_tools):
@@ -568,10 +648,10 @@ async def test_a_failed_reflection_keeps_the_session_for_a_retry(settings, scrip
         again = await engine.close("t1")
     assert "messages_closed" not in failed["state"]
     assert again["state"]["messages_closed"] == len(again["state"]["messages"])
-    assert again["state"]["proposed"]["procedural"] == []
+    assert again["state"]["proposed_prompts"] == {}
 
 
-async def test_a_failed_close_writes_no_proposal_so_a_retry_has_no_duplicates(
+async def test_a_failed_close_makes_no_request_so_a_retry_has_no_duplicates(
     settings, scripted, local_tools
 ):
     models = scripted(Plan=[PLAN], Result=[remember(OWNER), result()])
@@ -584,21 +664,18 @@ async def test_a_failed_close_writes_no_proposal_so_a_retry_has_no_duplicates(
     async with open_engine(config, models, local_tools[0]) as engine:
         await engine.run("t1", "Question")
         failed = await engine.close("t1")
-        after_failure = await memory.listed(engine.store, "semantic")
         again = await engine.close("t1")
-        after_retry = await memory.listed(engine.store, "semantic")
-    assert "proposed" not in failed["state"] and after_failure == {}
-    assert list(after_retry) == again["state"]["proposed"]["semantic"]
-    assert len(after_retry) == 1
+    assert failed["status"] != "awaiting_review" and "memory_requests" not in failed["state"]
+    assert len(asked(again)) == 1
 
 
-async def test_eval_settings_keep_no_episode_but_use_approved_ones(settings, scripted, local_tools):
+async def test_eval_settings_keep_no_episode_but_use_general_ones(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()])
     config = settings(graph="single", features={"critic": False, "episodic_memory": True})
     async with open_engine(config, models, local_tools[0]) as engine:
         await general(engine.store, "episodic", {**EPISODE, "observation": "A Question."})
         await engine.run("t1", "Question")
-        saved = await memory.snapshot(engine.store, memory.episode_namespace("t1"))
+        saved = await memory.snapshot(engine.store, memory.session_namespace("t1", "episodic"))
     assert saved == {} and "Episode" not in models.default.seen  # reflexion is off
     assert "A Question." in system_prompts(models.default, "Plan")[0]
 
@@ -623,8 +700,8 @@ async def test_a_close_that_fails_outside_the_model_does_not_eat_the_next_reques
 
     async with open_engine(config, models, local_tools[0]) as engine:
         await engine.run("t1", "Question")
-        with monkeypatch.context() as patch:
-            patch.setattr(memory, "snapshot", broken)
+        with monkeypatch.context() as patch_:
+            patch_.setattr(memory, "snapshot", broken)
             failed = await engine.close("t1")
         after = await engine.run("t1", "Question again")
     assert failed["state"]["close"] is False and "messages_closed" not in failed["state"]
@@ -642,7 +719,7 @@ async def test_a_session_keeps_the_tenant_of_its_first_request(settings, scripte
     assert second["state"]["violations"] == ["tenant_changed_in_session"]
 
 
-async def test_a_tenant_correction_to_a_shared_fact_is_a_shared_proposal(
+async def test_a_tenant_correction_to_a_shared_fact_is_a_shared_request(
     settings, scripted, local_tools
 ):
     models = scripted(Plan=[PLAN, PLAN], Result=[result(), result()])
@@ -653,24 +730,38 @@ async def test_a_tenant_correction_to_a_shared_fact_is_a_shared_proposal(
         [copy_key] = (await engine.run("t1", "Question", tenant="a"))["state"]["baseline"]
         models.default.script["Result"].insert(0, remember(CORRECTED, "update", copy_key))
         await engine.run("t1", "Question again", tenant="a")
-        patch = {"op": "replace", "path": "/predicate", "value": CORRECTED["predicate"]}
-        models.default.script["Triple"] = [
-            {
-                "calls": [
-                    ("Triple", GENERAL),
-                    (
-                        "PatchDoc",
-                        {
-                            "json_doc_id": draft_id("t1", general_id),
-                            "planned_edits": "correct it",
-                            "patches": [patch],
-                        },
-                    ),
-                ]
-            }
-        ]
-        keys = (await engine.close("t1"))["state"]["proposed"]["semantic"]
-        pending = await memory.listed(engine.store, "semantic", status="pending")
-    new, correction = sorted(keys, key=lambda k: "replaces" in pending[k])
-    assert pending[new]["tenant"] == "a"  # a new fact from tenant a stays with tenant a
-    assert pending[correction]["tenant"] is None and pending[correction]["replaces"] == general_id
+        drafts = memory.draft_namespace("t1", "semantic")
+        fix = patch(drafts, general_id, "predicate", CORRECTED["predicate"])
+        models.default.script["Triple"] = [{"calls": [("Triple", GENERAL), fix]}]
+        requests = asked(await engine.close("t1"))
+    scopes = {r["args"]["action"]: r["args"]["scope"] for r in requests}
+    assert scopes == {"create": "a", "update": SHARED}  # a new fact stays with tenant a
+
+
+async def test_forget_a_tenant_deletes_its_threads_and_memory_only(settings, scripted, local_tools):
+    models = scripted(Plan=[PLAN, PLAN], Result=[remember(OWNER), result(), result()])
+    config = settings(graph="single", features={"critic": False}, memory={"tenants": True})
+    async with open_engine(config, models, local_tools[0]) as engine:
+        shared = await general(engine.store)
+        await general(engine.store, tenant="a")
+        await general(engine.store, tenant="b")
+        await engine.run("t1", "Question", tenant="a")
+        await engine.run("t2", "Question", tenant="b")
+        gone = await engine.forget_tenant("a")
+        t1 = await engine.status("t1")
+        t2 = await engine.status("t2")
+        left = await memory.namespaces(engine.store, ())
+        shared_left = await memory.listed(engine.store, "semantic")
+    assert gone["threads"] == ["t1"] and gone["items"] > 0
+    assert t1["state"] == {} and t2["state"]["status"] == "done"
+    assert not [n for n in left if "a" in n or "t1" in n]
+    assert ("general", "b", "semantic") in left and ("session", "t2", "semantic") in left
+    assert list(shared_left) == [shared]
+
+
+def test_the_summarize_flag_adds_the_langmem_summary_step(settings, scripted, local_tools):
+    from capstone.graph import build
+
+    on = build(settings(memory={"summarize": True}), scripted(), local_tools[0])
+    off = build(settings(), scripted(), local_tools[0])
+    assert "summarize" in on.nodes and "summarize" not in off.nodes

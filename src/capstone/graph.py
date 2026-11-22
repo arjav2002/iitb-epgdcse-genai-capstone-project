@@ -3,24 +3,28 @@
 Agents and prompts are code too (`capstone.team`). The JSON settings choose the team, the
 models, the MCP servers, the budgets, and the feature switches.
 
-A run (one request): START -> guard_input -> remember -> plan -> work -> critique -> policy ->
-guard_output -> review -> act -> episode -> END
+A run (one request): START -> guard_input -> remember [-> summarize] -> plan -> work ->
+critique -> policy -> guard_output -> review -> act -> episode -> END
 
-A close (input `{"close": true}`): START -> reflect -> END
+A close (input `{"close": true}`): START -> reflect [-> memory_review] -> END
 
 Every agent has long-term memory (`capstone.memory`), through the `Recall` middleware:
-- procedural: its prompt is the newest approved version, not the one in code;
-- episodic: general episodes that match the request are few-shot examples in its prompt;
+- episodic: general episodes like the request are few-shot examples in its prompt;
 - semantic: the facts of the session memory are in its prompt, and it has the LangMem tools
   to search, add, change, and delete them.
+Prompts are code. The prompt optimizer only proposes changes, for a code review.
 
-- `remember` starts the session memory once per thread: it copies the approved general facts
-  into the session's LangMem namespace.
-- `episode` keeps each run that no guardrail blocked as an `Episode` (LangMem memory manager).
-- `reflect` is Reflexion when the session closes. It proposes pending general memory: the
-  episodes, the facts (LangMem's store manager edits draft copies of the general facts), and
-  prompt changes for any agent (LangMem's multi-prompt optimizer). A person must approve each
-  proposal, and can edit it first.
+- `remember` starts the session memory once per thread: it copies general facts into the
+  session's LangMem namespace.
+- `summarize` (with `memory.summarize`) is LangMem's `SummarizationNode` over `messages`.
+- `episode` ends each run that no guardrail blocked. LangMem's store manager corrects the
+  session facts that the run contradicts, and LangMem's memory manager keeps the run as an
+  `Episode` in the session.
+- `reflect` is Reflexion when the session closes. LangMem's store manager edits draft copies
+  of similar general facts and episodes, and each edit becomes a request for the general-memory
+  tool. LangMem's prompt optimizer proposes prompt changes.
+- `memory_review` asks for approval with `interrupt()` and a LangChain human-in-the-loop
+  request. Only approved or edited requests are written; old versions go to the archive.
 - `work` is C0 (fixed workflow), C1 (one agent with all tools), or C2 (a supervisor that
   calls specialists as tools, with a typed hand-off).
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded).
@@ -61,6 +65,7 @@ from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, RetryPolicy, interrupt
+from langmem.short_term import SummarizationNode
 
 from capstone import citations, guardrails, memory, policies
 from capstone import team as teams
@@ -87,23 +92,23 @@ def thread() -> str | None:
 
 
 def session() -> tuple[str, ...]:
-    """The session memory namespace, from the same config keys that the LangMem tools use."""
+    """The session memory namespace, from the same config key that the LangMem tools use."""
     return memory.session_namespace(thread())
 
 
 def episodes() -> tuple[str, ...]:
-    return memory.episode_namespace(thread())
+    return memory.session_namespace(thread(), "episodic")
 
 
 RECALL: ContextVar[dict] = ContextVar("capstone_recall", default={})
-"""The long-term memory of the current node: approved prompts, examples, and facts. A node sets
+"""The long-term memory of the current node: examples and facts. A node sets
 it before its agents run; the agents' `Recall` middleware reads it. A ContextVar reaches the
 specialists too, which run inside the supervisor's tool calls."""
 
 
 class Recall(AgentMiddleware):
-    """Puts long-term memory in the agent's system prompt before each model call: its approved
-    prompt (procedural), matching episodes (episodic), and its session facts (semantic)."""
+    """Puts long-term memory in the agent's system prompt before each model call: matching
+    episodes (episodic) and its session facts (semantic)."""
 
     def __init__(self, agent: str, prompt: str, suffix: str = ""):
         super().__init__()
@@ -112,7 +117,7 @@ class Recall(AgentMiddleware):
     def system(self) -> str:
         found = RECALL.get()
         return (
-            found.get("prompts", {}).get(self.agent, self.prompt)
+            self.prompt
             + self.suffix
             + section("Facts in your session memory", found.get("facts"))
             + section("Examples from earlier runs", found.get("examples"))
@@ -196,9 +201,13 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     def tenant_of(state: State) -> str | None:
         return state.get("tenant") or None if settings.memory.tenants else None
 
+    indexed = settings.memory.index is not None
+
     def history(state: State) -> list[AnyMessage]:
         if settings.memory.history_tokens <= 0:
             return []
+        if settings.memory.summarize:
+            return list(state.get("summarized_messages", []))
         return trim_messages(
             state.get("messages", []),
             max_tokens=settings.memory.history_tokens,
@@ -250,17 +259,14 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         found = {}
         if store is not None:
             tenant, playbook = tenant_of(state), settings.memory.playbook
-            if features.procedural_memory:
-                active = await memory.prompts(store, playbook, tenant)
-                found["prompts"] = {n: v["content"]["prompt"] for n, (_, v) in active.items()}
-            if features.episodic_memory and settings.memory.examples > 0:
+            if features.episodic_memory:
                 found["examples"] = await memory.examples(
-                    store, playbook, tenant, state["request"], settings.memory.examples
+                    store, playbook, tenant, state["request"], settings.memory.examples, indexed
                 )
-            if features.session_memory and settings.memory.facts_in_prompt > 0:
-                facts = list((await memory.snapshot(store, session())).items())
-                limit = settings.memory.facts_in_prompt
-                found["facts"] = [{"id": k, "fact": v} for k, v in facts[:limit]]
+            if features.session_memory and (limit := settings.memory.facts_in_prompt) > 0:
+                query = state["request"] if indexed else None
+                facts = await memory.items(store, session(), query, limit)
+                found["facts"] = [{"id": i.key, "fact": i.value["content"]} for i in facts]
         RECALL.set(found)
 
     async def guard_input(state: State):
@@ -269,6 +275,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             log.warning("tenant_changed_in_session", thread_id=thread())
             return {"status": "blocked", "violations": ["tenant_changed_in_session"]}
         fresh = {
+            "run_start": len(state.get("messages", [])),
             "plan": {},
             "replans": 0,
             "result": {},
@@ -300,20 +307,27 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         }
 
     async def remember(state: State, runtime: Runtime):
-        """Start the session memory once per thread, with a copy of the general facts. The
-        first request fixes the session's tenant."""
-        pinned = {} if "session_tenant" in state else {"session_tenant": tenant_of(state)}
-        if not features.session_memory or runtime.store is None or "baseline" in state:
-            return pinned
-        facts = await memory.general_facts(
-            runtime.store,
+        """Start the session once per thread: fix its tenant (from the first request), register
+        it for `forget_tenant`, and copy general facts into its session memory."""
+        store, tenant = runtime.store, tenant_of(state)
+        update = {}
+        if "session_tenant" not in state:
+            update["session_tenant"] = tenant
+            if store is not None:
+                await memory.register(store, tenant, thread())
+        if not features.session_memory or store is None or "baseline" in state:
+            return update
+        facts = await memory.live(
+            store,
+            "semantic",
+            tenant,
             settings.memory.playbook,
-            settings.memory.seed_facts,
-            tenant_of(state),
+            query=state["request"] if indexed else None,
+            limit=settings.memory.seed_facts,
         )
-        baseline = await memory.seed(runtime.store, session(), facts)
+        baseline = await memory.seed(store, thread(), facts)
         log.info("session_memory_seeded", thread_id=thread(), facts=len(baseline))
-        return {**pinned, "baseline": baseline}
+        return {**update, "baseline": baseline}
 
     async def plan(state: State, runtime: Runtime):
         await recall(state, runtime.store)
@@ -436,10 +450,12 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         return "reflect" if state.get("close") else "guard_input"
 
     async def episode(state: State, runtime: Runtime):
-        """Episodic memory: keep this run as an `Episode` in the session, for the reflect step
-        at close. A failure here does not fail the run. With reflexion off (for example in
-        eval), no close uses the episode, so none is kept."""
-        if not (features.episodic_memory and features.reflexion) or runtime.store is None:
+        """The end of a run. LangMem's store manager corrects the session facts that the run
+        contradicts, and the run is kept as an `Episode` in the session for the close. With
+        reflexion off (for example in eval), no close uses the episode, so none is kept. A
+        failure here does not fail the run."""
+        store = runtime.store
+        if store is None:
             return {}
         review_ = state.get("review") or {}
         outcome = {
@@ -453,19 +469,31 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             "replans": state.get("replans", 0),
             "review": {k: review_.get(k) for k in ("decision", "reason") if review_.get(k)},
         }
-        run = [HumanMessage(state["request"]), AIMessage(json.dumps(outcome, default=str))]
-        try:
-            keys = await memory.record_episode(
-                runtime.store, models.default, episodes(), run, prompts["episode"]
-            )
-            log.info("episode", thread_id=thread(), episodes=len(keys))
-        except Exception as error:  # noqa: BLE001 - the run is done; only its episode is lost
-            log.warning("episode_failed", thread_id=thread(), error=type(error).__name__)
+        summary = AIMessage(json.dumps(outcome, default=str))
+        if (
+            features.session_memory
+            and features.session_upkeep
+            and await memory.items(store, session(), limit=1)
+        ):
+            run = [*state.get("messages", [])[state.get("run_start", 0) :], summary]
+            try:
+                await memory.upkeep(store, models.default, thread(), run, prompts["upkeep"])
+            except Exception as error:  # noqa: BLE001 - the run is done; the facts stay as they are
+                log.warning("upkeep_failed", thread_id=thread(), error=type(error).__name__)
+        if features.episodic_memory and features.reflexion:
+            run = [HumanMessage(state["request"]), summary]
+            try:
+                keys = await memory.record_episode(
+                    store, models.default, thread(), run, prompts["episode"]
+                )
+                log.info("episode", thread_id=thread(), episodes=len(keys))
+            except Exception as error:  # noqa: BLE001 - the run is done; only its episode is lost
+                log.warning("episode_failed", thread_id=thread(), error=type(error).__name__)
         return {}
 
     async def reflect(state: State, runtime: Runtime):
-        """Reflexion at session close. It proposes pending general memory from the session.
-        A failure here keeps the session open for a retry."""
+        """Reflexion at session close. It makes approval requests for general memory, and
+        proposes prompt changes. A failure here keeps the session open for a retry."""
         if not features.reflexion or runtime.store is None:
             return {"close": False}
         try:
@@ -475,67 +503,114 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             return {"close": False}
 
     async def propose_from_session(state: State, store) -> dict:
-        """All model steps run first, and the proposals are written last. So a failed step
-        writes no proposal, and a retry does not propose the same item twice."""
-        source, tenant = f"session:{thread()}", state.get("session_tenant")
-        found, update = {kind: [] for kind in memory.KINDS}, {}
+        """Only model steps: nothing is written to general memory here. A failure returns no
+        update, so a retry does the same work again. Requests that still wait for review stay."""
+        tenant = state.get("session_tenant")
+        new_scope, limit = memory.scope_of(tenant), settings.memory.similar
+        requests = list(state.get("memory_requests", []))
+        update: dict = {}
 
         saved = await memory.snapshot(store, episodes()) if features.episodic_memory else {}
         closed = set(state.get("episodes_closed", []))
-        new_episodes = {k: v for k, v in saved.items() if k not in closed}
-        for key, content in new_episodes.items():
+        new_episodes = []
+        for key, content in saved.items():
+            if key in closed:
+                continue
             try:
-                found["episodic"].append(
-                    {"content": memory.parse("episodic", content), "tenant": tenant}
-                )
+                new_episodes.append(memory.parse("episodic", content))
             except ValueError:
                 log.warning("reflect_invalid_episode", thread_id=thread(), key=key)
-        update["episodes_closed"] = sorted(closed | set(new_episodes))
+        update["episodes_closed"] = sorted(closed | set(saved))
 
         if features.session_memory:
             baseline = state.get("baseline", {})
             now_ = await memory.snapshot(store, session())
             changed = memory.changes(baseline, now_)
             if any(changed.values()):
-                general_ids = memory.touched(baseline, now_) + [
-                    v["general_id"] for v in baseline.values() if v.get("general_id")
+                candidates = [
+                    tuple(b["general"])
+                    for k, b in baseline.items()
+                    if b.get("general") and now_.get(k) != b["content"]
                 ]
-                found["semantic"] = await memory.draft_facts(
+                for fact in changed["new_facts"]:
+                    candidates += await memory.similar(
+                        store, "semantic", tenant, fact, limit, indexed
+                    )
+                candidates += [tuple(b["general"]) for b in baseline.values() if b.get("general")]
+                requests += await memory.curate(
                     store,
                     models.default,
+                    "semantic",
                     thread(),
-                    general_ids,
-                    {**changed, "episodes": list(new_episodes.values())},
+                    candidates,
+                    {**changed, "episodes": new_episodes},
                     prompts["facts"],
-                    tenant,
+                    new_scope,
                 )
             update["baseline"] = memory.rebase(baseline, now_)
+
+        if new_episodes:
+            candidates = []
+            for found in new_episodes:
+                candidates += await memory.similar(store, "episodic", tenant, found, limit, indexed)
+            requests += await memory.curate(
+                store,
+                models.default,
+                "episodic",
+                thread(),
+                candidates,
+                {"new_episodes": new_episodes},
+                prompts["episodes"],
+                new_scope,
+            )
 
         messages, start = state.get("messages", []), state.get("messages_closed", 0)
         if features.procedural_memory and len(messages) > start:
             feedback = (
-                json.dumps({"episodes": list(new_episodes.values())}, default=str)
+                json.dumps({"episodes": new_episodes}, default=str)
                 if new_episodes
                 else "No feedback was recorded."
             )
-            found["procedural"] = await memory.optimize_prompts(
-                store,
+            update["proposed_prompts"] = await memory.optimize_prompts(
                 models.default,
                 settings.memory.optimizer,
                 defaults,
                 [(messages[start:], feedback)],
                 prompts["improve"],
-                tenant,
-                settings.memory.playbook,
             )
         update["messages_closed"] = len(messages)
+        log.info("reflect", thread_id=thread(), requests=len(requests))
+        return {**update, "memory_requests": requests}
 
-        proposed = {
-            kind: await memory.propose_all(store, kind, items, source)
-            for kind, items in found.items()
-        }
-        log.info("reflect", thread_id=thread(), **{k: len(v) for k, v in proposed.items()})
-        return {**update, "proposed": proposed}
+    def after_reflect(state: State) -> Literal["memory_review", "__end__"]:
+        return "memory_review" if state.get("memory_requests") else END
+
+    async def memory_review(
+        state: State, runtime: Runtime
+    ) -> Command[Literal["memory_review", "__end__"]]:
+        """Approval for general memory, with LangChain's human-in-the-loop request and reply.
+        Each request is approved, edited (its content only), or rejected. An invalid reply
+        writes nothing and asks again."""
+        requests = state["memory_requests"]
+        response = interrupt(memory.review_request(requests))
+        try:
+            decisions = memory.decided(requests, response)
+        except ValueError as error:
+            log.warning("memory_review_invalid", thread_id=thread(), error=str(error))
+            return Command(goto="memory_review")
+        source = f"session:{thread()}"
+        written, created = [], set()
+        for asked, args in decisions:
+            kind = asked["name"].removeprefix("manage_general_")
+            key = await memory.write(runtime.store, kind, args, source) if args else None
+            written.append({"request": asked, "approved": args is not None, "key": key})
+            if args and args["action"] == "create":
+                created.add((kind, args["scope"]))
+        for kind, scope in created:
+            if kind == "episodic":
+                await memory.cap(runtime.store, kind, scope, settings.memory.max_episodes, source)
+        log.info("memory_review", thread_id=thread(), written=sum(w["approved"] for w in written))
+        return Command(goto=END, update={"memory_requests": [], "memory_written": written})
 
     async def review(
         state: State,
@@ -624,9 +699,24 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     graph.add_node("act", act)
     graph.add_node("episode", episode)
     graph.add_node("reflect", reflect)
+    graph.add_node("memory_review", memory_review)
+    if settings.memory.summarize:
+        graph.add_node(
+            "summarize",
+            SummarizationNode(
+                model=models.default,
+                max_tokens=settings.memory.history_tokens,
+                max_tokens_before_summary=settings.memory.summarize_after_tokens or None,
+                max_summary_tokens=settings.memory.summary_tokens,
+            ),
+        )
     graph.add_conditional_edges(START, start)
     graph.add_conditional_edges("guard_input", stop_or("remember"), ["remember", END])
-    graph.add_edge("remember", "plan")
+    if settings.memory.summarize:
+        graph.add_edge("remember", "summarize")
+        graph.add_edge("summarize", "plan")
+    else:
+        graph.add_edge("remember", "plan")
     graph.add_edge("plan", "work")
     graph.add_conditional_edges("work", after_work)
     graph.add_conditional_edges("critique", after_critique)
@@ -634,7 +724,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     graph.add_conditional_edges("guard_output", after_guard_output)
     graph.add_edge("act", "episode")
     graph.add_edge("episode", END)
-    graph.add_edge("reflect", END)
+    graph.add_conditional_edges("reflect", after_reflect)
     return graph
 
 

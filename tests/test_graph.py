@@ -214,7 +214,6 @@ async def test_a_run_logs_its_steps_through_the_logger(settings, scripted, local
         "engine_open",
         "run_start",
         "plan",
-        "model_call",
         "tool_call",
         "critique",
         "review",

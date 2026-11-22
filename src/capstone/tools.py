@@ -66,26 +66,6 @@ class ToolHooks(AgentMiddleware):
         return result
 
 
-class Usage(AgentMiddleware):
-    """Logs the tokens of each model call."""
-
-    def __init__(self, agent: str):
-        super().__init__()
-        self.agent = agent
-
-    async def aafter_model(self, state, runtime):
-        message = state["messages"][-1]
-        usage = getattr(message, "usage_metadata", None) or {}
-        log.info(
-            "model_call",
-            agent=self.agent,
-            model=(getattr(message, "response_metadata", None) or {}).get("model_name"),
-            input_tokens=usage.get("input_tokens", 0),
-            output_tokens=usage.get("output_tokens", 0),
-        )
-        return None
-
-
 def agent_tools(tools: list[BaseTool], names: list[str]) -> list[BaseTool]:
     """The read tools that an agent may call. Write tools are always left out."""
     return [t for t in tools if t.name in names and not is_write(t)]
@@ -94,7 +74,6 @@ def agent_tools(tools: list[BaseTool], names: list[str]) -> list[BaseTool]:
 def middleware(settings: Settings, agent: str, tools: list[BaseTool]) -> list[AgentMiddleware]:
     budget = settings.budget
     return [
-        Usage(agent),
         ToolHooks(agent, {t.name for t in tools}),
         ModelCallLimitMiddleware(run_limit=budget.model_calls, exit_behavior="end"),
         *[ToolCallLimitMiddleware(tool_name=t.name, run_limit=budget.tool_calls) for t in tools],

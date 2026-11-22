@@ -7,12 +7,11 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from langchain.chat_models import init_chat_model
 from langchain_core.tools import BaseTool
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from capstone import tracing
+from capstone import inference, tracing
 from capstone.graph import Models, build
 from capstone.logs import get_logger
 from capstone.settings import Settings
@@ -22,12 +21,8 @@ log = get_logger("capstone.runtime")
 
 
 def chat_model(settings: Settings, name: str):
-    return init_chat_model(
-        name,
-        model_provider="openrouter",
-        max_tokens=settings.models.max_tokens,
-        timeout=settings.models.timeout * 1000,  # langchain-openrouter takes milliseconds
-        temperature=0,
+    return inference.chat_model(
+        name, max_tokens=settings.models.max_tokens, timeout=settings.models.timeout
     )
 
 

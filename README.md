@@ -37,6 +37,21 @@ with secrets removed. To send events somewhere else, call `capstone.logs.set_sin
 Set the level with `--log-level`.
 
 
+## Models
+
+All model calls go through `capstone.inference`. Every model is a deployed model on OpenRouter.
+No model runs on this machine.
+
+- `chat_model(name)`: agents, judge, and guard.
+- `embed(texts, model)` and `DeployedEmbeddings(model)`: embeddings (`/api/v1/embeddings`).
+- `rerank(query, documents, model)`: relevance scores from 0 to 1 (`/api/v1/rerank`).
+
+Each call logs one `model_usage` event: `kind`, `model`, `caller` (the graph path, for example
+`researcher|model`), `thread_id`, tokens, `cost`, and `seconds`. The MCP servers import the same
+module, so one log stream holds the token usage of all callers.
+
+
+
 ## Entry points
 
 | Way to start | Command | Code |

@@ -41,13 +41,17 @@ class Features(Strict):
     citation_check: bool = True
     """Each citation must name a passage that a tool returned in this run, with an exact quote."""
     guardrails: bool = True
-    lessons: bool = True
     session_memory: bool = True
-    """Every agent gets LangMem tools for its user's session memory. A new session starts
-    with a copy of the approved general lessons in it."""
+    """Semantic memory: every agent gets LangMem tools for its user's session memory of facts
+    (`Triple`s). A new session starts with a copy of the approved general facts in it."""
+    episodic_memory: bool = True
+    """Each run is kept as an `Episode`. Approved general episodes are few-shot examples for
+    every agent."""
+    procedural_memory: bool = True
+    """Every agent uses the newest approved version of its prompt, not the one in code."""
     reflexion: bool = True
-    """When a session closes, propose general lessons from it: new ones, and changes to the
-    copied general lessons. A person must approve each one."""
+    """When a session closes, propose general memory from it: facts, episodes, and changes to
+    the agents' prompts. A person must approve each one, and can edit it first."""
     policy_gate: bool = True
     """Code rules that can block a result. With the gate off, the action step never writes."""
 
@@ -78,15 +82,19 @@ class Memory(Strict):
     the last this many tokens. 0: no history, so each run starts with only its request."""
     trim_tool_tokens: int = 30000
     """Short-term memory: clear older tool results above this many tokens."""
-    max_lessons: int = 3
-    seed_lessons: int = 20
-    """Session memory: copy at most this many approved general lessons (newest first) into a
-    new session."""
+    seed_facts: int = 20
+    """Copy at most this many approved general facts (newest first) into a new session."""
+    facts_in_prompt: int = 10
+    """Show each agent at most this many facts of its session memory. It can search for more."""
+    examples: int = 3
+    """Show each agent at most this many general episodes that match the request."""
+    optimizer: Literal["prompt_memory", "metaprompt", "gradient"] = "prompt_memory"
+    """The LangMem prompt optimizer that proposes prompt changes when a session closes."""
     playbook: str = ""
-    """A frozen playbook name. Empty: use the approved lessons as they are now."""
+    """A frozen playbook name. Empty: use the approved general memory as it is now."""
     tenants: bool = False
-    """Keep the lessons and action records of each tenant apart. Shared lessons (no tenant)
-    still apply to every tenant. Off: all memory is shared."""
+    """Keep the general memory and action records of each tenant apart. Shared items (no
+    tenant) still apply to every tenant. Off: all memory is shared."""
 
 
 class Settings(Strict):

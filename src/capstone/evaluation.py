@@ -20,11 +20,11 @@ from uuid import uuid4
 from langchain.agents import create_agent
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.callbacks import AsyncCallbackHandler, UsageMetadataCallbackHandler
+from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel
 
 from capstone import memory, team
 from capstone.logs import get_logger
-from capstone.schemas import Reflection
 
 log = get_logger("capstone.evaluation")
 
@@ -202,29 +202,36 @@ def cohen_kappa(a: list[bool], b: list[bool]) -> float:
 
 
 async def reflect(engine, model, rows: list[dict], cases: list[dict]) -> list[str]:
-    """Reflexion: turn each failed development case into one pending lesson."""
+    """Reflexion on failed development cases: LangMem's prompt optimizer proposes changes to the
+    agents' prompts (procedural memory). Each change is pending until a person approves it."""
+    settings = engine.settings
+    crew = team.load(settings.team)
     by_id = {c["id"]: c for c in cases}
-    prompt = team.load(engine.settings.team).prompts["reflect"]
-    agent = create_agent(model, [], system_prompt=prompt, response_format=ToolStrategy(Reflection))
-    keys = []
+    groups: dict[str | None, list] = {}
     for row in rows:
         case = by_id[row["id"]]
         if row["passed"] or case.get("split") != "dev":
             continue
-        content = json.dumps(
-            {
-                "request": case["request"],
-                "expected": case.get("expect"),
-                "result": row.get("result"),
-                "failures": row["failures"],
-            },
-            default=str,
+        tenant = case.get("tenant") if settings.memory.tenants else None
+        run = [
+            HumanMessage(case["request"]),
+            AIMessage(json.dumps(row.get("result"), default=str)),
+        ]
+        feedback = json.dumps({"expected": case.get("expect"), "failures": row["failures"]})
+        groups.setdefault(tenant, []).append((run, feedback))
+    keys = []
+    for tenant, trajectories in groups.items():
+        keys += await memory.improve_prompts(
+            engine.store,
+            model,
+            settings.memory.optimizer,
+            crew.agent_prompts(settings.graph),
+            trajectories,
+            crew.prompts["improve"],
+            tenant,
+            settings.memory.playbook,
+            source="eval:dev",
         )
-        out = await agent.ainvoke({"messages": [{"role": "user", "content": content}]})
-        tenant = case.get("tenant") if engine.settings.memory.tenants else None
-        lesson = out["structured_response"].lesson
-        if lesson is not None:
-            keys.append(await memory.propose(engine.store, lesson, row["id"], tenant))
     return keys
 
 

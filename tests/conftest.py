@@ -9,6 +9,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.tools import StructuredTool
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 
 from capstone import team
@@ -30,7 +31,11 @@ class ScriptedModel(BaseChatModel):
     """A fake chat model. Each agent binds one typed output tool, for example `Plan`.
 
     `script[output]` is a queue of replies for the agents with that output. A reply is either
-    the output's arguments, `{"call": tool, "args": {...}}` for a tool call, or an exception."""
+    the output's arguments, `{"call": tool, "args": {...}}` for a tool call,
+    `{"calls": [(tool, args), ...]}` for several tool calls, or an exception.
+
+    LangMem binds tools too: its store manager binds `PatchDoc`, the schema (for example
+    `Triple`), and `RemoveDoc`; its prompt optimizer binds `Classify` and `GeneralResponse`."""
 
     script: dict[str, list[Any]] = Field(default_factory=dict)
     bound: list[str] = Field(default_factory=list)
@@ -43,21 +48,33 @@ class ScriptedModel(BaseChatModel):
         return "scripted"
 
     def bind_tools(self, tools, **kwargs):
-        names = [getattr(t, "name", None) or t.get("name") or t["function"]["name"] for t in tools]
-        return self.model_copy(update={"bound": names})
+        names = [convert_to_openai_tool(t)["function"]["name"] for t in tools]
+        # A RunnableBinding, as a real chat model returns: trustcall needs one.
+        return self.model_copy(update={"bound": names}).bind()
+
+    def with_structured_output(self, schema, **kwargs):
+        name = schema if isinstance(schema, str) else schema.__name__
+        model = self.model_copy(update={"bound": [name]})
+        return model | (lambda message: message.tool_calls[0]["args"])
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs) -> ChatResult:
         output = next((n for n in self.bound if n in self.script), None)
-        if output is None:
+        if output is None or not self.script[output]:
             raise AssertionError(f"no script for tools {self.bound}")
         self.seen.append(output)
         self.received.append(list(messages))
         reply = self.script[output].pop(0)
         if isinstance(reply, Exception):
             raise reply
-        name, args = (reply["call"], reply["args"]) if "call" in reply else (output, reply)
-        call = {"name": name, "args": args, "id": f"call-{len(self.seen)}", "type": "tool_call"}
-        message = AIMessage(content="", tool_calls=[call])
+        if "calls" in reply:
+            pairs = reply["calls"]
+        else:
+            pairs = [(reply["call"], reply["args"]) if "call" in reply else (output, reply)]
+        calls = [
+            {"name": name, "args": args, "id": f"call-{len(self.seen)}-{i}", "type": "tool_call"}
+            for i, (name, args) in enumerate(pairs)
+        ]
+        message = AIMessage(content="", tool_calls=calls)
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 

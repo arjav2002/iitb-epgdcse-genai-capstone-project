@@ -1,4 +1,4 @@
-"""Command line: run, review, resume, close, evaluate, manage lessons, and draw the graph."""
+"""Command line: run, review, resume, close, evaluate, manage memory, and draw the graph."""
 
 import argparse
 import asyncio
@@ -56,9 +56,7 @@ async def resume(args) -> int:
 async def close(args) -> int:
     async with open_engine(settings_of(args)) as engine:
         outcome = await engine.close(args.thread)
-        show(
-            {"thread_id": args.thread, "proposed_lessons": outcome["state"].get("proposed_lessons")}
-        )
+        show({"thread_id": args.thread, "proposed": outcome["state"].get("proposed")})
     return 0
 
 
@@ -76,9 +74,10 @@ async def graph(args) -> int:
 
 async def evaluate(args) -> int:
     settings = settings_of(args)
-    # Eval runs must not propose lessons from inside the graph: held-out cases would leak into
-    # the playbook. Eval never closes a session, and reflexion is off as well. `--reflect`
-    # makes lessons from failed dev cases only.
+    # Eval runs must not propose memory from inside the graph: held-out cases would leak into
+    # the playbook. Eval never closes a session, and reflexion is off as well, so no episode is
+    # kept. Approved memory is still used. `--reflect` proposes prompt changes from failed dev
+    # cases only.
     features = settings.features.model_copy(update={"reflexion": False})
     settings = settings.model_copy(update={"features": features})
     cases = evaluation.load_cases(args.cases, args.split)
@@ -94,7 +93,7 @@ async def evaluate(args) -> int:
         report = await evaluation.evaluate(engine, cases, judge, args.timeout, args.repeat)
         if args.reflect:
             model = chat_model(settings, settings.models.default)
-            report["proposed_lessons"] = await evaluation.reflect(
+            report["proposed_prompts"] = await evaluation.reflect(
                 engine, model, report["runs"][-1]["rows"], cases
             )
     if args.out:
@@ -139,22 +138,22 @@ async def kappa(args) -> int:
     return 0
 
 
-async def lessons(args) -> int:
+async def memory_command(args) -> int:
     async with open_engine(settings_of(args), tools=[]) as engine:
         store = engine.store
         if args.action == "list":
-            show(await memory.listed(store, status=args.status, tenant=args.tenant or ...))
+            show(await memory.listed(store, args.kind, args.status, args.tenant or ...))
+        elif args.action == "edit":
+            content = json.loads(Path(args.content).read_text("utf-8"))
+            show(await memory.edit(store, args.kind, args.key, content, args.reviewer))
         elif args.action == "review":
-            show(await memory.review(store, args.key, args.approve, args.reviewer, args.reason))
+            review = (args.kind, args.key, args.approve, args.reviewer, args.reason)
+            show(await memory.review(store, *review))
         elif args.action == "delete":
-            await memory.delete(store, args.key)
+            await memory.delete(store, args.kind, args.key)
         elif args.action == "freeze":
-            show(
-                {
-                    "playbook": args.name,
-                    "lessons": await memory.freeze(store, args.name, args.tenant),
-                }
-            )
+            items = await memory.freeze(store, args.name, args.tenant)
+            show({"playbook": args.name, "items": items})
     return 0
 
 
@@ -193,7 +192,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--timeout", type=float, default=300)
     p.add_argument("--min-pass-rate", type=float)
-    p.add_argument("--reflect", action="store_true", help="Propose lessons from failed cases.")
+    p.add_argument(
+        "--reflect", action="store_true", help="Propose prompt changes from failed cases."
+    )
     p.add_argument("--out")
     p.set_defaults(handler=evaluate)
 
@@ -201,18 +202,18 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("labels")
     p.set_defaults(handler=kappa)
 
-    p = commands.add_parser("lessons")
-    p.add_argument("action", choices=["list", "review", "delete", "freeze"])
-    p.add_argument(
-        "--status", choices=["pending", "approved", "rejected", "superseded", "retired", "applied"]
-    )
+    p = commands.add_parser("memory", help="Review general memory, and freeze a playbook.")
+    p.add_argument("action", choices=["list", "edit", "review", "delete", "freeze"])
+    p.add_argument("--kind", choices=list(memory.KINDS), default="semantic")
+    p.add_argument("--status", choices=memory.STATUSES)
     p.add_argument("--key")
+    p.add_argument("--content", help="For edit: a JSON file with the new content.")
     p.add_argument("--approve", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--reviewer", default="")
     p.add_argument("--reason", default="")
     p.add_argument("--name", help="Playbook name for freeze.")
-    p.add_argument("--tenant", help="Only shared lessons and this tenant's lessons.")
-    p.set_defaults(handler=lessons)
+    p.add_argument("--tenant", help="Only shared items and this tenant's items.")
+    p.set_defaults(handler=memory_command)
     return root
 
 

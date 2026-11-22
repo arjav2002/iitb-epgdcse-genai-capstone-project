@@ -6,7 +6,6 @@ from langgraph_sdk import Auth
 from capstone import memory
 from capstone.api import app, store
 from capstone.auth import authenticate
-from capstone.schemas import Lesson
 
 
 @pytest.fixture
@@ -32,21 +31,32 @@ async def test_no_token_configured_fails_closed(monkeypatch):
         await authenticate("Bearer anything")
 
 
-async def test_review_freeze_and_delete_lessons(client):
+async def test_edit_review_freeze_and_delete_memory(client):
     http, memory_store = client
-    lesson = Lesson(text="Cite sources.", applies_when=["cite"])
-    key = await memory.propose(memory_store, lesson, source="dev-1")
-    assert http.get("/lessons", params={"status": "pending"}).json()[key]["text"] == "Cite sources."
+    prompt = {"agent": "critic", "prompt": "Check the sources."}
+    key = await memory.propose(memory_store, "procedural", prompt, source="dev-1")
+    pending = http.get("/memory/procedural", params={"status": "pending"}).json()
+    assert pending[key]["content"] == prompt
+
+    edited = {"agent": "critic", "prompt": "Check every source."}
+    body = {"content": edited, "editor": "lead"}
+    assert http.put(f"/memory/procedural/{key}", json=body).json()["content"] == edited
+    bad = {"content": {"agent": "critic"}, "editor": "lead"}
+    assert http.put(f"/memory/procedural/{key}", json=bad).status_code == 422
+    assert http.put(f"/memory/profile/{key}", json=body).status_code == 422
 
     review = {"approve": True, "reviewer": "lead", "reason": "Helps."}
-    assert http.post(f"/lessons/{key}/review", json=review).json()["status"] == "approved"
-    assert http.post("/lessons/nope/review", json=review).status_code == 404
+    assert http.post(f"/memory/procedural/{key}/review", json=review).json()["status"] == "approved"
+    assert http.post(f"/memory/procedural/{key}/review", json=review).status_code == 409
+    assert http.put(f"/memory/procedural/{key}", json=body).status_code == 409
+    assert http.post("/memory/procedural/nope/review", json=review).status_code == 404
 
-    assert http.post("/playbooks/v1/freeze").json() == {"playbook": "v1", "lessons": 1}
+    counts = {"semantic": 0, "episodic": 0, "procedural": 1}
+    assert http.post("/playbooks/v1/freeze").json() == {"playbook": "v1", "items": counts}
     assert http.post("/playbooks/v1/freeze").status_code == 409
 
-    assert http.delete(f"/lessons/{key}").json() == {"deleted": key}
-    assert http.get("/lessons").json() == {}
+    assert http.delete(f"/memory/procedural/{key}").json() == {"deleted": key}
+    assert http.get("/memory/procedural").json() == {}
 
 
 def test_metrics_count_log_events_and_need_no_secret_labels(client):

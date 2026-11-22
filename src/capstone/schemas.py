@@ -67,38 +67,43 @@ class Critique(Strict):
     """Material objections with their evidence. Empty when there is no substantiated flaw."""
 
 
-class Lesson(Strict):
-    text: Text
-    applies_when: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=10)]
-    """Words that a request must contain for this lesson to apply."""
+Short = Annotated[str, Field(min_length=1, max_length=300)]
 
 
-class Reflection(Strict):
-    lesson: Lesson | None = None
-    """None when the case teaches nothing new."""
+class Triple(Strict):
+    """Semantic memory: one fact as subject, predicate, and object, and when it holds."""
+
+    subject: Short
+    predicate: Short
+    object: Short
+    context: Annotated[str, Field(max_length=1000)] | None = None
 
 
-class Correction(Strict):
-    """A change to one general lesson, from what the agents did to its copy in a session."""
+class Episode(Strict):
+    """Episodic memory: one run, kept as an example for later runs."""
 
-    general_id: Annotated[str, Field(min_length=1, max_length=100)]
-    lesson: Lesson | None = None
-    """The corrected lesson. None: the general lesson is wrong, so retire it."""
+    observation: Text
+    """The request and the situation."""
+    thoughts: Text
+    """The reasoning of the agents: what they decided, and why."""
+    action: Text
+    """What they did: tools, hand-offs, and the proposed action."""
+    result: Text
+    """How it went, with the feedback: critic, policy, guardrails, and the reviewer."""
 
 
-class SessionReflection(Strict):
-    """What a closed session teaches every later session. A person approves each item."""
+class AgentPrompt(Strict):
+    """Procedural memory: the instructions (system prompt) of one agent."""
 
-    lessons: Annotated[list[Lesson], Field(max_length=5)]
-    """New general lessons. Each one must hold for all users, with no user or tenant details."""
-    corrections: Annotated[list[Correction], Field(max_length=5)]
+    agent: Annotated[str, Field(min_length=1, max_length=100)]
+    prompt: Annotated[str, Field(min_length=1, max_length=20000)]
 
 
 class InputState(TypedDict):
     request: NotRequired[str]
     """A new request on the thread. Each request starts a new run."""
     close: NotRequired[bool]
-    """True closes the session: reflect on it, and propose general lessons for review."""
+    """True closes the session: reflect on it, and propose general memory for review."""
     tenant: NotRequired[str]
     """The organization that the request is for. Used only when `memory.tenants` is on."""
     user_id: NotRequired[str]
@@ -117,7 +122,6 @@ class State(InputState, total=False):
     status: Literal["running", "blocked", "awaiting_review", "rejected", "done"]
     guardrail_findings: list[str]
     violations: list[str]
-    lessons: list[str]
     plan: dict
     replans: int
     result: dict
@@ -130,11 +134,13 @@ class State(InputState, total=False):
     action_result: Any
     baseline: dict[str, dict]
     """Session memory key -> {"content", "general_id"} as it was at the start of the session
-    (the copied general lessons) or at the last close. The reflect step compares the session
+    (the copied general facts) or at the last close. The reflect step compares the session
     memory with it, because a LangMem update keeps only `content` in the stored value."""
     session_tenant: str | None
     """The tenant of the session's first request. A request for another tenant is blocked."""
-    outcomes: list[dict]
-    """One short record for each finished run of the session, for the reflect step."""
-    proposed_lessons: list[str]
-    """The keys of the pending general lessons that the last close proposed."""
+    episodes_closed: list[str]
+    """The keys of the session's episodes that a close already proposed."""
+    messages_closed: int
+    """How many `messages` a close already gave to the prompt optimizer."""
+    proposed: dict[str, list[str]]
+    """Memory kind -> the keys of the pending general memory that the last close proposed."""

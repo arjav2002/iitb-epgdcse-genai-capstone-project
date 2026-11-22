@@ -9,7 +9,7 @@ The old CVE workflow is kept at the tag `cve-workflow-v1`.
 
 ## Graph
 
-A run: `guard_input -> remember -> plan -> work -> critique -> policy -> guard_output -> review -> act -> finish`
+A run: `guard_input -> remember -> plan -> work -> critique -> policy -> guard_output -> review -> act -> episode`
 
 A close (`{"close": true}`): `reflect`
 
@@ -72,45 +72,86 @@ action as a tool call and its reply.
 - A request that the input guardrail blocks is not kept.
 
 
+## Long-term memory
+
+Every agent has long-term memory, in the three LangMem kinds (`capstone.memory`). The
+`Recall` middleware puts it in each agent's system prompt before each model call.
+
+
+| Kind | What it holds | How an agent uses it |
+|---|---|---|
+| Semantic | Facts, as `Triple`s (subject, predicate, object, context). No user profile. | The facts of its session memory are in its prompt. It has the LangMem tools to manage them. |
+| Episodic | One `Episode` for each run (observation, thoughts, action, result). | General episodes that match the request are few-shot examples in its prompt. |
+| Procedural | An `AgentPrompt` for each agent. | Its prompt is the newest approved version, not the prompt in code. |
+
+
+General memory is in `("general", kind)`. Only approved items are in use. A frozen
+`memory.playbook` replaces the approved items for a fixed eval run.
+
+
 ## Session memory
 
 A session is one thread. Every agent has the LangMem tools `manage_memory` and `search_memory`
-for the session's own namespace, `("memories", user_id, thread_id)`.
+for the session's own namespace, `("memories", user_id, thread_id)`. A memory is a `Triple`.
 
 
-- The `remember` step runs once for each thread. It copies the newest approved general lessons
-  (at most `memory.seed_lessons`, or the frozen `memory.playbook`) into the session namespace.
-- The agents can search, add, change, and delete session memories. They cannot change the
-  general lessons.
+- The `remember` step runs once for each thread. It copies the newest approved general facts
+  (at most `memory.seed_facts`) into the session namespace.
+- Each agent sees at most `memory.facts_in_prompt` facts in its prompt. It can search for more.
+- The agents can add, change, and delete session facts. They cannot change the general facts.
 - `user_id` comes from `config["configurable"]`, as LangMem needs. `capstone run --user` sets it.
   A thread keeps the user of its first request. With no user, it is `anonymous`.
 - Set `features.session_memory` to `false` to turn it off.
 
 
 A LangMem update writes the value again as only `{"content": ...}`. So the state keeps a
-`baseline` of the copied keys and their general lesson IDs, and the copies have UUID keys,
+`baseline` of the copied keys and their general fact IDs, and the copies have UUID keys,
 because the tools accept only a UUID as a memory ID.
+
+
+## Episodes
+
+The `episode` step ends each run that no guardrail blocked. LangMem's `create_memory_manager`
+writes the run as one `Episode` in `("episodes", user_id, thread_id)`.
+
+- The input is the request and the outcome: plan, answer, action, critic objections, policy
+  violations, replans, and the reviewer's decision and reason.
+- If the step fails, the run is still done. Only its episode is lost.
+- Each agent sees at most `memory.examples` general episodes that share words with the request.
+- An episode is kept only when `features.reflexion` is on, because only a close uses it.
+- Set `features.episodic_memory` to `false` to turn it off.
 
 
 ## Reflexion
 
-When a session closes, the `reflect` step looks at the outcome of each run (the reviewer's
-decision and reason, the critic's objections, the policy blocks, the replans) and at what the
-agents did to the session memory. It proposes general lessons that will help every later session.
+When a session closes, the `reflect` step proposes general memory from the session. A person
+must approve each proposal, and can edit it first.
 
 
-- Close a session with `capstone close <thread>`, `Engine.close()`, or the input `{"close": true}` on the thread.
-- A new memory can become a new general lesson.
-- A changed copy can become a correction (`replaces`). A deleted copy can become a retirement (`retires`).
-- Each proposal is `pending` until a person approves it (`/lessons/{key}/review` or `capstone lessons review`).
-  The approval of a correction or a retirement marks the old lesson `superseded` or `retired`.
-  An approved retirement gets the status `applied`, so it is never used as a lesson.
-- A correction to a shared lesson is a shared proposal, even from a tenant's session. A proposal
-  can take a lesson out of use only if both have the same tenant scope.
-- A session with no outcomes and no memory changes calls no model.
-- If the step fails, the session stays open. Close it again to retry.
-- A run that a guardrail blocked leaves no outcome.
-- `capstone eval` never closes a session and turns this step off, so held-out cases never become lessons. `--reflect` makes lessons from failed dev cases only.
+- Facts: LangMem's `create_memory_store_manager` edits draft copies of the general facts, in
+  `("drafts", thread_id)`. Its input is what the agents did to the session facts, and the new
+  episodes. A new draft is a new fact. A changed draft is a correction (`replaces`). A deleted
+  draft is a retirement (`retires`). The drafts are then removed.
+- Episodes: each new episode of the session is a proposal.
+- Prompts: LangMem's `create_multi_prompt_optimizer` (`memory.optimizer`) reads the session's
+  new messages, with the new episodes as feedback. It can change the prompt of any agent:
+  planner, worker, critic, and each specialist. Each change is a proposal that `replaces` the
+  agent's prompt in use. In a tenant's session, a change to a shared prompt is a new prompt for
+  that tenant only, and the shared prompt stays in use for the other tenants.
+- Close a session with `capstone close <thread>`, `Engine.close()`, or the input `{"close": true}`.
+- A reviewer can edit a pending proposal (`PUT /memory/{kind}/{key}` or `capstone memory edit`).
+  The first content stays in `proposed_content`.
+- Approve or reject it with `/memory/{kind}/{key}/review` or `capstone memory review`.
+  The approval of a correction or a retirement marks the old item `superseded` or `retired`.
+  An approved retirement gets the status `applied`, so it is never in use.
+- A correction to a shared fact is a shared proposal, even from a tenant's session. Its
+  `origin_tenant` shows that tenant. A proposal
+  can take an item out of use only if both have the same tenant scope.
+- A session with no new messages, episodes, or fact changes calls no model.
+- All model steps run first, and the proposals are written last. If a step fails, no proposal
+  is written and the session stays open. Close it again to retry.
+- `capstone eval` never closes a session, and it turns reflexion off, so held-out cases never
+  become memory. Approved memory, with the approved episodes, is still used. `--reflect` proposes prompt changes from failed dev cases only.
 - Set `features.reflexion` to `false` to turn it off.
 
 
@@ -120,7 +161,7 @@ A tenant is one organization whose data must stay apart from other organizations
 Set `memory.tenants` to `true` to keep their memory apart.
 
 - A run takes an optional `tenant`: `{"request": ..., "tenant": "org-a"}`, `capstone run --tenant`, or `tenant` in an eval case.
-- A lesson with no tenant is shared. A tenant sees the shared lessons and its own lessons only.
+- General memory with no tenant is shared. A tenant sees the shared items and its own items only.
 - Action records are kept for each tenant.
 - A session keeps the tenant of its first request. A request for another tenant on the same thread is blocked.
 - The tenant is trusted operator input. It is not bound to the API token.
@@ -165,7 +206,9 @@ module, so one log stream holds the token usage of all callers.
 - `graphs`: `capstone.server:graph` builds the graph. The server supplies the checkpointer
   and the store. It loads the MCP tools only for a run.
 - `http.app`: `capstone.api:app` adds only the routes that LangGraph does not have:
-  `/lessons`, `/lessons/{key}/review`, `DELETE /lessons/{key}`, and `/playbooks/{name}/freeze`.
+  `/memory/{kind}`, `PUT /memory/{kind}/{key}`, `/memory/{kind}/{key}/review`,
+  `DELETE /memory/{kind}/{key}`, and `/playbooks/{name}/freeze`. `kind` is `semantic`,
+  `episodic`, or `procedural`.
 - `auth`: `capstone.auth:auth` checks `Authorization: Bearer <CAPSTONE_API_TOKEN>` on all routes.
   Without the token, every request is refused. Studio still works in `langgraph dev`.
 
@@ -190,6 +233,8 @@ uv run langgraph dev             # API and Studio on port 2024
 uv run capstone --config configs/cve.json run "your request"
 uv run capstone review <thread> approve --sha <payload_sha256> --reviewer you
 uv run capstone resume <thread>
+uv run capstone close <thread>
+uv run capstone memory list --kind procedural --status pending
 uv run capstone eval cases/ --split dev --min-pass-rate 0.8
 uv run pytest -q
 ```

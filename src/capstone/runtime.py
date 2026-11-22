@@ -154,7 +154,7 @@ class Engine:
         return await self.status(thread_id)
 
     async def close(self, thread_id: str) -> dict:
-        """Close the session: the reflect step proposes general lessons from it."""
+        """Close the session: the reflect step proposes general memory from it."""
         async for _ in self.stream(thread_id, close=True):
             pass
         return await self.status(thread_id)

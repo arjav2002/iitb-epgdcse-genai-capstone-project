@@ -1,10 +1,7 @@
+# Embeddings, rerank, and "ask --llm" use deployed models on OpenRouter (OPENROUTER_API_KEY),
+# through the engine's one inference module. No model runs locally.
+capstone @ git+https://github.com/arjav2002/iitb-epgdcse-genai-capstone-project@arjav/unified-inference
 langchain-text-splitters
-langchain-huggingface
-sentence-transformers>=4
 psycopg[binary]
 pypdf
 beautifulsoup4
-# Only for "rag.py ask --llm" (local answer generation, as in the RAG Basics notebook):
-# transformers
-# accelerate
-

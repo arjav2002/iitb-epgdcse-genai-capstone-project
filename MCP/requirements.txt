@@ -8,11 +8,11 @@
 mcp<2               # MCP SDK + FastMCP; brings in starlette, uvicorn, anyio, pydantic for the HTTP transport
 psycopg[binary]>=3.1   # PostgreSQL driver (the [binary] extra bundles libpq - no system libpq or build tools needed)
 
-# rag-mcp imports the existing rag.py engine, which needs these at runtime:
-langchain-huggingface     # HuggingFaceEmbeddings (all-mpnet-base-v2, 768 dims)
+# rag-mcp imports the existing rag.py engine. Its embeddings and rerank are deployed models on
+# OpenRouter (set OPENROUTER_API_KEY), called through the engine's one inference module, so token
+# usage is logged in one place. No model runs locally (no torch, no sentence-transformers).
+capstone @ git+https://github.com/arjav2002/iitb-epgdcse-genai-capstone-project@arjav/unified-inference
 langchain-text-splitters  # chunking (ingest and fetch_reference)
-sentence-transformers     # cross-encoder reranker (ms-marco-MiniLM-L-6-v2)
-torch                     # required by the reranker
 # Only for rag.py's folder ingest CLI (not exposed as an MCP tool):
 #   pypdf (PDF), beautifulsoup4 (HTML)
 

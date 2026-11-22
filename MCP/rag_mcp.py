@@ -5,7 +5,7 @@ Port 8004, endpoint /mcp. Self-contained (no shared modules) except for the
 existing RAG engine in ../rag/rag.py, which is imported unchanged.
 
 Tools:
-  search_knowledge           - hybrid keyword + vector search, cross-encoder reranked
+  search_knowledge           - hybrid keyword + vector search, reranked by a deployed model
   get_passage                - full text of one cited passage
   fetch_reference            - fetch a vendor page and cache it as passages
   list_fetchable_references  - the CVE's own links that are fetchable
@@ -52,11 +52,9 @@ RAG_DSN = os.getenv("RAG_DSN") or os.getenv("DB_DSN") or (
 os.environ["RAG_DSN"] = RAG_DSN
 
 RAG_DIR = Path(os.getenv("RAG_DIR", str(Path(__file__).resolve().parent.parent / "rag")))
+# Preload checks that the deployed embedding model has the column's size. It makes one
+# embedding call at startup; set RAG_PRELOAD=0 to skip it.
 RAG_PRELOAD = os.getenv("RAG_PRELOAD", "1").lower() in ("1", "true", "yes")
-
-# Run from the local HuggingFace cache only (no hub calls at startup or per query).
-# Models must already be downloaded; set HF_HUB_OFFLINE=0 to allow downloads.
-os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 # HTTP fetch settings for fetch_reference (unchanged from websearch-mcp)
 HTTP_TIMEOUT = int(os.getenv("HTTP_TIMEOUT", "20"))
@@ -64,15 +62,13 @@ HTTP_MAX_BYTES = int(os.getenv("HTTP_MAX_BYTES", "2000000"))
 CHUNK_CHARS = int(os.getenv("CHUNK_CHARS", "1500"))
 USER_AGENT = os.getenv("USER_AGENT", "cve-intel-mcp/1.0")
 
-# Embeddings optional (disabled by default) - unchanged from websearch-mcp
+# Embed fetched vendor pages (off by default: each chunk is one embedding call). The model is
+# rag.MODEL, so the vectors match the app.knowledge_chunk column.
 EMBED_ENABLED = os.getenv("EMBED_ENABLED", "false").lower() in ("1", "true", "yes")
-EMBED_URL = os.getenv("EMBED_URL", "http://localhost:11434/v1/embeddings")
-EMBED_MODEL = os.getenv("EMBED_MODEL", "bge-m3")
-EMBED_API_KEY = os.getenv("EMBED_API_KEY", "")
 
 mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
 
-# HuggingFace embedder / cross-encoder are not reliably thread-safe.
+# One search at a time, as before (keeps the request rate to the deployed models low).
 model_lock = threading.Lock()
 
 
@@ -159,8 +155,6 @@ def startup_check() -> None:
         return
     try:
         with model_lock:
-            rag.embedder()
-            rag.reranker()
             model_dims = len(rag.embedder().embed_query("dimension check"))
         if model_dims != dims:
             raise RuntimeError(
@@ -235,14 +229,7 @@ def _chunk(text: str, n: int) -> list:
 def _embed(text: str):
     if not EMBED_ENABLED:
         return None
-    body = json.dumps({"input": text, "model": EMBED_MODEL}).encode()
-    headers = {"Content-Type": "application/json"}
-    if EMBED_API_KEY:
-        headers["Authorization"] = "Bearer " + EMBED_API_KEY
-    req = urllib.request.Request(EMBED_URL, data=body, headers=headers)
-    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
-        d = json.loads(r.read())
-    return d["data"][0]["embedding"]
+    return rag.embedder().embed_query(text)
 
 
 def _vec(v):
@@ -251,7 +238,7 @@ def _vec(v):
 
 # --- tools ---
 
-@mcp.tool(description="Hybrid search (keyword + vector, Reciprocal Rank Fusion) over app.knowledge_chunk. Candidates are reranked by a cross-encoder and cut off by relevance, then full passage text is returned with citation IDs, so no separate passage lookup is needed.  [rag-mcp | read]")
+@mcp.tool(description="Hybrid search (keyword + vector, Reciprocal Rank Fusion) over app.knowledge_chunk. Candidates are reranked by a deployed rerank model and cut off by relevance, then full passage text is returned with citation IDs, so no separate passage lookup is needed.  [rag-mcp | read]")
 def search_knowledge(query: str, source_type: Optional[str] = None, limit: int = 5) -> str:
     try:
         q = (query or "").strip()
@@ -264,7 +251,7 @@ def search_knowledge(query: str, source_type: Optional[str] = None, limit: int =
             "query": q,
             "source_type": source_type,
             "limit": k,
-            "mode": "hybrid_rrf_crossencoder",
+            "mode": "hybrid_rrf_rerank" if rag.RERANK_MODEL else "hybrid_rrf",
             "results": results,
             "count": len(results),
         })
@@ -317,7 +304,7 @@ def fetch_reference(cve_id: str, url: str) -> str:
                 emb = _embed(c) if EMBED_ENABLED else None
                 row = fetch_one(cur, SQL_FETCH_REFERENCE_INSERT, {
                     "url": url, "chunk_index": i, "content": c,
-                    "embedding_model": (EMBED_MODEL if emb else None),
+                    "embedding_model": (rag.MODEL if emb else None),
                 })
                 if emb is not None:
                     try:

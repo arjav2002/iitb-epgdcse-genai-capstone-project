@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class Strict(BaseModel):
@@ -100,9 +100,18 @@ class Settings(Strict):
     """Policy rules as `module:function`. Each takes the state and returns violations."""
     action_tools: list[str] = []
     """Write tools that the action step may call after a person approves the exact payload."""
+    read_tools: list[str] = []
+    """Read-only tools of servers that do not send `readOnlyHint`. A tool with no hint that is
+    not in this list is a write tool, and no agent gets it."""
     approval_argument: str = ""
     """If set, the action step sends the approved payload hash in this tool argument, so the
     write server can check it again."""
+
+    @model_validator(mode="after")
+    def read_and_action_tools_are_apart(self):
+        if both := sorted(set(self.read_tools) & set(self.action_tools)):
+            raise ValueError(f"tools in both read_tools and action_tools: {both}")
+        return self
 
 
 def load_settings(path: Path | str = "configs/base.json") -> Settings:

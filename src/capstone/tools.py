@@ -33,7 +33,17 @@ def is_write(tool: BaseTool) -> bool:
 async def load_tools(settings: Settings) -> list[BaseTool]:
     if not settings.servers:
         return []
-    return await MultiServerMCPClient(settings.servers).get_tools()
+    tools = await MultiServerMCPClient(settings.servers).get_tools()
+    return [mark_read(t, settings.read_tools) for t in tools]
+
+
+def mark_read(tool: BaseTool, read_tools: list[str]) -> BaseTool:
+    """Mark a tool read-only if the operator lists it in `read_tools` and its server gives no
+    hint. A hint from the server always wins."""
+    metadata = tool.metadata or {}
+    if tool.name in read_tools and "readOnlyHint" not in metadata:
+        tool.metadata = {**metadata, "readOnlyHint": True}
+    return tool
 
 
 class ToolHooks(AgentMiddleware):

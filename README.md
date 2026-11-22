@@ -40,6 +40,8 @@ Settings are JSON (`capstone.settings`). Unknown keys fail. All features are on.
 
 - Add an MCP server: add an entry to `servers`. It goes unchanged to `MultiServerMCPClient`.
 - Allow a write: add the tool to `action_tools`. Only the `act` step calls it, after approval.
+- An agent gets only read tools. A tool is a read tool if its server sends `readOnlyHint`, or if
+  it is in `read_tools` and its server sends no hint. Mrunal's servers send no hints, so `cve.json` lists them.
 - Tracing: set `tracing.backend` to `langsmith` or `langfuse`.
 
 

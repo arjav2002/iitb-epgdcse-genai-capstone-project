@@ -5,6 +5,8 @@ START -> guard_input -> plan -> work -> critique -> policy -> guard_output -> re
 - `work` is C0 (fixed workflow), C1 (one agent with all tools), or C2 (a supervisor that
   calls specialists as tools, with a typed hand-off).
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded).
+- `work` answers again when a citation names a passage that no tool returned, or a quote that
+  is not in the passage (bounded). The policy step checks the citations again.
 - `critique` sends the result back to `work` while it has objections (bounded).
 - `review` pauses with `interrupt()`. An approval is valid only for the exact payload hash.
   An edit makes a new payload, which goes through the policy gate and review again."""
@@ -24,13 +26,15 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, RetryPolicy, interrupt
 
-from capstone import guardrails, memory, policies
+from capstone import citations, guardrails, memory, policies
 from capstone.logs import get_logger
 from capstone.schemas import Action, Critique, Handoff, InputState, Plan, Report, Result, State
 from capstone.settings import Settings
 from capstone.tools import agent_tools, middleware
 
 ACTIONS = ("actions",)
+CITATION_RETRIES = 1
+"""Extra answers that the work step may give after invalid citations."""
 log = get_logger("capstone.graph")
 
 
@@ -53,11 +57,16 @@ def payload_hash(action: dict) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-async def structured(agent, content: str) -> dict:
+async def ask(agent, content: str) -> tuple[dict, list]:
+    """The typed answer of one agent run, and the messages of that run."""
     out = await agent.ainvoke({"messages": [{"role": "user", "content": content}]})
     if "structured_response" not in out:
         raise GraphError("budget_used_before_a_typed_answer")
-    return out["structured_response"].model_dump()
+    return out["structured_response"].model_dump(), out["messages"]
+
+
+async def structured(agent, content: str) -> dict:
+    return (await ask(agent, content))[0]
 
 
 def section(title: str, value) -> str:
@@ -154,8 +163,23 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             content += section("Your earlier answer", state["result"])
             content += section("Objections to answer", state["critique"]["objections"])
         if settings.graph == "fixed":
-            content += section("Evidence", await fixed_evidence(state["request"]))
-        return {"result": await structured(worker, content)}
+            fixed = await fixed_evidence(state["request"])
+            content += section("Evidence", fixed)
+            evidence = citations.passages(fixed)
+        else:
+            evidence = {}
+        result, messages = await ask(worker, content)
+        evidence |= citations.from_messages(messages)
+        for _ in range(CITATION_RETRIES):
+            seen = {**state.get("evidence", {}), **evidence}
+            if not (invalid := citations.check(result["citations"], seen)):
+                break
+            log.warning("citation_invalid", thread_id=thread(), violations=invalid)
+            feedback = citations.FEEDBACK.format(violations=", ".join(invalid))
+            retry = content + section("Your earlier answer", result) + section("Fix", feedback)
+            result, messages = await ask(worker, retry)
+            evidence |= citations.from_messages(messages)
+        return {"result": result, "evidence": evidence}
 
     async def fixed_evidence(request: str) -> dict:
         evidence = {}
@@ -193,6 +217,9 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         if not features.policy_gate:
             return {"violations": []}
         violations = policies.evaluate(rules, dict(state))
+        violations += citations.check(
+            state["result"].get("citations", []), state.get("evidence", {})
+        )
         if violations:
             log.warning("policy_block", thread_id=thread(), violations=violations)
         return {"violations": violations, **({"status": "blocked"} if violations else {})}
@@ -299,17 +326,21 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
 
 
 def specialist(name: str, description: str, agent) -> BaseTool:
-    """The documented subagents pattern: a specialist is a tool of the supervisor."""
+    """The documented subagents pattern: a specialist is a tool of the supervisor.
 
-    async def call(task: str, context: str = "") -> str:
-        return json.dumps(
-            await structured(agent, Handoff(task=task, context=context).model_dump_json())
-        )
+    The report goes to the supervisor. The passages that the specialist's tools returned go in
+    the tool artifact, which the model does not see, so the citation check can use them."""
+
+    async def call(task: str, context: str = "") -> tuple[str, dict]:
+        report, messages = await ask(agent, Handoff(task=task, context=context).model_dump_json())
+        seen = citations.from_messages(messages)
+        return json.dumps(report), {citations.ARTIFACT: seen}
 
     return StructuredTool.from_function(
         coroutine=call,
         name=name,
         description=description,
         args_schema=Handoff,
+        response_format="content_and_artifact",
         metadata={"readOnlyHint": True},
     )

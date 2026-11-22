@@ -11,7 +11,7 @@ from langchain_core.tools import BaseTool
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from capstone import inference, tracing
+from capstone import inference, metrics, tracing
 from capstone.graph import Models, build
 from capstone.logs import get_logger
 from capstone.settings import Settings
@@ -147,6 +147,7 @@ async def open_engine(
     tools: list[BaseTool] | None = None,
 ) -> AsyncIterator[Engine]:
     async with AsyncExitStack() as stack:
+        metrics.enable()
         saver, store = await stack.enter_async_context(persistence(settings.database))
         tools = await load_tools(settings) if tools is None else tools
         log.info(

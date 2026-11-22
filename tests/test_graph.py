@@ -1,11 +1,11 @@
-from conftest import ACTION, NO_OBJECTIONS, PLAN, REPORT, result
+from conftest import ACTION, CITE, NO_OBJECTIONS, PLAN, REPORT, result
 
 from capstone.graph import payload_hash
 from capstone.runtime import open_engine
 
 TEAM = {
     "Plan": [PLAN],
-    "Result": [{"call": "researcher", "args": {"task": "find evidence"}}, result()],
+    "Result": [{"call": "researcher", "args": {"task": "find evidence"}}, result(citations=[CITE])],
     "Report": [{"call": "lookup", "args": {"query": "topic"}}, REPORT],
     "Critique": [NO_OBJECTIONS],
 }
@@ -18,7 +18,8 @@ async def test_team_answers_with_typed_handoff_and_reAct_specialist(
     async with open_engine(settings(), models, local_tools[0]) as engine:
         outcome = await engine.run("t1", "What does the evidence say?")
     assert outcome["status"] == "done"
-    assert outcome["state"]["result"]["citations"] == ["p1"]
+    assert outcome["state"]["result"]["citations"] == [CITE]
+    assert outcome["state"]["evidence"] == {"p1": "About topic"}  # from the specialist's tools
     assert outcome["state"]["plan"] == PLAN
     assert models.default.seen == ["Plan", "Result", "Report", "Report", "Result", "Critique"]
 
@@ -26,7 +27,7 @@ async def test_team_answers_with_typed_handoff_and_reAct_specialist(
 async def test_single_agent_calls_tools_directly(settings, scripted, local_tools):
     models = scripted(
         Plan=[PLAN],
-        Result=[{"call": "lookup", "args": {"query": "topic"}}, result()],
+        Result=[{"call": "lookup", "args": {"query": "topic"}}, result(citations=[CITE])],
         Critique=[NO_OBJECTIONS],
     )
     async with open_engine(settings(graph="single"), models, local_tools[0]) as engine:
@@ -37,11 +38,51 @@ async def test_single_agent_calls_tools_directly(settings, scripted, local_tools
 async def test_fixed_workflow_calls_configured_tools_without_agent_decisions(
     settings, scripted, local_tools
 ):
-    models = scripted(Plan=[PLAN], Result=[result()], Critique=[NO_OBJECTIONS])
+    cite = {"passage_id": "p1", "quote": "About Question"}
+    models = scripted(Plan=[PLAN], Result=[result(citations=[cite])], Critique=[NO_OBJECTIONS])
     config = settings(graph="fixed", fixed={"tools": ["lookup"]})
     async with open_engine(config, models, local_tools[0]) as engine:
         outcome = await engine.run("t1", "Question")
     assert outcome["status"] == "done"
+
+
+async def test_invalid_citation_gets_one_more_answer_with_feedback(settings, scripted, local_tools):
+    made_up = {"passage_id": "p9", "quote": "About topic"}
+    models = scripted(
+        Plan=[PLAN],
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}},
+            result(citations=[made_up]),
+            result(citations=[CITE]),
+        ],
+        Critique=[NO_OBJECTIONS],
+    )
+    config = settings(graph="single")
+    async with open_engine(config, models, local_tools[0]) as engine:
+        outcome = await engine.run("t1", "Question")
+    assert outcome["status"] == "done"
+    assert outcome["state"]["result"]["citations"] == [CITE]
+
+
+async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_tools):
+    wrong_quote = {"passage_id": "p1", "quote": "Words the passage does not have"}
+    made_up = {"passage_id": "p9", "quote": "About topic"}
+    models = scripted(
+        Plan=[PLAN],
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}},
+            result(citations=[made_up]),
+            result(citations=[wrong_quote, made_up]),
+        ],
+    )
+    config = settings(graph="single", features={"critic": False})
+    async with open_engine(config, models, local_tools[0]) as engine:
+        outcome = await engine.run("t1", "Question")
+    assert outcome["status"] == "blocked"
+    assert outcome["state"]["violations"] == [
+        "citation_quote_not_in_passage:p1",
+        "citation_unknown_passage:p9",
+    ]
 
 
 async def test_replans_when_a_tool_result_contradicts_the_plan(settings, scripted, local_tools):

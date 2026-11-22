@@ -19,7 +19,10 @@ def test_code_checks_cover_outcome_and_trajectory():
             "tools_not_called": ["record"],
         }
     }
-    outcome = {"status": "done", "state": {"result": {"answer": "No refund.", "citations": ["p1"]}}}
+    outcome = {
+        "status": "done",
+        "state": {"result": {"answer": "No refund.", "citations": [{"passage_id": "p1"}]}},
+    }
     assert evaluation.code_checks(case, outcome, ["lookup"]) == []
     assert evaluation.code_checks(case, outcome, ["record"]) == [
         "tool lookup not called",

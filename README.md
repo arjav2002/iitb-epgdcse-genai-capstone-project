@@ -19,6 +19,17 @@ The old CVE workflow is kept at the tag `cve-workflow-v1`.
 Print the diagram with `capstone graph`.
 
 
+## Citations
+
+A citation is `{passage_id, quote}`. It is valid only if a tool returned that passage in this
+run, and the quote is an exact part of the passage text (`capstone.citations`).
+
+- The `work` step collects passages from all tool results, including the results of each specialist.
+- After an invalid citation, `work` answers again one time with feedback (`CITATION_RETRIES` in `graph.py`).
+- The `policy` step checks again and blocks the result if a citation is still invalid.
+- For a server with other field names, add them to `ID_KEYS` and `TEXT_KEYS` in `citations.py`.
+
+
 ## Config
 
 There is one config file, `configs/base.toml`. It holds prompts, model IDs, agents, MCP servers,
@@ -35,6 +46,11 @@ budgets, and switches. All features are on.
 All code logs through `capstone.logs.get_logger(name)`. Each event is one JSON line on stderr,
 with secrets removed. To send events somewhere else, call `capstone.logs.set_sink(...)`.
 Set the level with `--log-level`.
+
+`GET /metrics` gives Prometheus metrics, with the same bearer token as the other routes.
+`capstone.metrics` counts them from the log events: tokens, cost, and seconds for each model,
+tool calls, blocks, invalid citations, reviews, actions, and runs. The labels never hold thread
+IDs or user text. Runs are counted only by the CLI engine (`run_end`).
 
 
 ## Models

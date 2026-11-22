@@ -3,7 +3,8 @@
 Callers write structured events: `log.info("tool_call", tool="lookup", seconds=0.2)`.
 Every value is scrubbed of secrets before it leaves the process. The default sink writes one
 JSON line per event through stdlib `logging`. To send events somewhere else, give
-`set_sink()` a function `(level, logger_name, event, fields) -> None`."""
+`set_sink()` a function `(level, logger_name, event, fields) -> None`. `listen()` adds a
+function that also gets each event; `capstone.metrics` uses it."""
 
 import json
 import logging
@@ -50,11 +51,18 @@ def stdlib_sink(level: int, name: str, event: str, fields: dict[str, Any]) -> No
 
 
 _sink: Sink = stdlib_sink
+_listeners: list[Callable[[str, dict[str, Any]], None]] = []
 
 
 def set_sink(sink: Sink) -> None:
     global _sink
     _sink = sink
+
+
+def listen(listener: Callable[[str, dict[str, Any]], None]) -> None:
+    """Also give each event to `listener(event, fields)`, for example to count it as a metric."""
+    if listener not in _listeners:
+        _listeners.append(listener)
 
 
 class EventLogger:
@@ -63,7 +71,10 @@ class EventLogger:
 
     def _emit(self, level: int, event: str, fields: dict[str, Any]) -> None:
         try:
-            _sink(level, self.name, event, clean(fields))
+            fields = clean(fields)
+            _sink(level, self.name, event, fields)
+            for listener in _listeners:
+                listener(event, fields)
         except Exception:  # noqa: BLE001 - a log failure must never stop a run
             logging.getLogger(__name__).exception("log sink failed")
 

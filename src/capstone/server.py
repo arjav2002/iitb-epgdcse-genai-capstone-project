@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 from langgraph_sdk.runtime import ServerRuntime
 
-from capstone import logs, tracing
+from capstone import logs, metrics, tracing
 from capstone.graph import build
 from capstone.runtime import default_models
 from capstone.settings import load_settings
@@ -19,6 +19,7 @@ from capstone.tools import load_tools
 @asynccontextmanager
 async def graph(runtime: ServerRuntime):
     logs.configure(os.environ.get("CAPSTONE_LOG_LEVEL", "INFO"))
+    metrics.enable()
     settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.toml"))
     tools = await load_tools(settings) if runtime.execution_runtime else []
     compiled = build(settings, default_models(settings), tools).compile()

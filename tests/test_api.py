@@ -47,3 +47,21 @@ async def test_review_freeze_and_delete_lessons(client):
 
     assert http.delete(f"/lessons/{key}").json() == {"deleted": key}
     assert http.get("/lessons").json() == {}
+
+
+def test_metrics_count_log_events_and_need_no_secret_labels(client):
+    from capstone import inference, logs, metrics
+
+    metrics.enable()
+    inference.record("chat", "m1", caller="work|model", input_tokens=10, output_tokens=4, cost=0.5)
+    logs.get_logger("t").warning("guardrail_block", thread_id="t1", stage="input", findings=["x"])
+    logs.get_logger("t").info("run_end", thread_id="t1", status="done", error=None, seconds=1.5)
+    http, _ = client
+    body = http.get("/metrics").text
+    assert (
+        'capstone_model_tokens_total{caller="work|model",direction="input",kind="chat",model="m1"}'
+        in body
+    )
+    assert 'capstone_blocks_total{stage="guardrail_input"}' in body
+    assert 'capstone_runs_total{status="done"}' in body
+    assert "t1" not in body

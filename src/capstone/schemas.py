@@ -25,12 +25,22 @@ class Handoff(Strict):
     context: Annotated[str, Field(max_length=8000)] = ""
 
 
+class Citation(Strict):
+    """A passage ID that a tool returned in this run, and an exact quote from that passage."""
+
+    passage_id: Annotated[str, Field(min_length=1, max_length=200)]
+    quote: Annotated[str, Field(min_length=1, max_length=1000)]
+
+
+Citations = Annotated[list[Citation], Field(max_length=20)]
+
+
 class Report(Strict):
     """A specialist's answer to one hand-off."""
 
     findings: Annotated[list[Text], Field(min_length=1, max_length=12)]
-    citations: Annotated[list[str], Field(max_length=20)]
-    """IDs of the passages or records that support the findings."""
+    citations: Citations
+    """The passages that support the findings, each with an exact quote."""
     gaps: Annotated[list[Text], Field(max_length=12)]
 
 
@@ -43,7 +53,7 @@ class Action(Strict):
 
 class Result(Strict):
     answer: Text
-    citations: Annotated[list[str], Field(max_length=20)]
+    citations: Citations
     plan_contradicted: bool = False
     """True when a tool result shows that the plan is wrong. The plan step then runs again."""
     contradiction: str = ""
@@ -65,6 +75,10 @@ class InputState(TypedDict):
     request: str
 
 
+def merge(old: dict | None, new: dict | None) -> dict:
+    return {**(old or {}), **(new or {})}
+
+
 class State(InputState, total=False):
     status: Literal["running", "blocked", "awaiting_review", "rejected", "done"]
     guardrail_findings: list[str]
@@ -73,6 +87,8 @@ class State(InputState, total=False):
     plan: dict
     replans: int
     result: dict
+    evidence: Annotated[dict[str, str], merge]
+    """Passage ID -> text, for every passage that a tool returned in this run."""
     critique: dict
     rounds: int
     payload_sha256: str

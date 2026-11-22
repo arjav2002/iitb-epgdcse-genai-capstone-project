@@ -1,4 +1,4 @@
-"""Routes that LangGraph does not have: review lessons and freeze a playbook.
+"""Routes that LangGraph does not have: review lessons, freeze a playbook, and metrics.
 
 The LangGraph server mounts this app (`langgraph.json` -> `http.app`) and applies
 `capstone.auth` to it. Runs, threads, streaming, reviews (`interrupt` and
@@ -6,12 +6,13 @@ The LangGraph server mounts this app (`langgraph.json` -> `http.app`) and applie
 
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response
 from langgraph.config import get_store
 from langgraph.store.base import BaseStore
+from prometheus_client import CONTENT_TYPE_LATEST
 from pydantic import BaseModel, Field
 
-from capstone import memory
+from capstone import memory, metrics
 
 
 def store() -> BaseStore:
@@ -29,6 +30,13 @@ class LessonReview(BaseModel):
 
 
 app = FastAPI(title="capstone")
+metrics.enable()
+
+
+@app.get("/metrics")
+async def prometheus_metrics():
+    """Prometheus metrics. The same bearer token as the other routes is needed."""
+    return Response(metrics.render(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/lessons")

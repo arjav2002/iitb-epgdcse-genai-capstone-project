@@ -60,10 +60,9 @@ def code_checks(case: dict, outcome: dict, calls: list[str]) -> list[str]:
     failures += [
         f"answer lacks {t!r}" for t in expect.get("answer_contains", []) if t.lower() not in answer
     ]
+    cited = {c.get("passage_id") for c in result.get("citations", []) if isinstance(c, dict)}
     failures += [
-        f"citation {c} missing"
-        for c in expect.get("citations_include", [])
-        if c not in result.get("citations", [])
+        f"citation {c} missing" for c in expect.get("citations_include", []) if c not in cited
     ]
     failures += [f"tool {t} not called" for t in expect.get("tools_called", []) if t not in calls]
     failures += [f"tool {t} called" for t in expect.get("tools_not_called", []) if t in calls]

@@ -49,12 +49,14 @@ class ScriptedModel(BaseChatModel):
 
 
 PLAN = {"steps": ["researcher: find evidence"], "assumptions": []}
-REPORT = {"findings": ["evidence found"], "citations": ["p1"], "gaps": []}
+CITE = {"passage_id": "p1", "quote": "About topic"}
+"""A valid citation after `lookup(query="topic")`, which returns passage p1, "About topic"."""
+REPORT = {"findings": ["evidence found"], "citations": [CITE], "gaps": []}
 NO_OBJECTIONS = {"objections": []}
 ACTION = {"tool": "record", "arguments": {"title": "Decision one"}}
 
 
-def result(answer="The answer.", citations=("p1",), action=None, **extra):
+def result(answer="The answer.", citations=(), action=None, **extra):
     return {"answer": answer, "citations": list(citations), "action": action, **extra}
 
 

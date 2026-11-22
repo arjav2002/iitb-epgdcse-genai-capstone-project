@@ -35,6 +35,8 @@ class ScriptedModel(BaseChatModel):
     script: dict[str, list[Any]] = Field(default_factory=dict)
     bound: list[str] = Field(default_factory=list)
     seen: list[str] = Field(default_factory=list)
+    received: list[list] = Field(default_factory=list)
+    """The messages of each call, in the same order as `seen`."""
 
     @property
     def _llm_type(self) -> str:
@@ -49,6 +51,7 @@ class ScriptedModel(BaseChatModel):
         if output is None:
             raise AssertionError(f"no script for tools {self.bound}")
         self.seen.append(output)
+        self.received.append(list(messages))
         reply = self.script[output].pop(0)
         if isinstance(reply, Exception):
             raise reply

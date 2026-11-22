@@ -25,6 +25,7 @@
     "policy_gate": true
   },
   "memory": {
+    "history_tokens": 8000,
     "trim_tool_tokens": 30000,
     "max_lessons": 3,
     "playbook": "",

@@ -67,6 +67,9 @@ class Evidence(Strict):
 
 
 class Memory(Strict):
+    history_tokens: int = 8000
+    """Short-term memory: the planner and the work step see the thread's `messages`, trimmed to
+    the last this many tokens. 0: no history, so each run starts with only its request."""
     trim_tool_tokens: int = 30000
     """Short-term memory: clear older tool results above this many tokens."""
     max_lessons: int = 3

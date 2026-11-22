@@ -12,7 +12,13 @@ START -> guard_input -> plan -> work -> critique -> policy -> guard_output -> re
   is not in the passage (bounded). The policy step checks the citations again.
 - `critique` sends the result back to `work` while it has objections (bounded).
 - `review` pauses with `interrupt()`. An approval is valid only for the exact payload hash.
-  An edit makes a new payload, which goes through the policy gate and review again."""
+  An edit makes a new payload, which goes through the policy gate and review again.
+
+Short-term memory is the documented LangGraph way: `messages` in the state, with
+`add_messages`, kept by the checkpointer for each thread. Each request, the work step's tool
+calls and replies, and each reviewed action (as a tool call and its `ToolMessage`) go in it.
+The planner and the work step see it, trimmed with `trim_messages`. So a later run on the same
+thread sees what an earlier approved write returned."""
 
 import hashlib
 import json
@@ -23,6 +29,8 @@ from typing import Literal
 from langchain.agents import create_agent
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage, trim_messages
+from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
@@ -63,16 +71,33 @@ def payload_hash(action: dict) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-async def ask(agent, content: str) -> tuple[dict, list]:
-    """The typed answer of one agent run, and the messages of that run."""
-    out = await agent.ainvoke({"messages": [{"role": "user", "content": content}]})
+async def ask(agent, content: str, history: list[AnyMessage] = ()) -> tuple[dict, list]:
+    """The typed answer of one agent run, and the new messages of that run. The agent sees
+    `history` and then `content`; `content` is not in the returned messages."""
+    sent = [*history, HumanMessage(content)]
+    out = await agent.ainvoke({"messages": sent})
     if "structured_response" not in out:
         raise GraphError("budget_used_before_a_typed_answer")
-    return out["structured_response"].model_dump(), out["messages"]
+    return out["structured_response"].model_dump(), out["messages"][len(sent) :]
 
 
-async def structured(agent, content: str) -> dict:
-    return (await ask(agent, content))[0]
+async def structured(agent, content: str, history: list[AnyMessage] = ()) -> dict:
+    return (await ask(agent, content, history))[0]
+
+
+def action_messages(action: dict, sha: str, reply, failed: bool) -> list[AnyMessage]:
+    """A reviewed action as a tool call and its reply, the way a ReAct agent records one."""
+    call_id = f"action-{sha[:16]}"
+    call = {"name": action["tool"], "args": action["arguments"], "id": call_id, "type": "tool_call"}
+    return [
+        AIMessage("", tool_calls=[call]),
+        ToolMessage(
+            json.dumps(reply, default=str),
+            tool_call_id=call_id,
+            name=action["tool"],
+            status="error" if failed else "success",
+        ),
+    ]
 
 
 def section(title: str, value) -> str:
@@ -91,6 +116,17 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
 
     def tenant_of(state: State) -> str | None:
         return state.get("tenant") or None if settings.memory.tenants else None
+
+    def history(state: State) -> list[AnyMessage]:
+        if settings.memory.history_tokens <= 0:
+            return []
+        return trim_messages(
+            state.get("messages", []),
+            max_tokens=settings.memory.history_tokens,
+            strategy="last",
+            token_counter=count_tokens_approximately,
+            start_on="human",
+        )
 
     def agent(name: str, prompt: str, agent_tools_: list[BaseTool], output):
         return create_agent(
@@ -125,16 +161,36 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         )
 
     async def guard_input(state: State):
+        # A new request on a thread starts a new run; only `messages` and `evidence` carry over.
+        fresh = {
+            "plan": {},
+            "replans": 0,
+            "result": {},
+            "critique": {},
+            "rounds": 0,
+            "violations": [],
+            "payload_sha256": "",
+            "review": {},
+            "action_result": None,
+        }
         if not features.guardrails:
-            return {"status": "running", "guardrail_findings": []}
+            return {
+                **fresh,
+                "status": "running",
+                "guardrail_findings": [],
+                "messages": [HumanMessage(state["request"])],
+            }
         findings = await guardrails.check(models.guard, state["request"])
         if [f for f in findings if f != "secret"]:
             log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
-            return {"status": "blocked", "guardrail_findings": findings}
+            return {**fresh, "status": "blocked", "guardrail_findings": findings}
+        request = guardrails.scrub(state["request"])
         return {
+            **fresh,
             "status": "running",
             "guardrail_findings": findings,
-            "request": guardrails.scrub(state["request"]),
+            "request": request,
+            "messages": [HumanMessage(request)],
         }
 
     async def plan(state: State, runtime: Runtime):
@@ -153,8 +209,8 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             + section("Earlier plan", state.get("plan"))
             + section("A tool result contradicted it", state.get("result", {}).get("contradiction"))
         )
-        replans = state.get("replans", 0) + (1 if "plan" in state else 0)
-        new_plan = await structured(planner, content)
+        replans = state.get("replans", 0) + (1 if state.get("plan") else 0)
+        new_plan = await structured(planner, content, history(state))
         log.info(
             "plan",
             thread_id=thread(),
@@ -186,7 +242,9 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             evidence = citations.passages(fixed, keys)
         else:
             evidence = {}
-        result, messages = await ask(worker, content)
+        past = history(state)
+        result, messages = await ask(worker, content, past)
+        new = list(messages)
         evidence |= citations.from_messages(messages, keys)
         for _ in range(budget.citation_retries if features.citation_check else 0):
             seen = {**state.get("evidence", {}), **evidence}
@@ -195,9 +253,10 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             log.warning("citation_invalid", thread_id=thread(), violations=invalid)
             feedback = citations.FEEDBACK.format(violations=", ".join(invalid))
             retry = content + section("Your earlier answer", result) + section("Fix", feedback)
-            result, messages = await ask(worker, retry)
+            result, messages = await ask(worker, retry, past)
+            new += messages
             evidence |= citations.from_messages(messages, keys)
-        return {"result": result, "evidence": evidence}
+        return {"result": result, "evidence": evidence, "messages": new}
 
     async def fixed_evidence(request: str) -> dict:
         evidence = {}
@@ -285,16 +344,28 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             result = {**state["result"], "action": edited}
             return Command(goto="policy", update={"result": result, "review": decision})
         if kind == "reject":
-            return Command(goto=END, update={"status": "rejected", "review": decision})
+            reply = {"error": "rejected_by_reviewer", "reason": decision.get("reason")}
+            return Command(
+                goto=END,
+                update={
+                    "status": "rejected",
+                    "review": decision,
+                    "messages": action_messages(action, expected, reply, failed=True),
+                },
+            )
         return Command(goto="review", update={"review": {"decision": "stale_or_invalid"}})
 
     async def act(state: State, runtime: Runtime):
         update = await write(state, runtime)
+        action = state["result"]["action"]
         if update["status"] == "blocked":
             log.warning("action_blocked", thread_id=thread(), violations=update["violations"])
+            reply, failed = {"error": update["violations"]}, True
         else:
-            log.info("action_done", thread_id=thread(), tool=state["result"]["action"]["tool"])
-        return update
+            log.info("action_done", thread_id=thread(), tool=action["tool"])
+            reply, failed = update["action_result"], False
+        messages = action_messages(action, payload_hash(action), reply, failed)
+        return {**update, "messages": messages}
 
     async def write(state: State, runtime: Runtime):
         action = state["result"]["action"]

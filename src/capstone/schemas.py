@@ -2,6 +2,8 @@
 
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 Text = Annotated[str, Field(min_length=1, max_length=4000)]
@@ -82,6 +84,9 @@ def merge(old: dict | None, new: dict | None) -> dict:
 
 
 class State(InputState, total=False):
+    messages: Annotated[list[AnyMessage], add_messages]
+    """The thread's history, kept by the checkpointer across runs: each request, the work
+    step's tool calls and replies, and each reviewed action as a tool call and its reply."""
     status: Literal["running", "blocked", "awaiting_review", "rejected", "done"]
     guardrail_findings: list[str]
     violations: list[str]
@@ -90,7 +95,7 @@ class State(InputState, total=False):
     replans: int
     result: dict
     evidence: Annotated[dict[str, str], merge]
-    """Passage ID -> text, for every passage that a tool returned in this run."""
+    """Passage ID -> text, for every passage that a tool returned in this thread."""
     critique: dict
     rounds: int
     payload_sha256: str

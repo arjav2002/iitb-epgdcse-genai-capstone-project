@@ -58,6 +58,18 @@ A team has the specialists and the prompts of the graph steps.
 To add, remove, or change an agent, or to give it a tool, edit its team.
 
 
+## Short-term memory
+
+Each thread keeps a `messages` history in the state, the LangGraph way (`add_messages` and the
+checkpointer). It holds each request, the work step's tool calls and replies, and each reviewed
+action as a tool call and its reply.
+
+- The planner and the work step see the history, trimmed to `memory.history_tokens`.
+- A new request on the same thread can use what an earlier approved write returned, for example a draft ID.
+- Set `memory.history_tokens` to `0` to turn the history off, for a memory-on vs memory-off comparison.
+- A request that the input guardrail blocks is not kept.
+
+
 ## Tenants
 
 A tenant is one organization whose data must stay apart from other organizations.

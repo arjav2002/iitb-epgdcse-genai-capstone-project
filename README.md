@@ -92,15 +92,15 @@ General memory is in `("general", kind)`. Only approved items are in use. A froz
 ## Session memory
 
 A session is one thread. Every agent has the LangMem tools `manage_memory` and `search_memory`
-for the session's own namespace, `("memories", user_id, thread_id)`. A memory is a `Triple`.
+for the session's own namespace, `("memories", thread_id)`. A memory is a `Triple`.
 
 
 - The `remember` step runs once for each thread. It copies the newest approved general facts
   (at most `memory.seed_facts`) into the session namespace.
 - Each agent sees at most `memory.facts_in_prompt` facts in its prompt. It can search for more.
 - The agents can add, change, and delete session facts. They cannot change the general facts.
-- `user_id` comes from `config["configurable"]`, as LangMem needs. `capstone run --user` sets it.
-  A thread keeps the user of its first request. With no user, it is `anonymous`.
+- There is no user. Session memory belongs to the thread, and it is only for that session.
+  What applies to all sessions goes to the general memory, through review (see Reflexion).
 - Set `features.session_memory` to `false` to turn it off.
 
 
@@ -112,7 +112,7 @@ because the tools accept only a UUID as a memory ID.
 ## Episodes
 
 The `episode` step ends each run that no guardrail blocked. LangMem's `create_memory_manager`
-writes the run as one `Episode` in `("episodes", user_id, thread_id)`.
+writes the run as one `Episode` in `("episodes", thread_id)`.
 
 - The input is the request and the outcome: plan, answer, action, critic objections, policy
   violations, replans, and the reviewer's decision and reason.

@@ -86,17 +86,13 @@ def thread() -> str | None:
     return get_config().get("configurable", {}).get("thread_id")
 
 
-def user() -> str:
-    return get_config().get("configurable", {}).get("user_id") or memory.ANONYMOUS
-
-
 def session() -> tuple[str, ...]:
     """The session memory namespace, from the same config keys that the LangMem tools use."""
-    return memory.session_namespace(user(), thread())
+    return memory.session_namespace(thread())
 
 
 def episodes() -> tuple[str, ...]:
-    return memory.episode_namespace(user(), thread())
+    return memory.episode_namespace(thread())
 
 
 RECALL: ContextVar[dict] = ContextVar("capstone_recall", default={})

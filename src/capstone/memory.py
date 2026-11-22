@@ -1,9 +1,9 @@
 """Long-term memory in the LangGraph store, in the three LangMem kinds.
 
 - `semantic`: facts, as `Triple`s. The agents keep them with the LangMem tools in the session
-  memory, `session_namespace(user, thread)`. A new session starts with a copy of the general
+  memory, `session_namespace(thread)`. A new session starts with a copy of the general
   facts.
-- `episodic`: one `Episode` for each run, in `episode_namespace(user, thread)`. The general
+- `episodic`: one `Episode` for each run, in `episode_namespace(thread)`. The general
   episodes are few-shot examples for every agent.
 - `procedural`: an `AgentPrompt` for each agent. The newest approved prompt of an agent replaces
   its prompt in code, for every agent.
@@ -43,10 +43,9 @@ STATUSES = ("pending", "approved", "rejected", "superseded", "retired", "applied
 
 SESSION = "memories"
 EPISODES = "episodes"
-ANONYMOUS = "anonymous"
-"""The user of a session that names no user."""
-SESSION_TEMPLATE = (SESSION, "{user_id}", "{thread_id}")
-"""The LangMem namespace template. LangMem fills it from `config["configurable"]`."""
+SESSION_TEMPLATE = (SESSION, "{thread_id}")
+"""The LangMem namespace template. LangMem fills it from `config["configurable"]`. There is no
+user: a session is one thread, and its memory is only for that session."""
 DRAFT_LIMIT = 10
 """The store manager sees at most 10 drafts: without a vector index, a store search returns its
 first 10 items."""
@@ -64,12 +63,12 @@ def playbook_namespace(name: str, kind: str | None = None) -> tuple[str, ...]:
     return ("playbook", name, kind) if kind else ("playbook", name)
 
 
-def session_namespace(user: str, thread: str) -> tuple[str, ...]:
-    return (SESSION, user, thread)
+def session_namespace(thread: str) -> tuple[str, ...]:
+    return (SESSION, thread)
 
 
-def episode_namespace(user: str, thread: str) -> tuple[str, ...]:
-    return (EPISODES, user, thread)
+def episode_namespace(thread: str) -> tuple[str, ...]:
+    return (EPISODES, thread)
 
 
 def draft_namespace(thread: str) -> tuple[str, ...]:

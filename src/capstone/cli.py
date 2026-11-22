@@ -26,7 +26,7 @@ def show(value) -> None:
 async def run(args) -> int:
     async with open_engine(settings_of(args)) as engine:
         thread_id = args.thread or uuid4().hex
-        stream = engine.stream(thread_id, args.request, tenant=args.tenant, user_id=args.user)
+        stream = engine.stream(thread_id, args.request, tenant=args.tenant)
         async for update in stream:
             show(update)
         show(await engine.status(thread_id))
@@ -167,7 +167,6 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("request")
     p.add_argument("--thread")
     p.add_argument("--tenant", help="The organization (used when memory.tenants is on).")
-    p.add_argument("--user", help="The user of a new thread (default: anonymous).")
     p.set_defaults(handler=run)
 
     p = commands.add_parser("review")

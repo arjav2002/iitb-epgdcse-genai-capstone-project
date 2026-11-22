@@ -41,8 +41,8 @@ def is_session_memory(tool: BaseTool) -> bool:
 
 
 def session_memory_tools() -> list[BaseTool]:
-    """LangMem tools for the session memory of `{user_id}` in `{thread_id}`. A memory is a fact,
-    as a `Triple`: semantic memory with no user profile."""
+    """LangMem tools for the session memory of `{thread_id}`. A memory is a fact, as a
+    `Triple`. There is no user and no user profile."""
     from langmem import create_manage_memory_tool, create_search_memory_tool
 
     from capstone.memory import SESSION_TEMPLATE

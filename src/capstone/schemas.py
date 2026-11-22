@@ -106,9 +106,6 @@ class InputState(TypedDict):
     """True closes the session: reflect on it, and propose general memory for review."""
     tenant: NotRequired[str]
     """The organization that the request is for. Used only when `memory.tenants` is on."""
-    user_id: NotRequired[str]
-    """The user of the session, for the record. The session memory namespace takes the user
-    from `config["configurable"]["user_id"]`, as LangMem does; `Engine` sets both."""
 
 
 def merge(old: dict | None, new: dict | None) -> dict:

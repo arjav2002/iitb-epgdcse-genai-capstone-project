@@ -371,11 +371,10 @@ async def test_agents_keep_session_memory_with_langmem(settings, scripted, local
     models = scripted(Plan=[PLAN], Result=[remember(OWNER), result()])
     config = settings(graph="single", features={"critic": False})
     async with open_engine(config, models, local_tools[0]) as engine:
-        outcome = await engine.run("t1", "Question", user_id="u1")
-        saved = await memory.snapshot(engine.store, memory.session_namespace("u1", "t1"))
+        outcome = await engine.run("t1", "Question")
+        saved = await memory.snapshot(engine.store, memory.session_namespace("t1"))
     assert outcome["status"] == "done"
     assert list(saved.values()) == [OWNER]  # a fact, as a Triple
-    assert outcome["state"]["user_id"] == "u1"
 
 
 async def test_a_new_session_starts_with_a_copy_of_the_general_facts(
@@ -387,7 +386,7 @@ async def test_a_new_session_starts_with_a_copy_of_the_general_facts(
         general_id = await general(engine.store)
         first = await engine.run("t1", "Question")
         await engine.run("t1", "Question again")
-        saved = await memory.snapshot(engine.store, memory.session_namespace("anonymous", "t1"))
+        saved = await memory.snapshot(engine.store, memory.session_namespace("t1"))
     [(key, copy)] = first["state"]["baseline"].items()
     assert copy == {"content": FACT, "general_id": general_id}
     assert saved == {key: FACT}  # seeded once, not on each request
@@ -444,8 +443,8 @@ async def test_each_run_is_kept_as_an_episode(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()], Episode=[EPISODE])
     config = settings(graph="single", features={**REFLECT_ON, "episodic_memory": True})
     async with open_engine(config, models, local_tools[0]) as engine:
-        outcome = await engine.run("t1", "Question", user_id="u1")
-        saved = await memory.snapshot(engine.store, memory.episode_namespace("u1", "t1"))
+        outcome = await engine.run("t1", "Question")
+        saved = await memory.snapshot(engine.store, memory.episode_namespace("t1"))
     assert outcome["status"] == "done" and list(saved.values()) == [EPISODE]
     run = models.default.received[models.default.seen.index("Episode")]
     assert any('"answer": "The answer."' in str(m.content) for m in run)
@@ -471,7 +470,7 @@ async def test_closing_a_session_proposes_facts_episodes_and_prompts(
     config = settings(graph="single", features={**REFLECT_ON, "episodic_memory": True})
     async with open_engine(config, models, tools) as engine:
         general_id = await general(engine.store)
-        first = await engine.run("t1", "Question", user_id="u1")
+        first = await engine.run("t1", "Question")
         [copy_key] = first["state"]["baseline"]
         models.default.script["Result"][0:0] = [
             remember(CORRECTED, "update", copy_key),
@@ -598,8 +597,8 @@ async def test_eval_settings_keep_no_episode_but_use_approved_ones(settings, scr
     config = settings(graph="single", features={"critic": False, "episodic_memory": True})
     async with open_engine(config, models, local_tools[0]) as engine:
         await general(engine.store, "episodic", {**EPISODE, "observation": "A Question."})
-        await engine.run("t1", "Question", user_id="u1")
-        saved = await memory.snapshot(engine.store, memory.episode_namespace("u1", "t1"))
+        await engine.run("t1", "Question")
+        saved = await memory.snapshot(engine.store, memory.episode_namespace("t1"))
     assert saved == {} and "Episode" not in models.default.seen  # reflexion is off
     assert "A Question." in system_prompts(models.default, "Plan")[0]
 

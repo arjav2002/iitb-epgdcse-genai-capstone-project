@@ -42,7 +42,7 @@ class Features(Strict):
     """Each citation must name a passage that a tool returned in this run, with an exact quote."""
     guardrails: bool = True
     session_memory: bool = True
-    """Semantic memory: every agent gets LangMem tools for its user's session memory of facts
+    """Semantic memory: every agent gets LangMem tools for the session memory of facts
     (`Triple`s). A new session starts with a copy of the approved general facts in it."""
     episodic_memory: bool = True
     """Each run is kept as an `Episode`. Approved general episodes are few-shot examples for

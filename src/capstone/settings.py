@@ -42,6 +42,9 @@ class Features(Strict):
     """Each citation must name a passage that a tool returned in this run, with an exact quote."""
     guardrails: bool = True
     lessons: bool = True
+    reflexion: bool = True
+    """After each run that no guardrail blocked, propose at most one lesson from what happened
+    (the reviewer's decision, objections, blocks, replans). A person must approve it."""
     policy_gate: bool = True
     """Code rules that can block a result. With the gate off, the action step never writes."""
 

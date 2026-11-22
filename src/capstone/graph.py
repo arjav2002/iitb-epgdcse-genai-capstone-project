@@ -3,8 +3,12 @@
 Agents and prompts are code too (`capstone.team`). The JSON settings choose the team, the
 models, the MCP servers, the budgets, and the feature switches.
 
-START -> guard_input -> plan -> work -> critique -> policy -> guard_output -> review -> act -> END
+START -> guard_input -> plan -> work -> critique -> policy -> guard_output -> review -> act
+-> reflect -> END
 
+- `reflect` is Reflexion on every normal run: it may propose one pending lesson from the run's
+  own feedback (reviewer decision, objections, blocks, replans). A person must approve it. A run
+  that a guardrail blocked ends without it.
 - `work` is C0 (fixed workflow), C1 (one agent with all tools), or C2 (a supervisor that
   calls specialists as tools, with a typed hand-off).
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded).
@@ -40,7 +44,18 @@ from langgraph.types import Command, RetryPolicy, interrupt
 from capstone import citations, guardrails, memory, policies
 from capstone import team as teams
 from capstone.logs import get_logger
-from capstone.schemas import Action, Critique, Handoff, InputState, Plan, Report, Result, State
+from capstone.schemas import (
+    Action,
+    Critique,
+    Handoff,
+    InputState,
+    Lesson,
+    Plan,
+    Reflection,
+    Report,
+    Result,
+    State,
+)
 from capstone.settings import Evidence, Settings
 from capstone.tools import agent_tools, middleware
 
@@ -151,6 +166,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     actions = action_catalogue([by_name[n] for n in settings.action_tools if n in by_name])
     planner = agent("planner", f"{prompts['plan']}\n\nAgents:\n{roster}{actions}", [], Plan)
     critic = agent("critic", prompts["critic"], [], Critique)
+    reflector = agent("reflector", prompts["reflect"], [], Reflection)
 
     if settings.graph == "fixed":
         worker = agent("fixed", prompts["fixed"] + actions, [], Result)
@@ -187,6 +203,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             "payload_sha256": "",
             "review": {},
             "action_result": None,
+            "proposed_lesson": "",
         }
         if not features.guardrails:
             return {
@@ -335,9 +352,47 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
 
         return route
 
+    def after_policy(state: State) -> Literal["guard_output", "reflect"]:
+        return "guard_output" if state.get("status") == "running" else "reflect"
+
+    def after_guard_output(state: State) -> Literal["review", "reflect", "__end__"]:
+        if state.get("status") == "running":
+            return "review"
+        return "reflect" if state.get("status") == "done" else END
+
+    async def reflect(state: State, runtime: Runtime):
+        """Reflexion on a normal run: at most one pending lesson from the run's own feedback.
+        A run that a guardrail blocked never gets here. A failure here does not fail the run."""
+        if not features.reflexion or runtime.store is None:
+            return {}
+        review_ = state.get("review") or {}
+        case = {
+            "request": state["request"],
+            "plan": state.get("plan"),
+            "answer": state.get("result", {}).get("answer"),
+            "action": state.get("result", {}).get("action"),
+            "status": state.get("status"),
+            "critic_objections": state.get("critique", {}).get("objections", []),
+            "policy_violations": state.get("violations", []),
+            "replans": state.get("replans", 0),
+            "review": {k: review_.get(k) for k in ("decision", "reason") if review_.get(k)},
+        }
+        try:
+            found = await structured(reflector, json.dumps(case, default=str))
+        except Exception as error:  # noqa: BLE001 - the run is already finished
+            log.warning("reflect_failed", thread_id=thread(), error=type(error).__name__)
+            return {}
+        if not found.get("lesson"):
+            log.info("reflect", thread_id=thread(), lesson=False)
+            return {}
+        lesson = Lesson.model_validate(found["lesson"])
+        key = await memory.propose(runtime.store, lesson, f"run:{thread()}", tenant_of(state))
+        log.info("reflect", thread_id=thread(), lesson=True)
+        return {"proposed_lesson": key}
+
     async def review(
         state: State,
-    ) -> Command[Literal["review", "act", "policy", "__end__"]]:
+    ) -> Command[Literal["review", "act", "policy", "reflect"]]:
         action = state["result"]["action"]
         expected = payload_hash(action)
         decision = interrupt({"action": action, "payload_sha256": expected})
@@ -361,7 +416,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         if kind == "reject":
             reply = {"error": "rejected_by_reviewer", "reason": decision.get("reason")}
             return Command(
-                goto=END,
+                goto="reflect",
                 update={
                     "status": "rejected",
                     "review": decision,
@@ -419,14 +474,16 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     graph.add_node("guard_output", guard_output, retry_policy=retry)
     graph.add_node("review", review)
     graph.add_node("act", act)
+    graph.add_node("reflect", reflect)
     graph.add_edge(START, "guard_input")
     graph.add_conditional_edges("guard_input", stop_or("plan"), ["plan", END])
     graph.add_edge("plan", "work")
     graph.add_conditional_edges("work", after_work)
     graph.add_conditional_edges("critique", after_critique)
-    graph.add_conditional_edges("policy", stop_or("guard_output"), ["guard_output", END])
-    graph.add_conditional_edges("guard_output", stop_or("review"), ["review", END])
-    graph.add_edge("act", END)
+    graph.add_conditional_edges("policy", after_policy)
+    graph.add_conditional_edges("guard_output", after_guard_output)
+    graph.add_edge("act", "reflect")
+    graph.add_edge("reflect", END)
     return graph
 
 

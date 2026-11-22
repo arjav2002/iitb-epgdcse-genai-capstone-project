@@ -24,7 +24,7 @@ from pydantic import BaseModel
 
 from capstone import memory, team
 from capstone.logs import get_logger
-from capstone.schemas import Lesson
+from capstone.schemas import Reflection
 
 log = get_logger("capstone.evaluation")
 
@@ -205,7 +205,7 @@ async def reflect(engine, model, rows: list[dict], cases: list[dict]) -> list[st
     """Reflexion: turn each failed development case into one pending lesson."""
     by_id = {c["id"]: c for c in cases}
     prompt = team.load(engine.settings.team).prompts["reflect"]
-    agent = create_agent(model, [], system_prompt=prompt, response_format=ToolStrategy(Lesson))
+    agent = create_agent(model, [], system_prompt=prompt, response_format=ToolStrategy(Reflection))
     keys = []
     for row in rows:
         case = by_id[row["id"]]
@@ -222,8 +222,9 @@ async def reflect(engine, model, rows: list[dict], cases: list[dict]) -> list[st
         )
         out = await agent.ainvoke({"messages": [{"role": "user", "content": content}]})
         tenant = case.get("tenant") if engine.settings.memory.tenants else None
-        lesson = out["structured_response"]
-        keys.append(await memory.propose(engine.store, lesson, row["id"], tenant))
+        lesson = out["structured_response"].lesson
+        if lesson is not None:
+            keys.append(await memory.propose(engine.store, lesson, row["id"], tenant))
     return keys
 
 

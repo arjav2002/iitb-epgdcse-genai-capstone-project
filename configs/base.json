@@ -22,6 +22,7 @@
     "citation_check": true,
     "guardrails": true,
     "lessons": true,
+    "reflexion": true,
     "policy_gate": true
   },
   "memory": {

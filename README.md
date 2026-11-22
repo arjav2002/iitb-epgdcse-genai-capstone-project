@@ -70,6 +70,17 @@ action as a tool call and its reply.
 - A request that the input guardrail blocks is not kept.
 
 
+## Reflexion
+
+After each normal run, the `reflect` step looks at what happened: the reviewer's decision and
+reason, the critic's objections, the policy blocks, and the replans. It proposes at most one lesson.
+
+- Each lesson is `pending` until a person approves it (`/lessons/{key}/review` or `capstone lessons review`).
+- A run that a guardrail blocked is never reflected on.
+- `capstone eval` turns this step off, so held-out cases never become lessons. `--reflect` makes lessons from failed dev cases only.
+- Set `features.reflexion` to `false` to turn it off.
+
+
 ## Tenants
 
 A tenant is one organization whose data must stay apart from other organizations.

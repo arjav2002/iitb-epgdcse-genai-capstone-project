@@ -66,6 +66,10 @@ async def graph(args) -> int:
 
 async def evaluate(args) -> int:
     settings = settings_of(args)
+    # Eval runs must not propose lessons from inside the graph: held-out cases would leak into
+    # the playbook. `--reflect` makes lessons from failed dev cases only.
+    features = settings.features.model_copy(update={"reflexion": False})
+    settings = settings.model_copy(update={"features": features})
     cases = evaluation.load_cases(args.cases, args.split)
     if args.reflect and any(c.get("split") != "dev" for c in cases):
         log.error("reflect_needs_dev_split", hint="use --split dev")

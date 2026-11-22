@@ -73,6 +73,11 @@ class Lesson(Strict):
     """Words that a request must contain for this lesson to apply."""
 
 
+class Reflection(Strict):
+    lesson: Lesson | None = None
+    """None when the case teaches nothing new."""
+
+
 class InputState(TypedDict):
     request: str
     tenant: NotRequired[str]
@@ -101,3 +106,5 @@ class State(InputState, total=False):
     payload_sha256: str
     review: dict
     action_result: Any
+    proposed_lesson: str
+    """The key of the pending lesson that the reflect step proposed for this run, if any."""

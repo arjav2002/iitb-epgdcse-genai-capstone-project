@@ -208,6 +208,15 @@ def tool_replies(messages, name: str) -> list[ToolMessage]:
     return [m for m in messages if isinstance(m, ToolMessage) and m.name == name]
 
 
+async def test_the_work_step_is_told_which_actions_it_may_propose(settings, scripted, local_tools):
+    models = scripted(Plan=[PLAN], Result=[result()])
+    config = settings(graph="single", features={"critic": False})
+    async with open_engine(config, models, local_tools[0]) as engine:
+        await engine.run("t1", "Question")
+    system = models.default.received[models.default.seen.index("Result")][0].content
+    assert "Actions you may propose" in system and "- record:" in system and '"title"' in system
+
+
 @pytest.mark.parametrize("history_tokens", [8000, 0])
 async def test_a_later_run_on_the_thread_sees_the_approved_write(
     settings, scripted, local_tools, history_tokens

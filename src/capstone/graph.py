@@ -85,6 +85,15 @@ async def structured(agent, content: str, history: list[AnyMessage] = ()) -> dic
     return (await ask(agent, content, history))[0]
 
 
+def action_catalogue(tools: list[BaseTool]) -> str:
+    """The write tools that a result may propose as its action, with their arguments. Agents
+    never call these tools; a person approves each proposal, and then the action step calls it."""
+    if not tools:
+        return ""
+    lines = [f"- {t.name}: {t.description}\n  arguments: {json.dumps(t.args)}" for t in tools]
+    return section("Actions you may propose (a person approves each one)", "\n".join(lines))
+
+
 def action_messages(action: dict, sha: str, reply, failed: bool) -> list[AnyMessage]:
     """A reviewed action as a tool call and its reply, the way a ReAct agent records one."""
     call_id = f"action-{sha[:16]}"
@@ -139,13 +148,16 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         )
 
     roster = crew.roster()
-    planner = agent("planner", f"{prompts['plan']}\n\nAgents:\n{roster}", [], Plan)
+    actions = action_catalogue([by_name[n] for n in settings.action_tools if n in by_name])
+    planner = agent("planner", f"{prompts['plan']}\n\nAgents:\n{roster}{actions}", [], Plan)
     critic = agent("critic", prompts["critic"], [], Critique)
 
     if settings.graph == "fixed":
-        worker = agent("fixed", prompts["fixed"], [], Result)
+        worker = agent("fixed", prompts["fixed"] + actions, [], Result)
     elif settings.graph == "single":
-        worker = agent("single", prompts["single"], agent_tools(tools, crew.tools()), Result)
+        worker = agent(
+            "single", prompts["single"] + actions, agent_tools(tools, crew.tools()), Result
+        )
     else:
         specialists = [
             specialist(
@@ -157,7 +169,10 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             for n, a in crew.agents.items()
         ]
         worker = agent(
-            "supervisor", f"{prompts['supervisor']}\n\nAgents:\n{roster}", specialists, Result
+            "supervisor",
+            f"{prompts['supervisor']}\n\nAgents:\n{roster}{actions}",
+            specialists,
+            Result,
         )
 
     async def guard_input(state: State):

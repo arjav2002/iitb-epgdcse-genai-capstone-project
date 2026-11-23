@@ -102,9 +102,11 @@ TEST_DATABASE = os.environ.get(
 The database needs the `vector` extension (`CREATE EXTENSION vector`, as a superuser)."""
 
 
-def pytest_asyncio_loop_factories(config, item):
-    # psycopg's async connections cannot use the Windows default (Proactor) event loop.
-    return {"selector": asyncio.SelectorEventLoop} if sys.platform == "win32" else None
+if sys.platform == "win32":
+
+    def pytest_asyncio_loop_factories(config, item):
+        # psycopg's async connections cannot use the Windows default (Proactor) event loop.
+        return {"selector": asyncio.SelectorEventLoop}
 
 
 @pytest.fixture

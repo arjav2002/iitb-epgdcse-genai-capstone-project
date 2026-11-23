@@ -8,7 +8,7 @@ from capstone.modules.cve_intelligence.policy import governance
 from capstone.runtime import open_engine
 
 RULE = "capstone.modules.cve_intelligence.policy:governance"
-DRAFT = {"tool": "create_assessment_draft", "arguments": {"finding_id": 7, "decision": "upgrade"}}
+DRAFT = {"tool": "create_assessment_draft", "arguments": {"finding_id": 7, "decision": "patch"}}
 
 
 def mcp_text(value) -> list[dict]:
@@ -55,7 +55,7 @@ async def test_governance_checks_the_finding_cve_and_the_decision():
     assert verdict.violations == ["governance:kev:BLOCK"]
     assert verdict.notes == ["governance:pci:NEEDS_APPROVAL"]
     assert calls[0] == ("sql", "SELECT cve_id FROM app.exposure_finding WHERE finding_id = 7")
-    assert calls[1] == ("check", "CVE-2021-44228", "upgrade")
+    assert calls[1] == ("check", "CVE-2021-44228", "patch")
 
 
 @pytest.mark.parametrize(
@@ -69,6 +69,15 @@ async def test_governance_checks_the_finding_cve_and_the_decision():
             True,
             ["governance_check_needs_finding_id_and_decision"],
         ),
+        (
+            {
+                "result": {
+                    "action": {**DRAFT, "arguments": {"finding_id": 7, "decision": "upgrade"}}
+                }
+            },
+            True,
+            ["governance_unknown_decision:upgrade"],
+        ),
     ],
 )
 async def test_governance_gates_only_drafts_and_fails_closed(state, tools, expected):
@@ -79,6 +88,14 @@ async def test_governance_gates_only_drafts_and_fails_closed(state, tools, expec
 async def test_governance_blocks_an_unknown_finding():
     verdict = await governance({"result": {"action": DRAFT}}, by_name(fake_tools([], [], rows=())))
     assert verdict.violations == ["governance_finding_not_found:7"]
+
+
+@pytest.mark.parametrize(("citations", "blocked"), [([], True), (["nvd:CVE-2021-44228:0"], False)])
+async def test_needs_evidence_blocks_only_an_answer_without_citations(citations, blocked):
+    state = {"result": {"action": DRAFT, "citations": citations}}
+    verdict = await governance(state, by_name(fake_tools([rule("pci", "NEEDS_EVIDENCE")], [])))
+    name = ["governance:pci:NEEDS_EVIDENCE"]
+    assert (verdict.violations, verdict.notes) == ((name, []) if blocked else ([], name))
 
 
 async def test_no_rules_is_a_note_not_a_block():
@@ -118,4 +135,4 @@ async def test_the_reviewer_sees_the_notes_with_the_draft(settings, scripted):
         done = await engine.run(
             "t1", decision={"decision": "approve", "payload_sha256": review["payload_sha256"]}
         )
-    assert done["status"] == "done" and ("write", 7, "upgrade") in calls
+    assert done["status"] == "done" and ("write", 7, "patch") in calls

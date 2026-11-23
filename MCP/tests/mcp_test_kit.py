@@ -33,7 +33,7 @@ SAMPLES = {
     "url": "https://logging.apache.org/log4j/2.x/security.html",
     "sql": "SELECT 1 AS one",
     "finding_id": 1695,
-    "option": "upgrade",
+    "option": "patch",
     "direction": "upstream",
     "planned_downtime": "1 hour",
     "instances_down": 1,

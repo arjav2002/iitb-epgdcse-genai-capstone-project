@@ -36,10 +36,16 @@ as `rule(state, tools)`. A rule can be async, and `tools` has only the read tool
 - A violation blocks the run. The reviewer sees each note with the action.
 - `cve.json` uses `capstone.modules.cve_intelligence.policy:governance`. For a
   `create_assessment_draft` action, it finds the CVE of the finding and calls `check_policy`
-  with the decision. `BLOCK` and `NEEDS_EVIDENCE` block the run. `NEEDS_APPROVAL` is a note.
-  If the check cannot run, the run is blocked.
-- The rules are rows in `app.governance_rule`. Somebody must add them; until then the check
-  gives the note `governance: no active rules`.
+  with the decision. `BLOCK` blocks the run. `NEEDS_EVIDENCE` blocks the run if the answer
+  cites no evidence. `NEEDS_APPROVAL` is a note. If the check cannot run, the run is blocked.
+- The decision must be `patch`, `mitigate`, `defer`, or `accept_risk`. The tool schema has the
+  same list, so the agents see it.
+- The rules are in `MCP/governance_rules.json`. Load them into `app.governance_rule` with a
+  database user that can write: `DB_USER=... DB_PASS=... python MCP/seed_governance_rules.py`.
+  The seed is safe to repeat. A rule that is removed from the file becomes inactive.
+- A rule condition matches facts exactly: `option`, `in_kev`, `severity`, `ssvc_exploitation`,
+  `internet_facing_any`, `environments`, `compliance_scopes`, and `max_criticality`. A list
+  value matches any of its items. The facts are for the CVE across all of its findings.
 
 
 ## Citations

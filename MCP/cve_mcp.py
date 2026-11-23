@@ -9,7 +9,7 @@ import hashlib
 import traceback
 from datetime import datetime, date, timezone
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import psycopg
 from psycopg.rows import dict_row
@@ -30,6 +30,9 @@ mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/
 # MCP tool hints. The engine gives an agent only read-only tools, or tools that only add
 # data and are safe to repeat; every other tool needs human approval.
 READ = ToolAnnotations(readOnlyHint=True)
+
+# The remediation decisions a draft can record. Governance rules match on these values.
+Decision = Literal["patch", "mitigate", "defer", "accept_risk"]
 
 
 def get_conn():
@@ -478,7 +481,7 @@ def compute_due_date(cve_id: str) -> str:
 
 
 @mcp.tool(annotations=READ, description="Facts for a CVE + remediation option and the active governance rules; code evaluates each rule (BLOCK / NEEDS_EVIDENCE / NEEDS_APPROVAL / pass).  Notes: Returns nothing until governance rules are seeded (open item). Rule conditions are evaluated in code, never by the LLM.  [cve-mcp | read]")
-def check_policy(cve_id: str, option: str) -> str:
+def check_policy(cve_id: str, option: Decision) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -573,7 +576,7 @@ def eol_status(product: str, version: str) -> str:
 # --- write tools ---
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False), description="Store a draft decision for a finding (pending approval) together with its deliberation run.  Notes: Write credential. Returns the payload hash that the human approves.  [cve-mcp | write]")
-def create_assessment_draft(finding_id: int, decision: str, priority: str, risk_score: float, lens_scores: str,
+def create_assessment_draft(finding_id: int, decision: Decision, priority: str, risk_score: float, lens_scores: str,
                             fix_target: str, rationale: str, due_date: str, specialists: str, models: str, rounds: int) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:

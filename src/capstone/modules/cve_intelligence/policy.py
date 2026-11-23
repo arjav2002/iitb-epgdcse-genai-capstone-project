@@ -4,11 +4,13 @@ The rules are rows in `app.governance_rule`, and his `check_policy` tool tests t
 The agents can call `check_policy` too, but they can skip it. This rule runs in the policy step,
 so the model cannot skip it. It checks the action that would be written, not the answer text:
 
-- `BLOCK` and `NEEDS_EVIDENCE` block the run.
+- The decision must be one of `DECISIONS`, the values that the rules match on.
+- `BLOCK` blocks the run. `NEEDS_EVIDENCE` blocks the run if the answer cites no evidence.
 - `NEEDS_APPROVAL` and other matched effects are notes for the reviewer. Every action goes to
   human review already.
 - If the check cannot run, the run is blocked (fail closed).
 
+The rules are in `MCP/governance_rules.json`; `MCP/seed_governance_rules.py` loads them.
 Config: `"policies": ["capstone.modules.cve_intelligence.policy:governance"]`."""
 
 from langchain_core.tools import BaseTool
@@ -18,7 +20,8 @@ from capstone.policies import Verdict, payload
 GATED = {"create_assessment_draft"}
 """The action tools that write a remediation decision for a finding."""
 
-BLOCKING = {"BLOCK", "NEEDS_EVIDENCE"}
+DECISIONS = ("patch", "mitigate", "defer", "accept_risk")
+"""The same values as `Decision` in `MCP/cve_mcp.py`."""
 
 
 async def governance(state: dict, tools: dict[str, BaseTool]) -> Verdict:
@@ -33,6 +36,8 @@ async def governance(state: dict, tools: dict[str, BaseTool]) -> Verdict:
         finding_id, option = int(arguments["finding_id"]), str(arguments["decision"])
     except (KeyError, TypeError, ValueError):
         return Verdict(["governance_check_needs_finding_id_and_decision"])
+    if option not in DECISIONS:
+        return Verdict([f"governance_unknown_decision:{option}"])
     try:
         found = payload(
             await sql.ainvoke(
@@ -50,11 +55,14 @@ async def governance(state: dict, tools: dict[str, BaseTool]) -> Verdict:
     except Exception:  # noqa: BLE001 - fail closed: no check means no write
         return Verdict(["governance_check_failed"])
     verdict = Verdict()
+    cited = bool(state["result"].get("citations"))
     if not data.get("rules_count"):
         verdict.notes.append("governance: no active rules")
     for rule in data.get("rules") or []:
         if not rule.get("matched"):
             continue
         name = f"governance:{rule.get('name') or rule.get('rule_id')}:{rule.get('outcome')}"
-        (verdict.violations if rule.get("outcome") in BLOCKING else verdict.notes).append(name)
+        outcome = rule.get("outcome")
+        blocks = outcome == "BLOCK" or (outcome == "NEEDS_EVIDENCE" and not cited)
+        (verdict.violations if blocks else verdict.notes).append(name)
     return verdict

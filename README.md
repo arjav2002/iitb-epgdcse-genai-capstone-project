@@ -27,6 +27,21 @@ A close (`{"close": true}`): `reflect`
 Print the diagram with `capstone graph`.
 
 
+## Policy
+
+`policies` in the JSON lists code rules as `module:function`. The `policy` step runs each rule
+as `rule(state, tools)`. A rule can be async, and `tools` has only the read tools.
+
+- A rule returns violations, or a `Verdict` with violations and notes.
+- A violation blocks the run. The reviewer sees each note with the action.
+- `cve.json` uses `capstone.modules.cve_intelligence.policy:governance`. For a
+  `create_assessment_draft` action, it finds the CVE of the finding and calls `check_policy`
+  with the decision. `BLOCK` and `NEEDS_EVIDENCE` block the run. `NEEDS_APPROVAL` is a note.
+  If the check cannot run, the run is blocked.
+- The rules are rows in `app.governance_rule`. Somebody must add them; until then the check
+  gives the note `governance: no active rules`.
+
+
 ## Citations
 
 A citation is `{passage_id, quote}`. It is valid only if a tool returned that passage in this

@@ -1,5 +1,5 @@
 {
-  "version": "cve-7",
+  "version": "cve-8",
   "graph": "pipeline",
   "team": "capstone.modules.cve_intelligence.team:TEAM",
   "database": "artifacts/capstone.sqlite",
@@ -97,7 +97,7 @@
       "transport": "streamable_http"
     }
   },
-  "policies": [],
+  "policies": ["capstone.modules.cve_intelligence.policy:governance"],
   "action_tools": [
     "create_assessment_draft",
     "record_assessment"

@@ -32,6 +32,8 @@ Prompts are code. The prompt optimizer only proposes changes, for a code review.
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded).
 - `work` answers again when a citation names a passage that no tool returned, or a quote that
   is not in the passage (bounded). The policy step checks the citations again.
+- `policy` runs the code rules (`policies`). They can call read tools. A violation blocks the
+  run; a note goes to the reviewer with the action.
 - `critique` sends the result back to `work` while it has objections (bounded).
 - `review` pauses with `interrupt()`. An approval is valid only for the exact payload hash.
   An edit makes a new payload, which goes through the policy gate and review again.
@@ -293,6 +295,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             "critique": {},
             "rounds": 0,
             "violations": [],
+            "policy_notes": [],
             "payload_sha256": "",
             "review": {},
             "action_result": None,
@@ -451,15 +454,20 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
 
     async def policy(state: State):
         if not features.policy_gate:
-            return {"violations": []}
-        violations = policies.evaluate(rules, dict(state))
+            return {"violations": [], "policy_notes": []}
+        verdict = await policies.evaluate(rules, dict(state), tools)
+        violations = verdict.violations
         if features.citation_check:
             violations += citations.check(
                 state["result"].get("citations", []), state.get("evidence", {})
             )
         if violations:
             log.warning("policy_block", thread_id=thread(), violations=violations)
-        return {"violations": violations, **({"status": "blocked"} if violations else {})}
+        return {
+            "violations": violations,
+            "policy_notes": verdict.notes,
+            **({"status": "blocked"} if violations else {}),
+        }
 
     async def guard_output(state: State):
         result = dict(state["result"])
@@ -507,6 +515,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             "action_result": state.get("action_result"),
             "critic_objections": state.get("critique", {}).get("objections", []),
             "policy_violations": state.get("violations", []),
+            "policy_notes": state.get("policy_notes", []),
             "replans": state.get("replans", 0),
             "review": {k: review_.get(k) for k in ("decision", "reason") if review_.get(k)},
         }
@@ -658,7 +667,10 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     ) -> Command[Literal["review", "act", "policy", "episode"]]:
         action = state["result"]["action"]
         expected = payload_hash(action)
-        decision = interrupt({"action": action, "payload_sha256": expected})
+        request = {"action": action, "payload_sha256": expected}
+        if notes := state.get("policy_notes"):
+            request["policy_notes"] = notes
+        decision = interrupt(request)
         kind = decision.get("decision") if isinstance(decision, dict) else None
         log.info(
             "review",

@@ -112,6 +112,8 @@ class State(InputState, total=False):
     status: Literal["running", "blocked", "awaiting_review", "rejected", "done"]
     guardrail_findings: list[str]
     violations: list[str]
+    policy_notes: list[str]
+    """Policy findings that do not block. The reviewer sees them with the action."""
     plan: dict
     replans: int
     result: dict

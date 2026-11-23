@@ -1,0 +1,121 @@
+import json
+
+import pytest
+from conftest import PLAN, result
+from langchain_core.tools import StructuredTool
+
+from capstone.modules.cve_intelligence.policy import governance
+from capstone.runtime import open_engine
+
+RULE = "capstone.modules.cve_intelligence.policy:governance"
+DRAFT = {"tool": "create_assessment_draft", "arguments": {"finding_id": 7, "decision": "upgrade"}}
+
+
+def mcp_text(value) -> list[dict]:
+    """A tool result as the MCP adapters give it: text content blocks."""
+    return [{"type": "text", "text": json.dumps(value)}]
+
+
+def fake_tools(rules: list[dict], calls: list, rows=({"cve_id": "CVE-2021-44228"},)):
+    def run_readonly_sql(sql: str) -> list[dict]:
+        """Read-only SQL."""
+        calls.append(("sql", sql))
+        return mcp_text({"ok": True, "data": {"rows": list(rows)}})
+
+    def check_policy(cve_id: str, option: str) -> list[dict]:
+        """Governance rules for a CVE and an option."""
+        calls.append(("check", cve_id, option))
+        return mcp_text({"ok": True, "data": {"rules": rules, "rules_count": len(rules)}})
+
+    def create_assessment_draft(finding_id: int, decision: str) -> str:
+        """Store a draft decision."""
+        calls.append(("write", finding_id, decision))
+        return json.dumps({"ok": True})
+
+    read = {"readOnlyHint": True}
+    return [
+        StructuredTool.from_function(run_readonly_sql, metadata=read),
+        StructuredTool.from_function(check_policy, metadata=read),
+        StructuredTool.from_function(create_assessment_draft, metadata={"readOnlyHint": False}),
+    ]
+
+
+def rule(name, outcome, matched=True):
+    return {"rule_id": 1, "name": name, "effect": outcome, "matched": matched, "outcome": outcome}
+
+
+def by_name(tools):
+    return {t.name: t for t in tools}
+
+
+async def test_governance_checks_the_finding_cve_and_the_decision():
+    calls = []
+    rules = [rule("kev", "BLOCK"), rule("pci", "NEEDS_APPROVAL"), rule("old", "BLOCK", False)]
+    verdict = await governance({"result": {"action": DRAFT}}, by_name(fake_tools(rules, calls)))
+    assert verdict.violations == ["governance:kev:BLOCK"]
+    assert verdict.notes == ["governance:pci:NEEDS_APPROVAL"]
+    assert calls[0] == ("sql", "SELECT cve_id FROM app.exposure_finding WHERE finding_id = 7")
+    assert calls[1] == ("check", "CVE-2021-44228", "upgrade")
+
+
+@pytest.mark.parametrize(
+    ("state", "tools", "expected"),
+    [
+        ({"result": {}}, True, []),
+        ({"result": {"action": {"tool": "other", "arguments": {}}}}, True, []),
+        ({"result": {"action": DRAFT}}, False, ["governance_check_unavailable"]),
+        (
+            {"result": {"action": {**DRAFT, "arguments": {"finding_id": "x"}}}},
+            True,
+            ["governance_check_needs_finding_id_and_decision"],
+        ),
+    ],
+)
+async def test_governance_gates_only_drafts_and_fails_closed(state, tools, expected):
+    verdict = await governance(state, by_name(fake_tools([], [])) if tools else {})
+    assert verdict.violations == expected
+
+
+async def test_governance_blocks_an_unknown_finding():
+    verdict = await governance({"result": {"action": DRAFT}}, by_name(fake_tools([], [], rows=())))
+    assert verdict.violations == ["governance_finding_not_found:7"]
+
+
+async def test_no_rules_is_a_note_not_a_block():
+    verdict = await governance({"result": {"action": DRAFT}}, by_name(fake_tools([], [])))
+    assert verdict.violations == [] and verdict.notes == ["governance: no active rules"]
+
+
+def draft_engine(settings, scripted, tools):
+    config = settings(
+        graph="single",
+        features={"critic": False},
+        policies=[RULE],
+        action_tools=["create_assessment_draft"],
+        approval_argument="",
+    )
+    models = scripted(Plan=[PLAN], Result=[result(action=DRAFT)])
+    return open_engine(config, models, tools)
+
+
+async def test_the_policy_step_blocks_a_draft_that_a_rule_blocks(settings, scripted):
+    calls = []
+    async with draft_engine(settings, scripted, fake_tools([rule("kev", "BLOCK")], calls)) as e:
+        outcome = await e.run("t1", "Decide.")
+    assert outcome["status"] == "blocked"
+    assert outcome["state"]["violations"] == ["governance:kev:BLOCK"]
+    assert not any(c[0] == "write" for c in calls)
+
+
+async def test_the_reviewer_sees_the_notes_with_the_draft(settings, scripted):
+    calls = []
+    tools = fake_tools([rule("pci", "NEEDS_APPROVAL")], calls)
+    async with draft_engine(settings, scripted, tools) as engine:
+        outcome = await engine.run("t1", "Decide.")
+        assert outcome["status"] == "awaiting_review"
+        review = outcome["review"][0]
+        assert review["policy_notes"] == ["governance:pci:NEEDS_APPROVAL"]
+        done = await engine.run(
+            "t1", decision={"decision": "approve", "payload_sha256": review["payload_sha256"]}
+        )
+    assert done["status"] == "done" and ("write", 7, "upgrade") in calls

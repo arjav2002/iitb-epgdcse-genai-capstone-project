@@ -17,7 +17,9 @@ proposer, then the four specialists at the same time. One difference: the decide
 before the critic, and an objection sends the work back to retrieve.
 
 Tools: her TOML named placeholder tools (`knowledge.search`, `records.query`, `policy.check`).
-These are the matching read tools of Mrunal's MCP servers (cve, inventory, rag)."""
+These are the matching read tools of Mrunal's MCP servers (cve, inventory, websearch, rag).
+`fetch_reference` saves the page as passages, but `cve.json` lists it as a read tool: it
+writes only to the knowledge cache, and only for the allowed vendor sites."""
 
 from pathlib import Path
 
@@ -42,10 +44,20 @@ TASKS = {
 }
 
 KNOWLEDGE = ("search_knowledge", "get_passage")
+VENDOR = ("get_vendor_references", "list_fetchable_references", "fetch_reference", "web_search")
+"""Vendor pages: known links, a fetch that caches the page as passages, and a web search."""
 TOOLS = {
-    "proposer": (*KNOWLEDGE, "get_cve", "get_fixed_versions", "get_mitigations", "find_exposures"),
+    "proposer": (
+        *KNOWLEDGE,
+        *VENDOR,
+        "get_cve",
+        "get_fixed_versions",
+        "get_mitigations",
+        "find_exposures",
+    ),
     "threat_intel": (
         *KNOWLEDGE,
+        *VENDOR,
         "get_cve",
         "list_advisories",
         "get_exploits",

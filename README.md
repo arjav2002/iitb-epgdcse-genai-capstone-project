@@ -59,7 +59,9 @@ run, and the quote is an exact part of the passage text (`capstone.citations`).
 Settings are JSON (`capstone.settings`). Unknown keys fail. All features are on.
 
 - `configs/base.json`: the use-case-neutral team, with no MCP servers.
-- `configs/cve.json`: Riya's CVE team, with Mrunal's MCP servers on `127.0.0.1:8001`, `8002`, and `8004`.
+- `configs/cve.json`: Riya's CVE team, with Mrunal's MCP servers on `127.0.0.1:8001` (cve), `8002` (inventory), `8003`
+  (websearch), and `8004` (rag). `fetch_reference` is in `read_tools`: it caches vendor pages from
+  the allowed sites as passages, and the proposer and `threat_intel` can call it.
 
 - Add an MCP server: add an entry to `servers`. It goes unchanged to `MultiServerMCPClient`.
 - Allow a write: add the tool to `action_tools`. The planner and the work step see these tools and their arguments, so they can propose one. Only the `act` step calls it, after approval.

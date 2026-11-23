@@ -173,7 +173,7 @@ async def test_forget_keeps_shared_items_and_other_tenants(store):
     assert await memory.tenant_threads(store, "b") == []
     await memory.forget_tenant(store, "a", ("actions", "a"))
     left = await memory.namespaces(store, ())
-    assert left == [("general", SHARED, "semantic"), ("general", "b", "semantic")]
+    assert sorted(left) == sorted([("general", SHARED, "semantic"), ("general", "b", "semantic")])
     assert list(await memory.listed(store, "semantic")) == [shared]
 
 

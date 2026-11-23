@@ -642,34 +642,5 @@ def record_assessment(assessment_id: int, status: str, approved_by: str, payload
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Record a lesson learned from an approved assessment.  Notes: Only for approved assessments.  [cve-mcp | write]")
-def record_lesson(assessment_id: int, summary: str, outcome: str, tags: str) -> str:
-    try:
-        with get_conn() as conn, conn.cursor() as cur:
-            a = fetch_one(cur, "SELECT assessment_id, approval_status FROM app.assessment WHERE assessment_id=%s", (int(assessment_id),))
-            if not a:
-                return err("NOT_FOUND", f"Assessment not found: {assessment_id}")
-            if a.get("approval_status") != "approved":
-                return err("INVALID_INPUT", "Only approved assessments can have lessons recorded", {"approval_status": a.get("approval_status")})
-            try:
-                tags_val = json.loads(tags)
-                if isinstance(tags_val, list):
-                    tag_arr = tags_val
-                else:
-                    tag_arr = [str(tags_val)]
-            except Exception:
-                tag_arr = [t.strip() for t in str(tags).split(',') if t.strip()]
-            cur.execute("""
-                INSERT INTO app.lesson (assessment_id, summary, outcome, tags)
-                VALUES (%s, %s, %s, %s::text[])
-                RETURNING lesson_id, assessment_id, summary, outcome, tags, created_at
-            """, (int(assessment_id), summary, outcome, tag_arr))
-            row = cur.fetchone()
-            conn.commit()
-            return ok(row)
-    except Exception as e:
-        return err("INTERNAL", str(e), traceback.format_exc())
-
-
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")

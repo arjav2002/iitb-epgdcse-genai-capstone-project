@@ -57,9 +57,6 @@ SAMPLES = {
     "assessment_id": 1,
     "payload_hash": "smoke-test",
     "approval_token": "smoke-test",
-    "summary": "tool smoke test",
-    "outcome": "test",
-    "tags": [],
 }
 
 # Optional arguments worth passing for tools with no required parameters.
@@ -72,7 +69,6 @@ EXTRA_ARGS = {
 WRITE_TOOLS = {
     "create_assessment_draft",
     "record_assessment",
-    "record_lesson",
     "set_finding_status",
     "fetch_reference",
 }

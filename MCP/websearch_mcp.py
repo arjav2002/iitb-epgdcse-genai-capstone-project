@@ -19,6 +19,7 @@ from typing import Any, Optional, List
 import psycopg
 from psycopg.rows import dict_row
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 from mcp.client.streamable_http import streamablehttp_client
 from mcp import ClientSession
 
@@ -44,6 +45,10 @@ else:
     TAVILY_MCP_HEADERS["X-Tavily-Access-Mode"] = os.getenv("TAVILY_ACCESS_MODE", "keyless")
 
 mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
+
+# MCP tool hints. The engine gives an agent only read-only tools, or tools that only add
+# data and are safe to repeat; every other tool needs human approval.
+READ = ToolAnnotations(readOnlyHint=True)
 
 
 def get_conn():
@@ -287,7 +292,7 @@ ORDER BY (vr.category = 'product') DESC, vr.technology;
 
 # --- tools ---
 
-@mcp.tool(description="Vendor links for the technologies a CVE touches: per-CVE vendor page, advisory and release-notes pages, the CVE's own links on vendor sites, and the domains the agent may fetch or search.  Notes: Links come from vuln.vendor_reference, derived from the loaded references (psql/vendor_reference.sql).  [evidence-web-mcp | read]")
+@mcp.tool(annotations=READ, description="Vendor links for the technologies a CVE touches: per-CVE vendor page, advisory and release-notes pages, the CVE's own links on vendor sites, and the domains the agent may fetch or search.  Notes: Links come from vuln.vendor_reference, derived from the loaded references (psql/vendor_reference.sql).  [evidence-web-mcp | read]")
 def get_vendor_references(cve_id: str) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -298,7 +303,7 @@ def get_vendor_references(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Vendor links for a technology by name, or for every technology on one CI.  [evidence-web-mcp | read]")
+@mcp.tool(annotations=READ, description="Vendor links for a technology by name, or for every technology on one CI.  [evidence-web-mcp | read]")
 def get_technology_references(ci: str, technology: Optional[str] = None) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -359,7 +364,7 @@ async def _tavily_search(query: str, domains: Optional[List[str]] = None):
             }
 
 
-@mcp.tool(description="Search the web via Tavily for fresh, relevant vendor/advisory evidence when known links are dead, missing, or incomplete. Results are scoped to the supplied domains and filtered for relevance; pass the resulting URLs to fetch_reference on rag-mcp.  Notes: Tavily provides current public-web coverage without operating a crawler; results are untrusted data, not a source of truth.  [evidence-web-mcp | read]")
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True), description="Search the web via Tavily for fresh, relevant vendor/advisory evidence when known links are dead, missing, or incomplete. Results are scoped to the supplied domains and filtered for relevance; pass the resulting URLs to fetch_reference on rag-mcp.  Notes: Tavily provides current public-web coverage without operating a crawler; results are untrusted data, not a source of truth.  [evidence-web-mcp | read]")
 async def web_search(query: str, domains: list) -> str:
     try:
         doms = domains if isinstance(domains, list) else ([domains] if domains else [])

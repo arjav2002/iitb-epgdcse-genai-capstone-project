@@ -14,6 +14,7 @@ from typing import Any, Optional
 import psycopg
 from psycopg.rows import dict_row
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 
 # --- config ---
 DB_HOST = os.getenv("DB_HOST", "localhost")
@@ -25,6 +26,10 @@ MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
 MCP_PORT = int(os.getenv("MCP_PORT", "8001"))
 
 mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
+
+# MCP tool hints. The engine gives an agent only read-only tools, or tools that only add
+# data and are safe to repeat; every other tool needs human approval.
+READ = ToolAnnotations(readOnlyHint=True)
 
 
 def get_conn():
@@ -73,7 +78,7 @@ def normalize_cve(cve_id: str) -> str:
 
 # --- read tools ---
 
-@mcp.tool(description="Everything known about one CVE: description, dates, all CVSS scores, CWEs, KEV, EPSS, SSVC, exploits, references.  Notes: No row = CVE not in the database (NOT_FOUND).  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="Everything known about one CVE: description, dates, all CVSS scores, CWEs, KEV, EPSS, SSVC, exploits, references.  Notes: No row = CVE not in the database (NOT_FOUND).  [cve-mcp | read]")
 def get_cve(cve_id: str) -> str:
     """Return full CVE record with scores, weaknesses, KEV, EPSS, SSVC, exploits, references."""
     cve_id = normalize_cve(cve_id)
@@ -99,7 +104,7 @@ def get_cve(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Dated events for a CVE: reserved, published, advisories, exploits, KEV added and due, first finding.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="Dated events for a CVE: reserved, published, advisories, exploits, KEV added and due, first finding.  [cve-mcp | read]")
 def get_cve_timeline(cve_id: str) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -126,7 +131,7 @@ def get_cve_timeline(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Security advisories (OSV, GitHub, Red Hat, ...) for a CVE with affected packages and version ranges.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="Security advisories (OSV, GitHub, Red Hat, ...) for a CVE with affected packages and version ranges.  [cve-mcp | read]")
 def list_advisories(cve_id: str, limit: int = 200) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -165,7 +170,7 @@ def list_advisories(cve_id: str, limit: int = 200) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Fixed versions from every source (NVD CPE ranges, CVE v5 vendor data, OSV/GitHub/Red Hat advisories, matched findings).  Notes: The fix for a given asset is the \"Inventory finding\" row (from the match).  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="Fixed versions from every source (NVD CPE ranges, CVE v5 vendor data, OSV/GitHub/Red Hat advisories, matched findings).  Notes: The fix for a given asset is the \"Inventory finding\" row (from the match).  [cve-mcp | read]")
 def get_fixed_versions(cve_id: str, product: Optional[str] = None) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -213,7 +218,7 @@ def get_fixed_versions(cve_id: str, product: Optional[str] = None) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Public exploits for a CVE (Exploit-DB).  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="Public exploits for a CVE (Exploit-DB).  [cve-mcp | read]")
 def get_exploits(cve_id: str) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -224,7 +229,7 @@ def get_exploits(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="EPSS score trend for a CVE over the last N days.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="EPSS score trend for a CVE over the last N days.  [cve-mcp | read]")
 def get_epss_history(cve_id: str, days: int = 90) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -243,7 +248,7 @@ def get_epss_history(cve_id: str, days: int = 90) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Find CVEs by text, CWE, KEV, EPSS, CVSS, publish date or affected product.  Notes: Always pass at least one filter: with none it scans every CVE.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="Find CVEs by text, CWE, KEV, EPSS, CVSS, publish date or affected product.  Notes: Always pass at least one filter: with none it scans every CVE.  [cve-mcp | read]")
 def search_cves(text: Optional[str] = None, cwe: Optional[str] = None, in_kev: Optional[bool] = None,
                 min_epss: Optional[str] = None, min_cvss: Optional[str] = None,
                 published_from: Optional[str] = None, published_to: Optional[str] = None,
@@ -302,7 +307,7 @@ def search_cves(text: Optional[str] = None, cwe: Optional[str] = None, in_kev: O
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="MITRE ATT&CK techniques for a CVE: direct (CTID), via CWE -> CAPEC, and via CAPEC parents, each with a confidence label.  Notes: For CVE-2024-23897 returns only the weak T1027 link via CAPEC-267, matching the agent report.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="MITRE ATT&CK techniques for a CVE: direct (CTID), via CWE -> CAPEC, and via CAPEC parents, each with a confidence label.  Notes: For CVE-2024-23897 returns only the weak T1027 link via CAPEC-267, matching the agent report.  [cve-mcp | read]")
 def get_attack_mapping(cve_id: str, include_indirect: bool = True) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -333,7 +338,7 @@ def get_attack_mapping(cve_id: str, include_indirect: bool = True) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="A CWE weakness: description, consequences, mitigations, detection, relationships.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="A CWE weakness: description, consequences, mitigations, detection, relationships.  [cve-mcp | read]")
 def get_cwe(cwe_id: int) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -346,7 +351,7 @@ def get_cwe(cwe_id: int) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="A CAPEC attack pattern: how the attack works, prerequisites, mitigations, related CWEs and ATT&CK.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="A CAPEC attack pattern: how the attack works, prerequisites, mitigations, related CWEs and ATT&CK.  [cve-mcp | read]")
 def get_capec(capec_id: int) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -360,7 +365,7 @@ def get_capec(capec_id: int) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="An ATT&CK technique with its tactics and mitigations.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="An ATT&CK technique with its tactics and mitigations.  [cve-mcp | read]")
 def get_attack_technique(technique_id: str) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -384,7 +389,7 @@ def get_attack_technique(technique_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="All defensive guidance for a CVE in one list: KEV required action, vendor/CNA remediation, CWE, CAPEC and ATT&CK mitigations.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="All defensive guidance for a CVE in one list: KEV required action, vendor/CNA remediation, CWE, CAPEC and ATT&CK mitigations.  [cve-mcp | read]")
 def get_mitigations(cve_id: str) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -416,7 +421,7 @@ def get_mitigations(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Risk score (0-100) and priority of a CVE in this inventory, with the contribution of each factor.  Notes: No row = the CVE does not affect anything in the inventory.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="Risk score (0-100) and priority of a CVE in this inventory, with the contribution of each factor.  Notes: No row = the CVE does not affect anything in the inventory.  [cve-mcp | read]")
 def score_risk(cve_id: str) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -444,7 +449,7 @@ def score_risk(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Due date: priority SLA from first detection, CISA KEV due date, the effective (earliest) date, and any approved date.  Notes: SLA: P1 7 days, P2 30, P3 90, P4 180 (from 97_risk.sql).  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="Due date: priority SLA from first detection, CISA KEV due date, the effective (earliest) date, and any approved date.  Notes: SLA: P1 7 days, P2 30, P3 90, P4 180 (from 97_risk.sql).  [cve-mcp | read]")
 def compute_due_date(cve_id: str) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -472,7 +477,7 @@ def compute_due_date(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Facts for a CVE + remediation option and the active governance rules; code evaluates each rule (BLOCK / NEEDS_EVIDENCE / NEEDS_APPROVAL / pass).  Notes: Returns nothing until governance rules are seeded (open item). Rule conditions are evaluated in code, never by the LLM.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="Facts for a CVE + remediation option and the active governance rules; code evaluates each rule (BLOCK / NEEDS_EVIDENCE / NEEDS_APPROVAL / pass).  Notes: Returns nothing until governance rules are seeded (open item). Rule conditions are evaluated in code, never by the LLM.  [cve-mcp | read]")
 def check_policy(cve_id: str, option: str) -> str:
     cve_id = normalize_cve(cve_id)
     try:
@@ -526,7 +531,7 @@ def check_policy(cve_id: str, option: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="End-of-life status of a product version (products with release data: Kafka, Tomcat, Keycloak, Prometheus, RabbitMQ, StarRocks).  Notes: Release data lives in the generator schema (invgen). For database products add endoflife.date data later.  [cve-mcp | read]")
+@mcp.tool(annotations=READ, description="End-of-life status of a product version (products with release data: Kafka, Tomcat, Keycloak, Prometheus, RabbitMQ, StarRocks).  Notes: Release data lives in the generator schema (invgen). For database products add endoflife.date data later.  [cve-mcp | read]")
 def eol_status(product: str, version: str) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -567,7 +572,7 @@ def eol_status(product: str, version: str) -> str:
 
 # --- write tools ---
 
-@mcp.tool(description="Store a draft decision for a finding (pending approval) together with its deliberation run.  Notes: Write credential. Returns the payload hash that the human approves.  [cve-mcp | write]")
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False), description="Store a draft decision for a finding (pending approval) together with its deliberation run.  Notes: Write credential. Returns the payload hash that the human approves.  [cve-mcp | write]")
 def create_assessment_draft(finding_id: int, decision: str, priority: str, risk_score: float, lens_scores: str,
                             fix_target: str, rationale: str, due_date: str, specialists: str, models: str, rounds: int) -> str:
     try:
@@ -608,7 +613,7 @@ def create_assessment_draft(finding_id: int, decision: str, priority: str, risk_
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Approve or reject a draft at the Human Gate. Only succeeds if the record still hashes to the approved payload hash.  Notes: No row returned = APPROVAL_MISMATCH (record changed after approval) or already decided.  [cve-mcp | write]")
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False), description="Approve or reject a draft at the Human Gate. Only succeeds if the record still hashes to the approved payload hash.  Notes: No row returned = APPROVAL_MISMATCH (record changed after approval) or already decided.  [cve-mcp | write]")
 def record_assessment(assessment_id: int, status: str, approved_by: str, payload_hash: str, approval_token: Optional[str] = None) -> str:
     try:
         if status not in ("approved", "rejected"):

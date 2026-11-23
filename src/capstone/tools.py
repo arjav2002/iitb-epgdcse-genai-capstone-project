@@ -32,8 +32,13 @@ SESSION_MEMORY = "capstone_session_memory"
 
 
 def is_write(tool: BaseTool) -> bool:
-    """A tool is read-only only if its server marks it with `readOnlyHint`."""
-    return not (tool.metadata or {}).get("readOnlyHint", False)
+    """A write tool needs human approval. The server's MCP hints decide. A tool is safe for an
+    agent if it is read-only, or if it only adds data and is safe to repeat (`destructiveHint`
+    false and `idempotentHint` true, for example a cache). A tool with no hints is a write tool."""
+    hints = tool.metadata or {}
+    if hints.get("readOnlyHint"):
+        return False
+    return not (hints.get("destructiveHint") is False and hints.get("idempotentHint") is True)
 
 
 def is_session_memory(tool: BaseTool) -> bool:
@@ -60,17 +65,7 @@ def session_memory_tools() -> list[BaseTool]:
 async def load_tools(settings: Settings) -> list[BaseTool]:
     if not settings.servers:
         return []
-    tools = await MultiServerMCPClient(settings.servers).get_tools()
-    return [mark_read(t, settings.read_tools) for t in tools]
-
-
-def mark_read(tool: BaseTool, read_tools: list[str]) -> BaseTool:
-    """Mark a tool read-only if the operator lists it in `read_tools` and its server gives no
-    hint. A hint from the server always wins."""
-    metadata = tool.metadata or {}
-    if tool.name in read_tools and "readOnlyHint" not in metadata:
-        tool.metadata = {**metadata, "readOnlyHint": True}
-    return tool
+    return await MultiServerMCPClient(settings.servers).get_tools()
 
 
 class ToolHooks(AgentMiddleware):

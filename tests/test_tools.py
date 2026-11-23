@@ -6,7 +6,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import StructuredTool
 
 from capstone.runtime import open_engine
-from capstone.tools import ToolHooks, agent_tools, is_write, load_tools, mark_read
+from capstone.tools import ToolHooks, agent_tools, is_write, load_tools
 
 
 async def test_mcp_tools_load_from_config_with_read_and_write_marks(settings, example_server):
@@ -84,18 +84,12 @@ async def test_tool_budget_stops_extra_calls(settings, scripted):
     assert calls == ["a"]
 
 
-def test_read_tools_mark_only_tools_that_have_no_server_hint():
-    plain = StructuredTool.from_function(lambda q: q, name="plain", description="d")
-    marked = StructuredTool.from_function(
-        lambda q: q, name="marked", description="d", metadata={"readOnlyHint": False}
-    )
-    other = StructuredTool.from_function(lambda q: q, name="other", description="d")
-    tools = [mark_read(t, ["plain", "marked"]) for t in (plain, marked, other)]
-    assert [is_write(t) for t in tools] == [False, True, True]
+def test_mcp_hints_decide_which_tools_need_approval():
+    def hinted(**hints):
+        return StructuredTool.from_function(lambda q: q, name="t", description="d", metadata=hints)
 
-
-def test_a_tool_cannot_be_both_a_read_tool_and_an_action_tool(settings):
-    import pytest
-
-    with pytest.raises(ValueError, match="both read_tools and action_tools"):
-        settings(read_tools=["record"])
+    assert not is_write(hinted(readOnlyHint=True))
+    assert not is_write(hinted(readOnlyHint=False, destructiveHint=False, idempotentHint=True))
+    assert is_write(hinted(readOnlyHint=False, destructiveHint=False, idempotentHint=False))
+    assert is_write(hinted(readOnlyHint=False, idempotentHint=True))
+    assert is_write(hinted())

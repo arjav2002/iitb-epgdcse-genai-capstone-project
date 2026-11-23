@@ -26,7 +26,11 @@ dependencies = [
   "python-dotenv>=1,<2",
   "httpx>=0.28,<1",
   "prometheus-client>=0.21,<1",
+  "langchain-text-splitters>=1,<2",
 ]
+
+[project.optional-dependencies]
+ingest = ["pypdf>=5,<7", "beautifulsoup4>=4.12,<5"]
 
 [dependency-groups]
 dev = [

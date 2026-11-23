@@ -337,8 +337,25 @@ CREATE EXTENSION vector;
 
 CI runs a `pgvector/pgvector` service for the tests.
 
+
+### The CVE servers
+
+`configs/cve.json` needs Mrunal's four MCP servers and his `cve_datastore` database on the same
+Postgres. Start the servers from this checkout, in a second terminal:
+
 ```
-uv sync
+uv run python scripts/start_servers.py
+```
+
+They listen on `127.0.0.1:8001` to `8004`, and they read `.env`. Set `DB_USER` and `DB_PASS` if
+the database user is not `readonly`. Set `RAG_PRELOAD=0` to skip the embedding call at startup.
+Load the governance rules once with `MCP/seed_governance_rules.py` (see Policy).
+
+
+### Commands
+
+```
+uv sync                          # add --extra ingest for rag.py's PDF and HTML ingest
 uv run langgraph dev             # API and Studio on port 2024
 uv run capstone --config configs/cve.json run "your request"
 uv run capstone review <thread> approve --sha <payload_sha256> --reviewer you

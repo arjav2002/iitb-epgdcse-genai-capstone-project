@@ -1,6 +1,6 @@
 # Embeddings, rerank, and "ask --llm" use deployed models on OpenRouter (OPENROUTER_API_KEY),
 # through the engine's one inference module. No model runs locally.
-capstone @ git+https://github.com/arjav2002/iitb-epgdcse-genai-capstone-project@arjav/unified-inference
+# The engine comes from this checkout: run `uv sync --extra ingest` in the repo root.
 langchain-text-splitters
 psycopg[binary]
 pypdf

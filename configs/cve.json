@@ -1,5 +1,5 @@
 {
-  "version": "cve-8",
+  "version": "cve-9",
   "graph": "pipeline",
   "team": "capstone.modules.cve_intelligence.team:TEAM",
   "database": "artifacts/capstone.sqlite",
@@ -9,6 +9,22 @@
     "guard": "",
     "max_tokens": 4000,
     "timeout": 90
+  },
+  "inference": {
+    "provider": "openrouter",
+    "providers": {
+      "openrouter": {
+        "kind": "openrouter",
+        "base_url": "https://openrouter.ai/api/v1",
+        "api_key_env": "OPENROUTER_API_KEY"
+      },
+      "local": {
+        "kind": "openai",
+        "base_url": "http://localhost:11434/v1",
+        "api_key_env": ""
+      }
+    },
+    "models": {}
   },
   "budget": {
     "model_calls": 10,

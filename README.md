@@ -240,16 +240,30 @@ IDs or user text. Runs are counted only by the CLI engine (`run_end`).
 
 ## Models
 
-All model calls go through `capstone.inference`. Every model is a deployed model on OpenRouter.
-No model runs on this machine.
+All model calls go through `capstone.inference`. The JSON `inference` section chooses where each
+model runs. In `base.json` and `cve.json`, every model runs on OpenRouter, with
+`OPENROUTER_API_KEY`.
+
+- `inference.provider` is the provider for all models. `inference.models` maps a model ID to
+  another provider.
+- A provider has `kind`, `base_url`, and `api_key_env`. `kind: "openrouter"` uses the OpenRouter
+  client. `kind: "openai"` is any OpenAI-compatible server. The `local` provider is an example
+  for Ollama on this machine (`http://localhost:11434/v1`, no key). For rerank, the local server
+  must have `/rerank` (for example vLLM or llama.cpp).
+- An MCP server reads the `inference` section of the file in `CAPSTONE_CONFIG`. Without it,
+  the server uses OpenRouter.
+
+To run one model locally, add it to `inference.models`, for example
+`"models": {"bge-m3": "local"}`.
 
 - `chat_model(name)`: agents, judge, and guard.
-- `embed(texts, model)` and `DeployedEmbeddings(model)`: embeddings (`/api/v1/embeddings`).
-- `rerank(query, documents, model)`: relevance scores from 0 to 1 (`/api/v1/rerank`).
+- `embed(texts, model)` and `DeployedEmbeddings(model)`: embeddings (`/embeddings`).
+- `rerank(query, documents, model)`: relevance scores from 0 to 1 (`/rerank`).
 
-Each call logs one `model_usage` event: `kind`, `model`, `caller` (the graph path, for example
-`researcher|model`), `thread_id`, tokens, `cost`, and `seconds`. The MCP servers import the same
-module, so one log stream holds the token usage of all callers.
+Each call logs one `model_usage` event: `kind`, `model`, `provider`, `caller` (the graph path,
+for example `researcher|model`), `thread_id`, tokens, `cost`, and `seconds`. The provider is not
+in chat events. The MCP servers import the same module, so one log stream holds the token
+usage of all callers.
 
 
 

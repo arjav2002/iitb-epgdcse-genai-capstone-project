@@ -129,3 +129,62 @@ async def test_usage_callback_fires_inside_a_graph(events):
     (usage,) = [f for e, f in events if e == "model_usage"]
     assert usage["caller"] == "researcher" and usage["thread_id"] == "t9"
     assert usage["total_tokens"] == 5
+
+
+LOCAL = {
+    "providers": {
+        "openrouter": {
+            "kind": "openrouter",
+            "base_url": "https://openrouter.ai/api/v1",
+            "api_key_env": "OPENROUTER_API_KEY",
+        },
+        "local": {"kind": "openai", "base_url": "http://localhost:11434/v1"},
+    },
+    "models": {"local/embed": "local", "local/chat": "local"},
+}
+
+
+def test_a_model_can_run_on_a_local_server_without_a_key(openrouter, events, monkeypatch):
+    from capstone.settings import Inference
+
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    config = Inference.model_validate(LOCAL)
+    assert inference.embed(["a"], "local/embed", config=config) == [[0.0, 1.0]]
+    url, body, headers = openrouter[0]
+    assert url == "http://localhost:11434/v1/embeddings" and "Authorization" not in headers
+    (usage,) = [f for e, f in events if e == "model_usage"]
+    assert usage["provider"] == "local"
+    with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
+        inference.embed(["a"], "other/embed", config=config)  # still OpenRouter
+
+
+def test_a_local_chat_model_uses_the_openai_client():
+    from langchain_openai import ChatOpenAI
+
+    from capstone.settings import Inference
+
+    model = inference.chat_model("local/chat", timeout=5, config=Inference.model_validate(LOCAL))
+    assert isinstance(model, ChatOpenAI)
+    assert model.openai_api_base == "http://localhost:11434/v1" and model.request_timeout == 5
+
+
+def test_an_unknown_provider_fails_validation():
+    from pydantic import ValidationError
+
+    from capstone.settings import Inference
+
+    with pytest.raises(ValidationError, match="unknown inference providers"):
+        Inference.model_validate({"models": {"m": "nowhere"}})
+
+
+def test_another_process_reads_the_inference_section_of_capstone_config(monkeypatch, tmp_path):
+    import pathlib
+
+    data = json.loads(pathlib.Path("configs/base.json").read_text(encoding="utf-8"))
+    data["inference"]["models"] = {"x/embed": "local"}
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setenv("CAPSTONE_CONFIG", str(path))
+    monkeypatch.setattr(inference, "_config", None)
+    assert inference.endpoint("x/embed")[0] == "local"
+    monkeypatch.setattr(inference, "_config", None)

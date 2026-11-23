@@ -1,8 +1,12 @@
 """One module for every model call: chat, embeddings, and rerank.
 
-All calls go to deployed models through OpenRouter. No model runs on this machine. Each call
-logs one `model_usage` event (kind, model, caller, tokens, cost, seconds), so token usage for
-agents, the judge, the guard, and RAG is in one log stream.
+The JSON `inference` section chooses where each model runs: a deployed provider with an API
+key (OpenRouter by default), or a local OpenAI-compatible server (Ollama, vLLM, LM Studio). Each
+call logs one `model_usage` event (kind, model, provider, caller, tokens, cost, seconds), so token
+usage for agents, the judge, the guard, and RAG is in one log stream.
+
+The engine passes its settings. A separate process, for example an MCP server, reads the
+`inference` section of the JSON file in `CAPSTONE_CONFIG`, or uses OpenRouter when it is not set.
 
 The embedding and rerank functions need only `httpx` and `langchain-core`. The MCP servers can
 import them without the agent stack. `chat_model` imports the chat provider when it is called."""
@@ -18,10 +22,31 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.outputs import LLMResult
 
 from capstone.logs import get_logger
+from capstone.settings import Inference, Provider, load_settings
 
 log = get_logger("capstone.inference")
 
-BASE_URL = "https://openrouter.ai/api/v1"
+_config: Inference | None = None
+
+
+def current() -> Inference:
+    """The inference settings of this process (see the module docstring)."""
+    global _config
+    if _config is None:
+        path = os.environ.get("CAPSTONE_CONFIG")
+        _config = load_settings(path).inference if path else Inference()
+    return _config
+
+
+def endpoint(model: str, config: Inference | None = None) -> tuple[str, Provider, str]:
+    """The provider name, the provider, and the API key for `model`."""
+    name, provider = (config or current()).route(model)
+    key = ""
+    if provider.api_key_env:
+        key = os.environ.get(provider.api_key_env, "")
+        if not key:
+            raise RuntimeError(f"{provider.api_key_env} is not set")
+    return name, provider, key
 
 
 def record(
@@ -108,32 +133,54 @@ class UsageCallback(BaseCallbackHandler):
         )
 
 
-def chat_model(name: str, *, max_tokens: int = 4000, timeout: int = 90, temperature: float = 0):
-    """A deployed chat model. `timeout` is in seconds."""
+def chat_model(
+    name: str,
+    *,
+    max_tokens: int = 4000,
+    timeout: int = 90,
+    temperature: float = 0,
+    config: Inference | None = None,
+):
+    """A chat model, from the provider that `config` gives for it. `timeout` is in seconds."""
     from langchain.chat_models import init_chat_model
 
+    _, provider, key = endpoint(name, config)
+    common = {"max_tokens": max_tokens, "temperature": temperature}
+    if provider.kind == "openrouter":
+        return init_chat_model(
+            name,
+            model_provider="openrouter",
+            api_key=key,
+            base_url=provider.base_url,
+            timeout=timeout * 1000,  # langchain-openrouter takes milliseconds
+            callbacks=[UsageCallback(name)],
+            **common,
+        )
     return init_chat_model(
         name,
-        model_provider="openrouter",
-        max_tokens=max_tokens,
-        timeout=timeout * 1000,  # langchain-openrouter takes milliseconds
-        temperature=temperature,
+        model_provider="openai",
+        api_key=key or "not-needed",  # a local server needs no key, but the client wants one
+        base_url=provider.base_url,
+        timeout=timeout,
         callbacks=[UsageCallback(name)],
+        **common,
     )
 
 
-def _post(path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
-    key = os.environ.get("OPENROUTER_API_KEY", "")
-    if not key:
-        raise RuntimeError("OPENROUTER_API_KEY is not set")
+def _post(
+    path: str, model: str, body: dict[str, Any], timeout: float, config: Inference | None
+) -> tuple[str, dict[str, Any]]:
+    """POST to the model's provider. Returns the provider name and the JSON reply."""
+    name, provider, key = endpoint(model, config)
+    headers = {"X-Title": "capstone", **({"Authorization": f"Bearer {key}"} if key else {})}
     response = httpx.post(
-        os.environ.get("OPENROUTER_BASE_URL", BASE_URL).rstrip("/") + path,
-        json=body,
-        headers={"Authorization": f"Bearer {key}", "X-Title": "capstone"},
+        provider.base_url.rstrip("/") + path,
+        json={"model": model, **body},
+        headers=headers,
         timeout=timeout,
     )
     response.raise_for_status()
-    return response.json()
+    return name, response.json()
 
 
 def _input_tokens(usage: dict[str, Any]) -> int:
@@ -141,18 +188,25 @@ def _input_tokens(usage: dict[str, Any]) -> int:
 
 
 def embed(
-    texts: list[str], model: str, *, caller: str = "", timeout: float = 60, batch: int = 64
+    texts: list[str],
+    model: str,
+    *,
+    caller: str = "",
+    timeout: float = 60,
+    batch: int = 64,
+    config: Inference | None = None,
 ) -> list[list[float]]:
-    """Embeddings from a deployed model, in the same order as `texts`."""
+    """Embeddings, in the same order as `texts`."""
     vectors: list[list[float]] = []
     for start in range(0, len(texts), batch):
         part = texts[start : start + batch]
         began = time.monotonic()
-        data = _post("/embeddings", {"model": model, "input": part}, timeout)
+        provider, data = _post("/embeddings", model, {"input": part}, timeout, config)
         usage = data.get("usage") or {}
         record(
             "embedding",
             model,
+            provider=provider,
             caller=caller,
             inputs=len(part),
             input_tokens=_input_tokens(usage),
@@ -164,17 +218,25 @@ def embed(
 
 
 def rerank(
-    query: str, documents: list[str], model: str, *, caller: str = "", timeout: float = 60
+    query: str,
+    documents: list[str],
+    model: str,
+    *,
+    caller: str = "",
+    timeout: float = 60,
+    config: Inference | None = None,
 ) -> list[float]:
     """A relevance score from 0 to 1 for each document, in the same order as `documents`."""
     if not documents:
         return []
     began = time.monotonic()
-    data = _post("/rerank", {"model": model, "query": query, "documents": documents}, timeout)
+    body = {"query": query, "documents": documents}
+    provider, data = _post("/rerank", model, body, timeout, config)
     usage = data.get("usage") or {}
     record(
         "rerank",
         model,
+        provider=provider,
         caller=caller,
         inputs=len(documents),
         input_tokens=_input_tokens(usage),
@@ -191,11 +253,20 @@ def rerank(
 class DeployedEmbeddings(Embeddings):
     """The LangChain `Embeddings` interface over `embed`."""
 
-    def __init__(self, model: str, *, caller: str = "", timeout: float = 60):
-        self.model, self.caller, self.timeout = model, caller, timeout
+    def __init__(
+        self,
+        model: str,
+        *,
+        caller: str = "",
+        timeout: float = 60,
+        config: Inference | None = None,
+    ):
+        self.model, self.caller, self.timeout, self.config = model, caller, timeout, config
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return embed(texts, self.model, caller=self.caller, timeout=self.timeout)
+        return embed(
+            texts, self.model, caller=self.caller, timeout=self.timeout, config=self.config
+        )
 
     def embed_query(self, text: str) -> list[float]:
         return self.embed_documents([text])[0]

@@ -25,6 +25,41 @@ class Models(Strict):
     """Seconds for one model request."""
 
 
+class Provider(Strict):
+    """Where a model runs. Every provider has the OpenAI-style HTTP API."""
+
+    kind: Literal["openrouter", "openai"] = "openai"
+    """`openrouter` uses the OpenRouter chat client. `openai` is any OpenAI-compatible server,
+    for example Ollama, vLLM, or LM Studio on this machine."""
+    base_url: str
+    api_key_env: str = ""
+    """The environment variable that holds the API key. Empty: the server needs no key."""
+
+
+OPENROUTER = Provider(
+    kind="openrouter", base_url="https://openrouter.ai/api/v1", api_key_env="OPENROUTER_API_KEY"
+)
+
+
+class Inference(Strict):
+    provider: str = "openrouter"
+    """The provider of every model that `models` does not name."""
+    providers: dict[str, Provider] = {"openrouter": OPENROUTER}
+    models: dict[str, str] = {}
+    """Model ID -> provider, for the models that run somewhere else."""
+
+    @model_validator(mode="after")
+    def providers_exist(self):
+        unknown = sorted({self.provider, *self.models.values()} - set(self.providers))
+        if unknown:
+            raise ValueError(f"unknown inference providers: {unknown}")
+        return self
+
+    def route(self, model: str) -> tuple[str, Provider]:
+        name = self.models.get(model, self.provider)
+        return name, self.providers[name]
+
+
 class Budget(Strict):
     model_calls: int = 10
     """Model calls in one agent run."""
@@ -142,6 +177,8 @@ class Settings(Strict):
     database: str = "artifacts/capstone.sqlite"
     """A SQLite file, or a postgresql:// URL, for checkpoints and the long-term store."""
     models: Models
+    inference: Inference = Inference()
+    """Where each model runs: a deployed provider with an API key, or a local server."""
     budget: Budget = Budget()
     features: Features = Features()
     memory: Memory = Memory()

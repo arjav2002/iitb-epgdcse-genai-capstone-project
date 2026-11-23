@@ -14,7 +14,7 @@ from langgraph.types import Command
 from capstone import inference, memory, metrics, tracing
 from capstone.graph import Models, action_namespace, build
 from capstone.logs import get_logger
-from capstone.settings import Index, Settings
+from capstone.settings import Index, Inference, Settings
 from capstone.tools import load_tools
 
 log = get_logger("capstone.runtime")
@@ -22,7 +22,10 @@ log = get_logger("capstone.runtime")
 
 def chat_model(settings: Settings, name: str):
     return inference.chat_model(
-        name, max_tokens=settings.models.max_tokens, timeout=settings.models.timeout
+        name,
+        max_tokens=settings.models.max_tokens,
+        timeout=settings.models.timeout,
+        config=settings.inference,
     )
 
 
@@ -34,11 +37,15 @@ def default_models(settings: Settings) -> Models:
     )
 
 
-def store_index(index: Index | None, embeddings=None) -> dict | None:
-    """The store's vector index. `embeddings` replaces the deployed model (for tests)."""
+def store_index(
+    index: Index | None, embeddings=None, config: Inference | None = None
+) -> dict | None:
+    """The store's vector index. `embeddings` replaces the model (for tests)."""
     if index is None:
         return None
-    embed = embeddings or inference.DeployedEmbeddings(index.embedding, caller="store")
+    embed = embeddings or inference.DeployedEmbeddings(
+        index.embedding, caller="store", config=config
+    )
     return {"dims": index.dims, "embed": embed, "fields": index.fields}
 
 
@@ -199,7 +206,10 @@ async def open_engine(
     async with AsyncExitStack() as stack:
         metrics.enable()
         saver, store = await stack.enter_async_context(
-            persistence(settings.database, store_index(settings.memory.index, embeddings))
+            persistence(
+                settings.database,
+                store_index(settings.memory.index, embeddings, settings.inference),
+            )
         )
         tools = await load_tools(settings) if tools is None else tools
         log.info(

@@ -15,6 +15,7 @@ dependencies = [
   "langgraph-checkpoint-sqlite>=3,<4",
   "langchain>=1.4,<2",
   "langchain-openrouter>=0.2.9,<1",
+  "langchain-openai>=1,<2",
   "fastmcp>=3,<4",
   "mcp>=1.10,<2",
   "langchain-mcp-adapters>=0.2,<1",

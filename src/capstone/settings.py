@@ -174,8 +174,9 @@ class Settings(Strict):
     specialists and a decider (`pipeline`)."""
     team: str = "capstone.team:TEAM"
     """The agents and prompts, as `module:NAME` of a `capstone.team.Team` in code."""
-    database: str = "artifacts/capstone.sqlite"
-    """A SQLite file, or a postgresql:// URL, for checkpoints and the long-term store."""
+    database: str = "postgresql://capstone@localhost:1465/capstone"
+    """The Postgres URL for checkpoints and the long-term store. Put no password here: libpq
+    reads it from `PGPASSWORD` or the pgpass file."""
     models: Models
     inference: Inference = Inference()
     """Where each model runs: a deployed provider with an API key, or a local server."""
@@ -201,6 +202,12 @@ class Settings(Strict):
     approval_argument: str = ""
     """If set, the action step sends the approved payload hash in this tool argument, so the
     write server can check it again."""
+
+    @model_validator(mode="after")
+    def database_is_postgres(self):
+        if not self.database.startswith(("postgres://", "postgresql://")):
+            raise ValueError("database must be a postgresql:// URL")
+        return self
 
     @model_validator(mode="after")
     def pipeline_has_stages(self):

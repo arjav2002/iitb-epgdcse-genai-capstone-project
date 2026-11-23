@@ -51,23 +51,15 @@ def store_index(
 
 @asynccontextmanager
 async def persistence(database: str, index: dict | None = None):
-    """SQLite for development and tests; Postgres in Docker."""
-    if database.startswith(("postgres://", "postgresql://")):
-        from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-        from langgraph.store.postgres.aio import AsyncPostgresStore
+    """Postgres for the checkpoints and the long-term store, everywhere: development, tests, and
+    Docker. The URL has no password; libpq reads it from `PGPASSWORD` or the pgpass file."""
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from langgraph.store.postgres.aio import AsyncPostgresStore
 
-        saver_cm = AsyncPostgresSaver.from_conn_string(database)
-        store_cm = AsyncPostgresStore.from_conn_string(database, index=index)
-    else:
-        from pathlib import Path
-
-        from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
-        from langgraph.store.sqlite.aio import AsyncSqliteStore
-
-        if database != ":memory:":
-            Path(database).parent.mkdir(parents=True, exist_ok=True)
-        saver_cm = AsyncSqliteSaver.from_conn_string(database)
-        store_cm = AsyncSqliteStore.from_conn_string(database, index=index)
+    if not database.startswith(("postgres://", "postgresql://")):
+        raise ValueError("database must be a postgresql:// URL")
+    saver_cm = AsyncPostgresSaver.from_conn_string(database)
+    store_cm = AsyncPostgresStore.from_conn_string(database, index=index)
     async with saver_cm as saver, store_cm as store:
         await saver.setup()
         await store.setup()

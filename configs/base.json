@@ -1,8 +1,8 @@
 {
-  "version": "base-7",
+  "version": "base-8",
   "graph": "team",
   "team": "capstone.team:TEAM",
-  "database": "artifacts/capstone.sqlite",
+  "database": "postgresql://capstone@localhost:1465/capstone",
   "models": {
     "default": "nvidia/nemotron-3.5-lightning:free",
     "judge": "google/gemma-4-31b-it:free",

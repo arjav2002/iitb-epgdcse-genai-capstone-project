@@ -19,8 +19,8 @@ SHARED = memory.SHARED
 
 
 @pytest.fixture
-async def store(tmp_path):
-    async with persistence(str(tmp_path / "m.sqlite")) as (_, store):
+async def store(database):
+    async with persistence(database) as (_, store):
         yield store
 
 
@@ -237,9 +237,9 @@ class Topics(Embeddings):
         return [float(text.lower().count(w)) + 0.01 for w in self.TOPICS]
 
 
-async def test_with_a_vector_index_recall_finds_the_nearest_items(tmp_path):
+async def test_with_a_vector_index_recall_finds_the_nearest_items(database):
     index = store_index(Index(embedding="fake", dims=4, fields=["content"]), Topics())
-    async with persistence(str(tmp_path / "v.sqlite"), index) as (_, store):
+    async with persistence(database, index) as (_, store):
         await write(store, "episodic", {**EPISODE, "observation": "A login problem."})
         await write(store, "episodic", EPISODE)
         found = await memory.examples(store, "", None, "a refund", 1, indexed=True)

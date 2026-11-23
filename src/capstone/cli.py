@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import difflib
 import json
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -281,7 +282,9 @@ def main(argv: list[str] | None = None) -> int:
     load_dotenv()
     args = parser().parse_args(argv)
     logs.configure(args.log_level)
-    return asyncio.run(args.handler(args))
+    # psycopg's async connections cannot use the Windows default (Proactor) event loop.
+    loop = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+    return asyncio.run(args.handler(args), loop_factory=loop)
 
 
 if __name__ == "__main__":

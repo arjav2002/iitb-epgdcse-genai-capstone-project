@@ -1,9 +1,14 @@
+import asyncio
 import dataclasses
 import json
+import os
 import sys
+import uuid
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
+import psycopg
 import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
@@ -90,11 +95,38 @@ def result(answer="The answer.", citations=(), action=None, **extra):
     return {"answer": answer, "citations": list(citations), "action": action, **extra}
 
 
+TEST_DATABASE = os.environ.get(
+    "CAPSTONE_TEST_DATABASE", "postgresql://capstone@localhost:1465/capstone_test"
+)
+"""The tests use Postgres, as the engine does. Each test gets its own schema in this database.
+The database needs the `vector` extension (`CREATE EXTENSION vector`, as a superuser)."""
+
+
+@pytest.fixture(scope="session")
+def event_loop_policy():
+    # psycopg's async connections cannot use the Windows default (Proactor) event loop.
+    if sys.platform == "win32":
+        return asyncio.WindowsSelectorEventLoopPolicy()
+    return asyncio.DefaultEventLoopPolicy()
+
+
 @pytest.fixture
-def settings(tmp_path):
+def database():
+    """A Postgres URL whose tables go in a new schema, dropped after the test."""
+    schema = f"test_{uuid.uuid4().hex[:12]}"
+    with psycopg.connect(TEST_DATABASE, autocommit=True) as conn:
+        conn.execute(f"CREATE SCHEMA {schema}")
+    sep = "&" if "?" in TEST_DATABASE else "?"
+    yield f"{TEST_DATABASE}{sep}options={quote(f'-c search_path={schema},public')}"
+    with psycopg.connect(TEST_DATABASE, autocommit=True) as conn:
+        conn.execute(f"DROP SCHEMA {schema} CASCADE")
+
+
+@pytest.fixture
+def settings(database):
     def make(**changes):
         data = load_settings(ROOT / "configs" / "base.json").model_dump()
-        data["database"] = str(tmp_path / "test.sqlite")
+        data["database"] = database
         data["team"] = "conftest:TEAM"
         data["action_tools"] = ["record"]
         data["approval_argument"] = "approval"

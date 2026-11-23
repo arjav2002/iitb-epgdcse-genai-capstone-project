@@ -103,8 +103,8 @@ async def items(store: BaseStore, namespace, query: str | None = None, limit: in
     found = await store.asearch(namespace, query=query, limit=limit if query else PAGE)
     found = [i for i in found if tuple(i.namespace) == tuple(namespace)]
     if query is None:
-        # SQLite keeps whole seconds. The store gives the oldest first, so reverse it before the
-        # stable sort, and a tie stays the newest first.
+        # Sort by time, the newest first. Reverse before the stable sort, so items with the same
+        # time keep the newest first when the store gives the oldest first.
         found.reverse()
         found.sort(key=lambda i: i.updated_at, reverse=True)
     return found[: max(limit, 0)]

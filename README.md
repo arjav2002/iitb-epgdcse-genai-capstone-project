@@ -299,12 +299,36 @@ To answer a memory review, resume it with `Command(resume={"decisions": [...]})`
 The CLI runs the graph in the same process:
 `load_settings()` -> `runtime.open_engine()` -> `graph.build()` -> `Engine.stream()` or `Engine.run()`.
 
-`open_engine()` opens the SQLite or Postgres checkpointer and store, and it loads the MCP tools.
+`open_engine()` opens the Postgres checkpointer and store, and it loads the MCP tools.
 
 
 ## Run
 
 Put `OPENROUTER_API_KEY` and `CAPSTONE_API_TOKEN` in `.env` (git-ignored) or in the environment.
+
+
+### Postgres
+
+The engine and the tests use Postgres only. The default is the same server as Mrunal's CVE data
+(`localhost:1465`), with separate databases:
+
+- `capstone`: the checkpoints and the long-term store (`database` in the JSON).
+- `capstone_test`: the tests. Each test makes its own schema and drops it after the test. Set
+  `CAPSTONE_TEST_DATABASE` to use another URL.
+
+Do not put a password in the JSON. libpq reads it from `PGPASSWORD` or from the pgpass file
+(`%APPDATA%\postgresql\pgpass.conf` on Windows, `~/.pgpass` elsewhere). Do the setup once, as a
+superuser:
+
+```
+CREATE ROLE capstone LOGIN PASSWORD '...';
+CREATE DATABASE capstone OWNER capstone;
+CREATE DATABASE capstone_test OWNER capstone;
+-- in each of the two databases:
+CREATE EXTENSION vector;
+```
+
+CI runs a `pgvector/pgvector` service for the tests.
 
 ```
 uv sync

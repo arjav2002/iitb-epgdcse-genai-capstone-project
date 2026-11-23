@@ -1,6 +1,6 @@
 {
-  "version": "cve-6",
-  "graph": "team",
+  "version": "cve-7",
+  "graph": "pipeline",
   "team": "capstone.modules.cve_intelligence.team:TEAM",
   "database": "artifacts/capstone.sqlite",
   "models": {
@@ -65,8 +65,23 @@
     "project": "capstone"
   },
   "fixed": {
-    "tools": [],
+    "tools": [
+      "search_knowledge"
+    ],
     "query_argument": "query"
+  },
+  "pipeline": {
+    "stages": [
+      [
+        "proposer"
+      ],
+      [
+        "threat_intel",
+        "infra_sre",
+        "business_owner",
+        "compliance"
+      ]
+    ]
   },
   "servers": {
     "cve": {

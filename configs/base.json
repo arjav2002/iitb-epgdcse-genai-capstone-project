@@ -1,5 +1,5 @@
 {
-  "version": "base-5",
+  "version": "base-6",
   "graph": "team",
   "team": "capstone.team:TEAM",
   "database": "artifacts/capstone.sqlite",
@@ -67,6 +67,9 @@
   "fixed": {
     "tools": [],
     "query_argument": "query"
+  },
+  "pipeline": {
+    "stages": []
   },
   "servers": {},
   "policies": [],

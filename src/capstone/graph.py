@@ -25,8 +25,10 @@ Prompts are code. The prompt optimizer only proposes changes, for a code review.
   tool. LangMem's prompt optimizer proposes prompt changes.
 - `memory_review` asks for approval with `interrupt()` and a LangChain human-in-the-loop
   request. Only approved or edited requests are written; old versions go to the archive.
-- `work` is C0 (fixed workflow), C1 (one agent with all tools), or C2 (a supervisor that
-  calls specialists as tools, with a typed hand-off).
+- `work` is C0 (fixed workflow), C1 (one agent with all tools), C2 (a supervisor that
+  calls specialists as tools, with a typed hand-off), or `pipeline`: the `fixed` tools run once,
+  then fixed stages of specialists (the agents of one stage at the same time, each stage with
+  the reports of the earlier ones), then a decider without tools answers.
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded).
 - `work` answers again when a citation names a passage that no tool returned, or a quote that
   is not in the passage (bounded). The policy step checks the citations again.
@@ -40,6 +42,7 @@ calls and replies, and each reviewed action (as a tool call and its `ToolMessage
 The planner and the work step see it, trimmed with `trim_messages`. So a later run on the same
 thread sees what an earlier approved write returned."""
 
+import asyncio
 import hashlib
 import json
 from contextvars import ContextVar
@@ -238,8 +241,16 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     planner = agent("planner", [], Plan, f"\n\nAgents:\n{roster}{actions}")
     critic = agent("critic", [], Critique)
 
+    stage_agents = {}
     if settings.graph == "fixed":
         worker = agent("fixed", [], Result, actions)
+    elif settings.graph == "pipeline":
+        for name in dict.fromkeys(n for stage in settings.pipeline.stages for n in stage):
+            if name not in crew.agents:
+                raise GraphError(f"pipeline agent {name} is not in the team")
+            a = crew.agents[name]
+            stage_agents[name] = agent(name, agent_tools(tools, list(a.tools)), Report)
+        worker = agent("pipeline", [], Result, f"\n\nAgents:\n{roster}{actions}")
     elif settings.graph == "single":
         worker = agent("single", agent_tools(tools, crew.tools()), Result, actions)
     else:
@@ -353,12 +364,15 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         if state.get("critique", {}).get("objections"):
             content += section("Your earlier answer", state["result"])
             content += section("Objections to answer", state["critique"]["objections"])
-        if settings.graph == "fixed":
+        evidence = {}
+        if settings.graph in ("fixed", "pipeline") and settings.fixed.tools:
             fixed = await fixed_evidence(state["request"])
             content += section("Evidence", fixed)
             evidence = citations.passages(fixed, keys)
-        else:
-            evidence = {}
+        if settings.graph == "pipeline":
+            reports, seen = await run_stages(state["request"], content)
+            content += section("Reports", reports)
+            evidence |= seen
         past = history(state)
         result, messages = await ask(worker, content, past)
         new = list(messages)
@@ -374,6 +388,33 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             new += messages
             evidence |= citations.from_messages(messages, keys)
         return {"result": result, "evidence": evidence, "messages": new}
+
+    async def run_stages(task: str, context: str) -> tuple[dict, dict]:
+        """The pipeline stages. A failed agent gives an error report, and the others go on."""
+        reports, seen = {}, {}
+        for stage in settings.pipeline.stages:
+            handoff = json.dumps(
+                {"task": task, "context": context + section("Earlier reports", reports)}
+            )
+            outs = await asyncio.gather(
+                *(ask(stage_agents[n], handoff) for n in stage), return_exceptions=True
+            )
+            for name, out in zip(stage, outs, strict=True):
+                if isinstance(out, BaseException):
+                    if not isinstance(out, Exception):
+                        raise out
+                    log.warning(
+                        "stage_agent_failed",
+                        thread_id=thread(),
+                        agent=name,
+                        error=type(out).__name__,
+                    )
+                    reports[name] = {"error": type(out).__name__}
+                    continue
+                reports[name], messages = out
+                seen |= citations.from_messages(messages, keys)
+            log.info("stage", thread_id=thread(), agents=list(stage))
+        return reports, seen
 
     async def fixed_evidence(request: str) -> dict:
         evidence = {}

@@ -13,7 +13,13 @@ A run: `guard_input -> remember -> plan -> work -> critique -> policy -> guard_o
 
 A close (`{"close": true}`): `reflect`
 
-- `work` is `fixed` (C0), `single` (C1), or `team` (C2: supervisor, specialists as tools, typed hand-off).
+- `work` is `fixed` (C0), `single` (C1), `team` (C2: supervisor, specialists as tools, typed hand-off),
+  or `pipeline` (fixed stages of specialists, then a decider). Set it with `graph` in the JSON.
+- `pipeline`: the `fixed.tools` run once with the request (retrieve). Then each stage of
+  `pipeline.stages` runs. The agents of one stage run at the same time, and each stage sees the
+  reports of the earlier stages. A failed agent gives an error report, and the others go on.
+  Then the decider, with no tools, answers from the reports. An objection of the critic runs
+  all stages again.
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded by `budget.replans`).
 - `critique` sends the answer back to `work` while it has objections (bounded by `budget.revision_rounds`).
 - `review` uses `interrupt()`. An approval is valid only for the exact payload hash. An edit needs a new approval.
@@ -54,8 +60,11 @@ A team has the specialists and the prompts of the graph steps.
 
 - `capstone.team:TEAM`: the neutral team (researcher, analyst, reviewer).
 - `capstone.modules.cve_intelligence.team:TEAM`: Riya's team. It uses her `AGENT_CONTRACTS`
-  and her `prompts/cve/*.txt` unchanged. Her decider prompt is added to the supervisor, and
-  her critic prompt is the critic step.
+  and her `prompts/cve/*.txt` unchanged. Her decider prompt is added to the supervisor and to
+  the pipeline decider, and her critic prompt is the critic step.
+- `configs/cve.json` uses her fixed graph (`pipeline`): retrieve (`search_knowledge`), proposer,
+  then threat_intel, infra_sre, business_owner, and compliance at the same time, then the
+  decider. This is the baseline. To compare, set `graph` to `team` and run the same eval.
 
 To add, remove, or change an agent, or to give it a tool, edit its team.
 

@@ -4,9 +4,13 @@ A citation is a passage ID and an exact quote. It is valid only when a tool retu
 passage in this run and the quote is a part of the passage text. A model cannot cite a passage
 that it did not see, or put words into a passage that it did see.
 
+Models often shorten a quote with an ellipsis (`...` or `…`). Each part between the ellipses
+must then be exact text of the same passage, in any order.
+
 The passage field names are in the settings (`evidence.id_keys`, `evidence.text_keys`)."""
 
 import json
+import re
 from typing import Any
 
 from langchain_core.messages import BaseMessage, ToolMessage
@@ -14,6 +18,8 @@ from langchain_core.messages import BaseMessage, ToolMessage
 from capstone.settings import Evidence
 
 DEFAULT = Evidence()
+ELLIPSIS = re.compile(r"\.{3,}|…")
+SPACE = re.compile(r"\s+")
 
 
 def passages(value: Any, keys: Evidence = DEFAULT) -> dict[str, str]:
@@ -70,11 +76,36 @@ def check(citations: list[dict], evidence: dict[str, str]) -> list[str]:
         pid, quote = citation.get("passage_id", ""), citation.get("quote", "")
         if pid not in evidence:
             violations.append(f"citation_unknown_passage:{pid}")
-        elif not quote or quote not in evidence[pid]:
+        elif not quoted(quote, evidence[pid]):
             violations.append(f"citation_quote_not_in_passage:{pid}")
     return violations
 
 
+def quoted(quote: str, text: str) -> bool:
+    """True when each part of `quote` between ellipses is exact text of `text`, or whole lines
+    of `text` in any order. A run of whitespace is one space, so a quote can join lines with a
+    space."""
+    lines = {SPACE.sub(" ", line).strip() for line in text.splitlines()} - {""}
+    text = SPACE.sub(" ", text)
+    parts = [SPACE.sub(" ", part).strip() for part in ELLIPSIS.split(quote)]
+    parts = [part for part in parts if part]
+    return bool(parts) and all(part in text or whole_lines(part, lines) for part in parts)
+
+
+def whole_lines(quote: str, lines: set[str]) -> bool:
+    """True when `quote` is lines of `lines`, joined with one space."""
+    ends = {0}
+    for end in range(1, len(quote) + 1):
+        if end < len(quote) and quote[end] != " ":
+            continue
+        if any(quote[start:end] in lines for start in ends):
+            ends.add(end + 1)
+            if end == len(quote):
+                return True
+    return False
+
+
 FEEDBACK = """Some citations are not valid: {violations}.
 Use only passage IDs that your tools returned in this run, and copy an exact, short part of
-that passage into quote. If no passage supports a claim, remove the claim or state the gap."""
+that passage into quote. Join several exact parts with "...". If no passage supports a claim,
+remove the claim or state the gap."""

@@ -309,6 +309,11 @@ The CLI runs the graph in the same process:
 `open_engine()` opens the Postgres checkpointer and store, and it loads the MCP tools.
 
 
+Each graph has its own file in `src/capstone/graphs/`: `c0.py` (`graph: fixed`), `c1.py`
+(`graph: single`), and `c2.py` (`graph: team` and `graph: pipeline`). The code nodes that all
+graphs share (guardrails, policy, review, act, memory) are in `src/capstone/graph.py`.
+
+
 ## Run
 
 Put `OPENROUTER_API_KEY` and `CAPSTONE_API_TOKEN` in `.env` (git-ignored) or in the environment.

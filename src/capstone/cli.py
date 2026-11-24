@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from capstone import evaluation, logs, memory
+from capstone import console, evaluation, logs, memory
 from capstone import team as teams
 from capstone.runtime import chat_model, open_engine
 from capstone.settings import Settings, load_settings
@@ -76,6 +76,13 @@ async def status(args) -> int:
     return 0
 
 
+async def transcript(args) -> int:
+    async with open_engine(settings_of(args), tools=[]) as engine:
+        text = "\n".join(await console.render(engine.graph, args.thread))
+    print(console.colour(text) if console.use_colour() else text)
+    return 0
+
+
 async def graph(args) -> int:
     async with open_engine(settings_of(args), tools=[]) as engine:
         print(engine.graph.get_graph().draw_mermaid())
@@ -95,7 +102,9 @@ async def evaluate(args) -> int:
         log.error("reflect_needs_dev_split", hint="use --split dev")
         return 2
     judge = (
-        evaluation.judge_agent(chat_model(settings, settings.models.judge))
+        evaluation.judge_agent(
+            chat_model(settings, settings.models.judge), settings.models.judge_retries
+        )
         if (settings.models.judge)
         else None
     )
@@ -128,7 +137,9 @@ async def kappa(args) -> int:
     if not settings.models.judge:
         log.error("judge_not_configured", hint="set models.judge")
         return 2
-    judge = evaluation.judge_agent(chat_model(settings, settings.models.judge))
+    judge = evaluation.judge_agent(
+        chat_model(settings, settings.models.judge), settings.models.judge_retries
+    )
     rows = [json.loads(x) for x in Path(args.labels).read_text("utf-8").splitlines() if x]
     verdicts = [await evaluation.judge(judge, r["rubric"], r["request"], r["answer"]) for r in rows]
     judged = [v.passes for v in verdicts]
@@ -232,7 +243,12 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--payload", help="A JSON file with the edited action.")
     p.set_defaults(handler=review)
 
-    for name, handler in (("resume", resume), ("status", status), ("close", close)):
+    for name, handler in (
+        ("resume", resume),
+        ("status", status),
+        ("close", close),
+        ("transcript", transcript),
+    ):
         p = commands.add_parser(name)
         p.add_argument("thread")
         p.set_defaults(handler=handler)

@@ -18,11 +18,15 @@ class Models(Strict):
     default: str
     judge: str = ""
     """An LLM judge from a different model family than `default`."""
+    judge_retries: int = 4
+    """Retries of a failed judge call (for example a rate limit), with exponential backoff."""
     guard: str = ""
     """A safety classifier, for example Llama Guard. Empty: no classifier."""
     max_tokens: int = 4000
     timeout: int = 90
     """Seconds for one model request."""
+    max_retries: int = 2
+    """HTTP retries of a failed model request (the client default). 0: one request only."""
 
 
 class Provider(Strict):
@@ -102,7 +106,7 @@ class Tracing(Strict):
 
 
 class Fixed(Strict):
-    """C0: call these read tools once with the request, then make one model call."""
+    """The `pipeline` graph: call these read tools once with the request, before the stages."""
 
     tools: list[str] = []
     query_argument: str = "query"

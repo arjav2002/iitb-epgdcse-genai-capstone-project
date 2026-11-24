@@ -139,13 +139,14 @@ def chat_model(
     max_tokens: int = 4000,
     timeout: int = 90,
     temperature: float = 0,
+    max_retries: int = 2,
     config: Inference | None = None,
 ):
     """A chat model, from the provider that `config` gives for it. `timeout` is in seconds."""
     from langchain.chat_models import init_chat_model
 
     _, provider, key = endpoint(name, config)
-    common = {"max_tokens": max_tokens, "temperature": temperature}
+    common = {"max_tokens": max_tokens, "temperature": temperature, "max_retries": max_retries}
     if provider.kind == "openrouter":
         return init_chat_model(
             name,

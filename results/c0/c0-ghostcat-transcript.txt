@@ -1,0 +1,18 @@
+
+===== __start__ =====
+
+
+===== guard_input =====
+
+--- user ---
+Assess CVE-2020-1938 (Ghostcat) on asset prd-use1-app-legacy-01 and propose a remediation decision for its open finding.
+
+
+===== remember =====
+
+
+===== state: next=[] =====
+
+--- status ---
+running
+

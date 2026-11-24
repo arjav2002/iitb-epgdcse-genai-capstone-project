@@ -34,7 +34,7 @@ class Citation(Strict):
     quote: Annotated[str, Field(min_length=1, max_length=1000)]
 
 
-Citations = Annotated[list[Citation], Field(max_length=20)]
+Citations = Annotated[list[Citation], Field(max_length=50)]
 
 
 class Report(Strict):

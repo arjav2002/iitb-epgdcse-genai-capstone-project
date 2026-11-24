@@ -1,0 +1,597 @@
+
+===== __start__ =====
+
+
+===== guard_input =====
+
+--- user ---
+Assess CVE-2020-1938 (Ghostcat) on asset prd-use1-app-legacy-01 and propose a remediation decision for its open finding.
+
+## Case data
+### case:run_readonly_sql
+ok: true
+data.columns[0]: cve_id
+data.columns[1]: title
+data.columns[2]: description
+data.columns[3]: state
+data.columns[4]: nvd_status
+data.columns[5]: published_at
+data.columns[6]: last_modified_at
+data.columns[7]: cvss_version
+data.columns[8]: base_score
+data.columns[9]: severity
+data.columns[10]: vector
+data.columns[11]: attack_vector
+data.columns[12]: privileges_required
+data.columns[13]: user_interaction
+data.columns[14]: ssvc_exploitation
+data.columns[15]: ssvc_automatable
+data.columns[16]: ssvc_technical_impact
+data.columns[17]: in_kev
+data.columns[18]: kev_date_added
+data.columns[19]: kev_due_date
+data.columns[20]: known_ransomware_use
+data.columns[21]: epss
+data.columns[22]: epss_percentile
+data.columns[23]: public_exploits
+data.columns[24]: cwes
+data.rows[0].cve_id: CVE-2020-1938
+data.rows[0].title: null
+data.rows[0].description: When using the Apache JServ Protocol (AJP), care must be taken when trusting incoming connections to Apache Tomcat. Tomcat treats AJP connections as having higher trust than, for example, a similar HTTP connection. If such connections are available to an attacker, they can be exploited in ways that may be surprising. In Apache Tomcat 9.0.0.M1 to 9.0.0.30, 8.5.0 to 8.5.50 and 7.0.0 to 7.0.99, Tomcat shipped with an AJP Connector enabled by default that listened on all configured IP addresses. It was expected (and recommended in the security guide) that this Connector would be disabled if not required. This vulnerability report identified a mechanism that allowed: - returning arbitrary files from anywhere in the web application - processing any file in the web application as a JSP Further, if the web application allowed file upload and stored those files within the web application (or the attacker was able to control the content of the web application by some other means) then this, along with the ability to process a file as a JSP, made remote code execution possible. It is important to note that mitigation is only required if an AJP port is accessible to untrusted users. Users wishing to take a defence-in-depth approach and block the vector that permits returning arbitrary files and execution as JSP may upgrade to Apache Tomcat 9.0.31, 8.5.51 or 7.0.100 or later. A number of changes were made to the default AJP Connector configuration in 9.0.31 to harden the default configuration. It is likely that users upgrading to 9.0.31, 8.5.51 or 7.0.100 or later will need to make small changes to their configurations.
+data.rows[0].state: PUBLISHED
+data.rows[0].nvd_status: Analyzed
+data.rows[0].published_at: 2020-02-25T03:45:12.057000+05:30
+data.rows[0].last_modified_at: 2026-08-25T21:58:27.310000+05:30
+data.rows[0].cvss_version: 3.1
+data.rows[0].base_score: 9.8
+data.rows[0].severity: CRITICAL
+data.rows[0].vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+data.rows[0].attack_vector: NETWORK
+data.rows[0].privileges_required: NONE
+data.rows[0].user_interaction: NONE
+data.rows[0].ssvc_exploitation: active
+data.rows[0].ssvc_automatable: yes
+data.rows[0].ssvc_technical_impact: total
+data.rows[0].in_kev: true
+data.rows[0].kev_date_added: 2022-03-03
+data.rows[0].kev_due_date: 2022-03-17
+data.rows[0].known_ransomware_use: Unknown
+data.rows[0].epss: 0.9927
+data.rows[0].epss_percentile: 0.99937
+data.rows[0].public_exploits: 2
+data.rows[0].cwes[0]: NVD-CWE-Other
+data.count: 1
+
+### case:get_exploits
+ok: true
+data.cve_id: CVE-2020-1938
+data.exploits[0].source: exploitdb
+data.exploits[0].exploit_id: 49039
+data.exploits[0].cve_id: CVE-2020-1938
+data.exploits[0].title: Apache Tomcat - AJP 'Ghostcat' File Read/Inclusion (Metasploit)
+data.exploits[0].url: https://www.exploit-db.com/exploits/49039
+data.exploits[0].exploit_type: webapps
+data.exploits[0].platform: multiple
+data.exploits[0].verified: true
+data.exploits[0].published: 2020-11-13
+data.exploits[1].source: exploitdb
+data.exploits[1].exploit_id: 48143
+data.exploits[1].cve_id: CVE-2020-1938
+data.exploits[1].title: Apache Tomcat - AJP 'Ghostcat File Read/Inclusion
+data.exploits[1].url: https://www.exploit-db.com/exploits/48143
+data.exploits[1].exploit_type: webapps
+data.exploits[1].platform: multiple
+data.exploits[1].verified: false
+data.exploits[1].published: 2020-02-20
+data.count: 2
+
+### case:get_mitigations
+ok: true
+data.cve_id: CVE-2020-1938
+data.kev_required_action.required_action: Apply updates per vendor instructions.
+data.kev_required_action.due_date: 2022-03-17
+data.kev_required_action.notes: https://nvd.nist.gov/vuln/detail/CVE-2020-1938
+data.vendor_cna_remediation[0].remediation_id: 625
+data.vendor_cna_remediation[0].kind: mitigation
+data.vendor_cna_remediation[0].source: kev
+data.vendor_cna_remediation[0].content: Apply updates per vendor instructions.
+data.vendor_cna_remediation[0].lang: en
+
+### case:get_fixed_versions
+ok: true
+data.cve_id: CVE-2020-1938
+data.fixed_versions[0].source: inventory_finding
+data.fixed_versions[0].finding_id: 2070
+data.fixed_versions[0].asset_id: 92
+data.fixed_versions[0].install_id: 45771
+data.fixed_versions[0].component_id: null
+data.fixed_versions[0].matched_version: 9.0.30
+data.fixed_versions[0].evidence.fixed: 9.0.31
+data.fixed_versions[0].evidence.product: Apache Tomcat
+data.fixed_versions[0].evidence.criteria: cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*
+data.fixed_versions[0].evidence.version_end_excluding: 9.0.31
+data.fixed_versions[0].evidence.version_start_including: 9.0.0
+data.fixed_versions[0].status: open
+data.count: 1
+
+### case:score_risk
+ok: true
+data.cve_id: CVE-2020-1938
+data.risk_score: 80.4
+data.priority: P1
+data.factors.cvss_base_score: 9.8
+data.factors.in_kev: true
+data.factors.epss: 0.9927
+data.factors.epss_percentile: 0.99937
+data.factors.public_exploits: 2
+data.factors.ssvc_exploitation: active
+data.factors.ssvc_automatable: yes
+data.factors.ssvc_technical_impact: total
+data.factors.affected_assets: 1
+data.factors.prod_assets: 1
+data.factors.internet_facing_prod_assets: 0
+data.factors.max_criticality: 3
+data.factors.in_prod: true
+data.context.cve_id: CVE-2020-1938
+data.context.affected_assets: 1
+data.context.prod_assets: 1
+data.context.internet_facing_prod_assets: 0
+data.context.max_criticality: 3
+data.context.in_prod: true
+data.context.products[0]: Apache Tomcat
+data.context.installed_versions[0]: 9.0.30
+data.context.fixed_versions[0]: 9.0.31
+data.context.business_services[0]: Legacy reporting
+data.context.owner_teams[0]: app-team
+data.context.match_methods[0]: auto:cpe
+data.context.example_assets[0]: prd-use1-app-legacy-01
+data.context.title: null
+data.context.description: When using the Apache JServ Protocol (AJP), care must be taken when trusting incoming connections to Apache Tomcat. Tomcat treats AJP connections as having higher trust than, for example, a similar HTTP connection. If such connections are available to an attacker, they can be exploited in ways that may be surprising. In Apache Tomcat 9.0.0.M1 to 9.0.0.30, 8.5.0 to 8.5.50 and 7.0.0 to 7.0.99, Tomcat shipped with an AJP Connector enabled by default that listened on all configured IP addresses. It was expected (and recommended in the security guide) that this Connector would be disabled if not required. This vulnerability report identified a mechanism that allowed: - returning arbitrary files from anywhere in the web application - processing any file in the web application as a JSP Further, if the web application allowed file upload and stored those files within the web application (or the attacker was able to control the content of the web application by some other means) then this, along with the ability to process a file as a JSP, made remote code execution possible. It is important to note that mitigation is only required if an AJP port is accessible to untrusted users. Users wishing to take a defence-in-depth approach and block the vector that permits returning arbitrary files and execution as JSP may upgrade to Apache Tomcat 9.0.31, 8.5.51 or 7.0.100 or later. A number of changes were made to the default AJP Connector configuration in 9.0.31 to harden the default configuration. It is likely that users upgrading to 9.0.31, 8.5.51 or 7.0.100 or later will need to make small changes to their configurations.
+data.context.base_score: 9.8
+data.context.severity: CRITICAL
+data.context.vector: CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H
+data.context.attack_vector: NETWORK
+data.context.in_kev: true
+data.context.kev_date_added: 2022-03-03
+data.context.kev_due_date: 2022-03-17
+data.context.known_ransomware_use: Unknown
+data.context.epss: 0.9927
+data.context.epss_percentile: 0.99937
+data.context.public_exploits: 2
+data.context.cwes[0]: NVD-CWE-Other
+data.context.ssvc_exploitation: active
+data.context.ssvc_automatable: yes
+data.context.ssvc_technical_impact: total
+data.context.risk_score: 80.4
+data.context.priority: P1
+
+### case:compute_due_date
+ok: true
+data.cve_id: CVE-2020-1938
+data.priority: P1
+data.sla_days: 7
+data.first_seen: 2026-11-18
+data.sla_due_date: 2026-11-25
+data.kev_due_date: 2022-03-17
+data.effective_due_date: 2022-03-17
+data.approved_due_date: null
+data.approval_status: null
+
+### case:find_exposures
+ok: true
+data.cve_id: CVE-2020-1938
+data.exposures[0].finding_id: 2070
+data.exposures[0].cve_id: CVE-2020-1938
+data.exposures[0].advisory_id: null
+data.exposures[0].asset_id: 92
+data.exposures[0].ci: CI-BD2F74E387
+data.exposures[0].asset_name: prd-use1-app-legacy-01
+data.exposures[0].environment: prod
+data.exposures[0].asset_type: vm
+data.exposures[0].product_code: legacy-reporting
+data.exposures[0].product: Legacy reporting
+data.exposures[0].install_id: 45771
+data.exposures[0].product_raw: Apache Tomcat
+data.exposures[0].vendor_raw: Apache Software Foundation
+data.exposures[0].version_raw: 9.0.30
+data.exposures[0].cpe23: cpe:2.3:a:apache:tomcat:9.0.30:*:*:*:*:*:*:*
+data.exposures[0].install_purl: pkg:generic/tomcat@9.0.30
+data.exposures[0].component_id: null
+data.exposures[0].component_name: null
+data.exposures[0].component_version: null
+data.exposures[0].component_purl: null
+data.exposures[0].match_method: auto:cpe
+data.exposures[0].match_confidence: 0.9
+data.exposures[0].matched_version: 9.0.30
+data.exposures[0].evidence.fixed: 9.0.31
+data.exposures[0].evidence.product: Apache Tomcat
+data.exposures[0].evidence.criteria: cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*
+data.exposures[0].evidence.version_end_excluding: 9.0.31
+data.exposures[0].evidence.version_start_including: 9.0.0
+data.exposures[0].status: open
+data.exposures[0].first_seen_at: 2026-11-18T17:15:07.454951+05:30
+data.exposures[0].last_seen_at: 2026-11-18T17:15:07.454951+05:30
+data.count: 1
+
+### case:get_cve_impact
+ok: true
+data.cve_id: CVE-2020-1938
+data.impact[0].cve_id: CVE-2020-1938
+data.impact[0].product: Legacy reporting
+data.impact[0].app_service: null
+data.impact[0].impact: patch required
+data.impact[0].assets: 1
+data.impact[0].prod_assets: 1
+data.impact[0].assets_to_patch: 1
+data.impact[0].min_depth: null
+data.impact[0].example_assets[0]: prd-use1-app-legacy-01
+data.impact[0].example_path: null
+data.summary[0].product: Legacy reporting
+data.summary[0].app_service: null
+data.summary[0].impact: patch required
+data.summary[0].assets: 1
+data.summary[0].min_depth: null
+data.count: 1
+
+### case:get_asset
+ok: true
+data.asset_id: 92
+data.ci_ref: CI-BD2F74E387
+data.name: prd-use1-app-legacy-01
+data.asset_type: vm
+data.environment: prod
+data.owner_team: app-team
+data.business_service: Legacy reporting
+data.business_criticality: 3
+data.internet_facing: false
+data.network_zone: app
+data.data_classification: internal
+data.compliance_scope[0]: SOC2
+data.compliance_scope[1]: ISO27001
+data.compensating_controls.isolated_vlan: true
+data.maintenance_window: Sun 02:00-04:00 UTC
+data.tags.os: el7
+data.tags.role: app-legacy
+data.tags.tier: app
+data.tags.cluster: prd-use1-app-legacy
+data.tags.generated: true
+data.tags.patch_hygiene: 12
+data.updated_at: 2026-11-18T17:13:04.406029+05:30
+data.os_name: CentOS Linux
+data.os_version: 7.9
+data.region: us-east-1
+data.ip_address: 10.10.0.2
+data.product_id: 7
+data.product_code: legacy-reporting
+data.product_name: Legacy reporting
+data.product_type: product
+data.product_description: Legacy reporting stack on CentOS 7, scheduled for retirement.
+data.product_owner_team: app-team
+data.product_business_criticality: 3
+data.customer_facing: false
+data.slo_availability: 99.0
+data.min_healthy_replicas: 1
+data.max_change_downtime: 4:00:00
+data.change_freeze: null
+data.product_data_classification: internal
+data.product_compliance_scope[0]: SOC2
+
+### case:get_asset_software
+ok: true
+data.ci: prd-use1-app-legacy-01
+data.asset_id: 92
+data.installed[0].install_id: 45771
+data.installed[0].asset_id: 92
+data.installed[0].vendor_raw: Apache Software Foundation
+data.installed[0].product_raw: Apache Tomcat
+data.installed[0].version_raw: 9.0.30
+data.installed[0].cpe23: cpe:2.3:a:apache:tomcat:9.0.30:*:*:*:*:*:*:*
+data.installed[0].purl: pkg:generic/tomcat@9.0.30
+data.installed[0].install_path: /opt/tomcat-9.0.30
+data.installed[0].source: synthetic:tarball
+data.installed[0].observed_at: 2026-11-18T17:13:04.406029+05:30
+
+### case:get_finding_history
+ok: true
+data.cve_id: CVE-2020-1938
+data.ci: prd-use1-app-legacy-01
+data.findings[0].finding_id: 2070
+data.findings[0].cve_id: CVE-2020-1938
+data.findings[0].status: open
+data.findings[0].first_seen_at: 2026-11-18T17:15:07.454951+05:30
+data.findings[0].last_seen_at: 2026-11-18T17:15:07.454951+05:30
+data.findings[0].match_method: auto:cpe
+data.findings[0].match_confidence: 0.9
+data.findings[0].evidence.fixed: 9.0.31
+data.findings[0].evidence.product: Apache Tomcat
+data.findings[0].evidence.criteria: cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*
+data.findings[0].evidence.version_end_excluding: 9.0.31
+data.findings[0].evidence.version_start_including: 9.0.0
+
+### case:get_dependencies
+ok: true
+data.ci: prd-use1-app-legacy-01
+data.asset_id: 92
+data.direction: upstream
+data.max_depth: 3
+data.dependencies[0].depth: 1
+data.dependencies[0].relationship_type: connects_to
+data.dependencies[0].path_ids[0]: 92
+data.dependencies[0].path_ids[1]: 130
+data.dependencies[0].path_rels[0]: connects_to
+data.dependencies[0].asset_id: 130
+data.dependencies[0].ci_ref: CI-CDD3E25B3C
+data.dependencies[0].name: prd-use1-mysql-legacy-01
+data.dependencies[0].asset_type: vm
+data.dependencies[0].environment: prod
+data.dependencies[0].product_code: legacy-reporting
+data.dependencies[1].depth: 1
+data.dependencies[1].relationship_type: connects_to
+data.dependencies[1].path_ids[0]: 92
+data.dependencies[1].path_ids[1]: 131
+data.dependencies[1].path_rels[0]: connects_to
+data.dependencies[1].asset_id: 131
+data.dependencies[1].ci_ref: CI-DA344DD068
+data.dependencies[1].name: prd-use1-mysql-legacy-02
+data.dependencies[1].asset_type: vm
+data.dependencies[1].environment: prod
+data.dependencies[1].product_code: legacy-reporting
+data.dependencies[2].depth: 1
+data.dependencies[2].relationship_type: connects_to
+data.dependencies[2].path_ids[0]: 92
+data.dependencies[2].path_ids[1]: 147
+data.dependencies[2].path_rels[0]: connects_to
+data.dependencies[2].asset_id: 147
+data.dependencies[2].ci_ref: CI-B5493EB8FA
+data.dependencies[2].name: prd-use1-pg-legacy-01
+data.dependencies[2].asset_type: vm
+data.dependencies[2].environment: prod
+data.dependencies[2].product_code: legacy-reporting
+data.dependencies[3].depth: 1
+data.dependencies[3].relationship_type: connects_to
+data.dependencies[3].path_ids[0]: 92
+data.dependencies[3].path_ids[1]: 148
+data.dependencies[3].path_rels[0]: connects_to
+data.dependencies[3].asset_id: 148
+data.dependencies[3].ci_ref: CI-FA12E4637D
+data.dependencies[3].name: prd-use1-pg-legacy-02
+data.dependencies[3].asset_type: vm
+data.dependencies[3].environment: prod
+data.dependencies[3].product_code: legacy-reporting
+data.count: 4
+
+### case:get_dependencies#2
+ok: true
+data.ci: prd-use1-app-legacy-01
+data.asset_id: 92
+data.direction: downstream
+data.max_depth: 3
+data.count: 0
+
+### case:get_product
+ok: true
+data.product.product_id: 7
+data.product.product_code: legacy-reporting
+data.product.name: Legacy reporting
+data.product.product_type: product
+data.product.description: Legacy reporting stack on CentOS 7, scheduled for retirement.
+data.product.owner_team: app-team
+data.product.business_criticality: 3
+data.product.customer_facing: false
+data.product.slo_availability: 99.0
+data.product.min_healthy_replicas: 1
+data.product.max_change_downtime: 4:00:00
+data.product.change_freeze: null
+data.product.data_classification: internal
+data.product.compliance_scope[0]: SOC2
+data.product.updated_at: 2026-11-18T17:13:04.406029+05:30
+data.summary.product_code: legacy-reporting
+data.summary.product: Legacy reporting
+data.summary.product_type: product
+data.summary.owner_team: app-team
+data.summary.business_criticality: 3
+data.summary.customer_facing: false
+data.summary.slo_availability: 99.0
+data.summary.min_healthy_replicas: 1
+data.summary.max_change_downtime: 4:00:00
+data.summary.change_freeze: null
+data.summary.owned_cis: 14
+data.summary.owned_images: 0
+data.summary.owned_prod_cis: 8
+data.summary.used_cis: 17
+data.summary.depends_on_products[0]: Core application
+data.summary.depends_on_products[1]: Customer portal
+data.summary.depends_on_products[2]: Edge / ingress
+data.summary.repositories: 0
+data.owned_cis[0].asset_id: 15
+data.owned_cis[0].ci_ref: CI-61984C9CD2
+data.owned_cis[0].name: dev-use1-mysql-legacy-01
+data.owned_cis[0].asset_type: vm
+data.owned_cis[0].environment: dev
+data.owned_cis[0].business_criticality: 1
+data.owned_cis[0].internet_facing: false
+data.owned_cis[1].asset_id: 23
+data.owned_cis[1].ci_ref: CI-E988E478FE
+data.owned_cis[1].name: dev-use1-pg-legacy-01
+data.owned_cis[1].asset_type: vm
+data.owned_cis[1].environment: dev
+data.owned_cis[1].business_criticality: 1
+data.owned_cis[1].internet_facing: false
+data.owned_cis[2].asset_id: 75
+data.owned_cis[2].ci_ref: CI-C867FA7A0D
+data.owned_cis[2].name: prd-euw1-pg-legacy-01
+data.owned_cis[2].asset_type: vm
+data.owned_cis[2].environment: prod
+data.owned_cis[2].business_criticality: 4
+data.owned_cis[2].internet_facing: false
+data.owned_cis[3].asset_id: 76
+data.owned_cis[3].ci_ref: CI-E341694AF6
+data.owned_cis[3].name: prd-euw1-pg-legacy-02
+data.owned_cis[3].asset_type: vm
+data.owned_cis[3].environment: prod
+data.owned_cis[3].business_criticality: 4
+data.owned_cis[3].internet_facing: false
+data.owned_cis[4].asset_id: 92
+data.owned_cis[4].ci_ref: CI-BD2F74E387
+data.owned_cis[4].name: prd-use1-app-legacy-01
+data.owned_cis[4].asset_type: vm
+data.owned_cis[4].environment: prod
+data.owned_cis[4].business_criticality: 3
+data.owned_cis[4].internet_facing: false
+data.owned_cis[5].asset_id: 130
+data.owned_cis[5].ci_ref: CI-CDD3E25B3C
+data.owned_cis[5].name: prd-use1-mysql-legacy-01
+data.owned_cis[5].asset_type: vm
+data.owned_cis[5].environment: prod
+data.owned_cis[5].business_criticality: 3
+data.owned_cis[5].internet_facing: false
+data.owned_cis[6].asset_id: 131
+data.owned_cis[6].ci_ref: CI-DA344DD068
+data.owned_cis[6].name: prd-use1-mysql-legacy-02
+data.owned_cis[6].asset_type: vm
+data.owned_cis[6].environment: prod
+data.owned_cis[6].business_criticality: 3
+data.owned_cis[6].internet_facing: false
+data.owned_cis[7].asset_id: 147
+data.owned_cis[7].ci_ref: CI-B5493EB8FA
+data.owned_cis[7].name: prd-use1-pg-legacy-01
+data.owned_cis[7].asset_type: vm
+data.owned_cis[7].environment: prod
+data.owned_cis[7].business_criticality: 4
+data.owned_cis[7].internet_facing: false
+data.owned_cis[8].asset_id: 148
+data.owned_cis[8].ci_ref: CI-FA12E4637D
+data.owned_cis[8].name: prd-use1-pg-legacy-02
+data.owned_cis[8].asset_type: vm
+data.owned_cis[8].environment: prod
+data.owned_cis[8].business_criticality: 4
+data.owned_cis[8].internet_facing: false
+data.owned_cis[9].asset_id: 251
+data.owned_cis[9].ci_ref: CI-4AC157301B
+data.owned_cis[9].name: prd-use1-web-php-legacy-01
+data.owned_cis[9].asset_type: vm
+data.owned_cis[9].environment: prod
+data.owned_cis[9].business_criticality: 3
+data.owned_cis[9].internet_facing: false
+data.owned_cis[10].asset_id: 178
+data.owned_cis[10].ci_ref: CI-2F705CDB60
+data.owned_cis[10].name: qa-use1-mysql-legacy-01
+data.owned_cis[10].asset_type: vm
+data.owned_cis[10].environment: qa
+data.owned_cis[10].business_criticality: 1
+data.owned_cis[10].internet_facing: false
+data.owned_cis[11].asset_id: 186
+data.owned_cis[11].ci_ref: CI-C4B8D788CB
+data.owned_cis[11].name: qa-use1-pg-legacy-01
+data.owned_cis[11].asset_type: vm
+data.owned_cis[11].environment: qa
+data.owned_cis[11].business_criticality: 1
+data.owned_cis[11].internet_facing: false
+data.owned_cis[12].asset_id: 207
+data.owned_cis[12].ci_ref: CI-5A9A4E2DB7
+data.owned_cis[12].name: stg-use1-mysql-legacy-01
+data.owned_cis[12].asset_type: vm
+data.owned_cis[12].environment: staging
+data.owned_cis[12].business_criticality: 2
+data.owned_cis[12].internet_facing: false
+data.owned_cis[13].asset_id: 215
+data.owned_cis[13].ci_ref: CI-D07A5B5C24
+data.owned_cis[13].name: stg-use1-pg-legacy-01
+data.owned_cis[13].asset_type: vm
+data.owned_cis[13].environment: staging
+data.owned_cis[13].business_criticality: 3
+data.owned_cis[13].internet_facing: false
+
+### case:next_maintenance_window
+ok: true
+data.ci: prd-use1-app-legacy-01
+data.maintenance_window: Sun 02:00-04:00 UTC
+data.next_window.start: 2026-11-29T02:00:00+00:00
+data.next_window.end: 2026-11-29T04:00:00+00:00
+data.next_window.raw: Sun 02:00-04:00 UTC
+data.product_code: legacy-reporting
+data.change_freeze: null
+
+### case:eol_status
+ok: true
+data.product: tomcat
+data.matched_product: tomcat
+data.version: 9.0.30
+data.matches[0].product: tomcat
+data.matches[0].cycle: 11.0
+data.matches[0].version: 11.0.29
+data.matches[0].release_date: 2024-10-03
+data.matches[0].eol_date: null
+data.matches[0].is_eol: false
+data.matches[1].product: tomcat
+data.matches[1].cycle: 10.1
+data.matches[1].version: 10.1.62
+data.matches[1].release_date: 2022-09-23
+data.matches[1].eol_date: null
+data.matches[1].is_eol: false
+data.matches[2].product: tomcat
+data.matches[2].cycle: 10.0
+data.matches[2].version: 10.0.27
+data.matches[2].release_date: 2020-12-03
+data.matches[2].eol_date: 2022-10-31
+data.matches[2].is_eol: true
+data.matches[3].product: tomcat
+data.matches[3].cycle: 9.0
+data.matches[3].version: 9.0.124
+data.matches[3].release_date: 2017-09-27
+data.matches[3].eol_date: 2027-03-31
+data.matches[3].is_eol: false
+data.matches[4].product: tomcat
+data.matches[4].cycle: 8.5
+data.matches[4].version: 8.5.100
+data.matches[4].release_date: 2016-03-17
+data.matches[4].eol_date: 2024-03-31
+data.matches[4].is_eol: true
+data.matches[5].product: tomcat
+data.matches[5].cycle: 8.0
+data.matches[5].version: 8.0.53
+data.matches[5].release_date: 2014-01-29
+data.matches[5].eol_date: 2018-06-30
+data.matches[5].is_eol: true
+data.matches[6].product: tomcat
+data.matches[6].cycle: 7
+data.matches[6].version: 7.0.109
+data.matches[6].release_date: 2010-06-13
+data.matches[6].eol_date: 2021-03-31
+data.matches[6].is_eol: true
+data.matches[7].product: tomcat
+data.matches[7].cycle: 6
+data.matches[7].version: 6.0.53
+data.matches[7].release_date: 2006-10-21
+data.matches[7].eol_date: 2016-12-31
+data.matches[7].is_eol: true
+data.matches[8].product: tomcat
+data.matches[8].cycle: 5
+data.matches[8].version: 5.5.36
+data.matches[8].release_date: 2003-09-06
+data.matches[8].eol_date: 2012-09-30
+data.matches[8].is_eol: true
+data.exact: false
+data.note: No exact version match; showing releases for product.
+
+
+===== remember =====
+
+
+===== answer =====
+
+
+----- answer: agent run 1 (answer:a7f81555-5aa5-4653-87a4-bc83b83d387f) -----
+
+
+----- answer: agent run 2 (answer:a7f81555-5aa5-4653-87a4-bc83b83d387f|1) -----
+
+
+----- answer: agent run 3 (answer:a7f81555-5aa5-4653-87a4-bc83b83d387f|2) -----
+
+
+===== state: next=['answer'] =====
+
+--- status ---
+running
+

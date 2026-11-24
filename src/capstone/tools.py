@@ -3,8 +3,8 @@
 Before a call, the hook checks the agent's permission. Write tools are never given to an
 agent; only the action step calls them, after approval. The one exception is the LangMem
 session memory tools: they write only to the session's own namespace in our store. After a
-call, the hook removes secrets, and logs the call. Call budgets use the built-in limit
-middleware."""
+call, the hook removes secrets, and logs the call. A tool that fails gives the model an error
+result, and the run goes on. Call budgets use the built-in limit middleware."""
 
 import json
 import time
@@ -19,6 +19,7 @@ from langchain.agents.middleware import (
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
+from langgraph.errors import GraphBubbleUp
 
 from capstone import guardrails
 from capstone.logs import get_logger
@@ -85,7 +86,20 @@ class ToolHooks(AgentMiddleware):
                 status="error",
             )
         started = time.monotonic()
-        result = await handler(request)
+        try:
+            result = await handler(request)
+        except GraphBubbleUp:
+            raise
+        except Exception as error:  # noqa: BLE001 - the model sees the error, the run goes on
+            log.warning(
+                "tool_failed", agent=self.agent, tool=call["name"], error=type(error).__name__
+            )
+            return ToolMessage(
+                json.dumps({"data": None, "error": f"{type(error).__name__}: {error}"}),
+                tool_call_id=call["id"],
+                name=call["name"],
+                status="error",
+            )
         if isinstance(result, ToolMessage) and isinstance(result.content, str):
             result.content = guardrails.scrub(result.content)
         log.info(

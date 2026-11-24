@@ -1,3 +1,4 @@
+import pytest
 from conftest import NO_OBJECTIONS, PLAN, result
 
 from capstone import evaluation
@@ -66,3 +67,15 @@ async def test_failed_runs_are_results_not_crashes(settings, scripted, local_too
         report = await evaluation.evaluate(engine, cases)
     assert report["runs"][0]["summary"]["errors"] == 1
     assert not evaluation.gate(report, 0.5)
+
+
+async def test_the_judge_tries_again_after_a_failed_model_call(scripted):
+    verdict = {"passes": True, "reason": "met"}
+    model = scripted(Verdict=[RuntimeError("429"), verdict]).default
+    agent = evaluation.judge_agent(model, retries=1, delay=0)
+    assert (await evaluation.judge(agent, "rubric", "request", "answer")).passes
+    assert model.seen == ["Verdict", "Verdict"]
+
+    failing = scripted(Verdict=[RuntimeError("429"), RuntimeError("429")]).default
+    with pytest.raises(RuntimeError):
+        await evaluation.judge(evaluation.judge_agent(failing, retries=1, delay=0), "r", "q", "a")

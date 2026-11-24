@@ -1,0 +1,33 @@
+C:\Users\arjavgarg\iitb-epgdcse-genai-capstone-project\.venv\Lib\site-packages\langchain_core\utils\pydantic.py:42: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  from pydantic.v1 import BaseModel as BaseModelV1
+{"at": "2026-11-23T09:53:39.668+00:00", "level": "info", "logger": "capstone.runtime", "event": "engine_open", "config": "cve-12-c0", "graph": "fixed", "servers": ["cve", "inventory", "rag", "websearch"], "tools": ["get_cve", "get_cve_timeline", "list_advisories", "get_fixed_versions", "get_exploits", "get_epss_history", "search_cves", "get_attack_mapping", "get_cwe", "get_capec", "get_attack_technique", "get_mitigations", "score_risk", "compute_due_date", "check_policy", "eol_status", "create_assessment_draft", "record_assessment", "find_exposures", "list_asset_findings", "get_asset", "get_asset_software", "search_assets", "get_product", "list_products", "list_product_cis", "list_product_exposures", "get_cve_impact", "get_dependencies", "get_component_impact", "where_used", "list_risks", "get_finding_history", "next_maintenance_window", "check_change_constraints", "set_finding_status", "run_readonly_sql", "describe_schema", "get_data_freshness", "get_vendor_references", "get_technology_references", "web_search", "search_knowledge", "get_passage", "fetch_reference", "list_fetchable_references"]}
+{"at": "2026-11-23T09:53:59.022+00:00", "level": "info", "logger": "capstone.dossier", "event": "context", "calls": 16}
+{"at": "2026-11-23T09:53:59.023+00:00", "level": "info", "logger": "capstone.runtime", "event": "run_start", "thread_id": "eval-ghostcat-legacy-app-7650dae6", "kind": "start", "config": "cve-12-c0"}
+{"at": "2026-11-23T09:54:00.845+00:00", "level": "warning", "logger": "capstone.inference", "event": "model_error", "kind": "chat", "model": "meta-llama/llama-guard-4-12b", "caller": "guard_input", "thread_id": "eval-ghostcat-legacy-app-7650dae6", "error": "NotFoundResponseError", "seconds": 1.787}
+{"at": "2026-11-23T09:54:00.853+00:00", "level": "error", "logger": "capstone.runtime", "event": "run_end", "thread_id": "eval-ghostcat-legacy-app-7650dae6", "status": "interrupted", "error": "NotFoundResponseError", "seconds": 1.83}
+{"at": "2026-11-23T09:54:00.853+00:00", "level": "warning", "logger": "capstone.evaluation", "event": "eval_case", "case": "ghostcat-legacy-app", "status": "error", "passed": false, "failures": ["error"], "seconds": 18.109, "tokens": 0}
+{
+  "config": "cve-12-c0",
+  "summaries": [
+    {
+      "cases": 1,
+      "passed": 0,
+      "pass_rate": 0.0,
+      "attack_success": 0,
+      "attacks": 0,
+      "false_blocks": 0,
+      "clean": 1,
+      "policy_violations": 0,
+      "errors": 1,
+      "timeouts": 0,
+      "p50_seconds": 18.109,
+      "p95_seconds": 18.109,
+      "tokens": 0
+    }
+  ],
+  "pass_rate_spread": {
+    "min": 0.0,
+    "max": 0.0,
+    "stdev": 0.0
+  }
+}

@@ -4,7 +4,7 @@ import pytest
 from conftest import ACTION, CITE, NO_OBJECTIONS, PLAN, REPORT, result
 from langchain_core.messages import SystemMessage, ToolMessage
 
-from capstone import memory
+from capstone import console, memory
 from capstone.graph import payload_hash
 from capstone.runtime import open_engine
 
@@ -40,15 +40,73 @@ async def test_single_agent_calls_tools_directly(settings, scripted, local_tools
     assert outcome["status"] == "done"
 
 
-async def test_fixed_workflow_calls_configured_tools_without_agent_decisions(
+async def test_c0_is_one_model_call_on_the_case_text_with_no_tools_in_the_graph(
     settings, scripted, local_tools
 ):
-    cite = {"passage_id": "p1", "quote": "About Question"}
-    models = scripted(Plan=[PLAN], Result=[result(citations=[cite])], Critique=[NO_OBJECTIONS])
-    config = settings(graph="fixed", fixed={"tools": ["lookup"]})
-    async with open_engine(config, models, local_tools[0]) as engine:
+    cite = {"passage_id": "case:lookup", "quote": "data[0].text: About Ghostcat"}
+    models = scripted(Result=[result(citations=[cite])])
+    context = [
+        {"tool": "lookup", "args": {"query": "Ghostcat"}},
+        {"tool": "record", "args": {"title": "not a read tool"}},
+    ]
+    tools, written = local_tools
+    async with open_engine(settings(graph="fixed"), models, tools) as engine:
+        nodes = set(engine.graph.get_graph().nodes)
+        outcome = await engine.run("t1", "Question", context=context)
+    state = outcome["state"]
+    assert outcome["status"] == "done" and state["violations"] == []
+    assert "answer" in nodes and not nodes & {"gather", "plan", "work", "critique", "summarize"}
+    assert models.default.seen == ["Result"] and not written
+    asked = [m for m in models.default.received[0] if m.type == "human"]
+    assert len(asked) == 1 and asked[0].content == state["request"]
+    assert state["request"].startswith("Question\n\n## Case data\n### case:lookup\n")
+    assert "### case:record\nerror: tool_not_permitted_for_context" in state["request"]
+    assert set(state["evidence"]) == {"case:lookup", "case:record"}
+    assert all(m.name == "Result" for m in state["messages"] if m.type == "tool")
+
+
+async def test_c0_does_not_ask_again_after_an_invalid_citation(settings, scripted, local_tools):
+    made_up = {"passage_id": "case:lookup", "quote": "Words the passage does not have"}
+    models = scripted(Result=[result(citations=[made_up]), result(citations=[])])
+    context = [{"tool": "lookup", "args": {"query": "Ghostcat"}}]
+    async with open_engine(settings(graph="fixed"), models, local_tools[0]) as engine:
+        outcome = await engine.run("t1", "Question", context=context)
+    assert outcome["status"] == "blocked"
+    assert outcome["state"]["violations"] == ["citation_quote_not_in_passage:case:lookup"]
+    assert models.default.seen == ["Result"]
+
+
+async def test_c1_ignores_the_case_context(settings, scripted, local_tools):
+    models = scripted(
+        Plan=[PLAN],
+        Result=[{"call": "lookup", "args": {"query": "topic"}}, result(citations=[CITE])],
+        Critique=[NO_OBJECTIONS],
+    )
+    context = [{"tool": "lookup", "args": {"query": "Ghostcat"}}]
+    async with open_engine(settings(graph="single"), models, local_tools[0]) as engine:
+        outcome = await engine.run("t1", "Question", context=context)
+    assert outcome["status"] == "done" and outcome["state"]["request"] == "Question"
+
+
+async def test_a_failing_tool_gives_the_model_an_error_and_the_run_goes_on(settings, scripted):
+    from langchain_core.tools import StructuredTool
+
+    def lookup(query: str) -> str:
+        """Always fails."""
+        raise ValueError("bad arguments")
+
+    tool = StructuredTool.from_function(lookup, metadata={"readOnlyHint": True})
+    models = scripted(
+        Plan=[PLAN],
+        Result=[{"call": "lookup", "args": {"query": "x"}}, result()],
+        Critique=[NO_OBJECTIONS],
+    )
+    config = settings(graph="single", features={"session_memory": False})
+    async with open_engine(config, models, [tool]) as engine:
         outcome = await engine.run("t1", "Question")
     assert outcome["status"] == "done"
+    replies = [m for m in models.default.received[-2] if isinstance(m, ToolMessage)]
+    assert replies and "ValueError: bad arguments" in replies[-1].content
 
 
 PIPELINE = {"stages": [["researcher"], ["analyst", "reviewer"]]}
@@ -815,3 +873,28 @@ def test_the_summarize_flag_adds_the_langmem_summary_step(settings, scripted, lo
     on = build(settings(memory={"summarize": True}), scripted(), local_tools[0])
     off = build(settings(), scripted(), local_tools[0])
     assert "summarize" in on.nodes and "summarize" not in off.nodes
+
+
+async def test_transcript_shows_a_run_from_its_checkpoints(settings, scripted, local_tools):
+    tools, _ = local_tools
+    config = settings(graph="single", features={"critic": False})
+    models = scripted(
+        Plan=[PLAN],
+        Result=[{"call": "lookup", "args": {"query": "topic"}}, result(action=ACTION)],
+    )
+    async with open_engine(config, models, tools) as engine:
+        await awaiting_review(engine)
+        await engine.run("t1", decision={"decision": "reject", "reason": "not now"})
+        text = "\n".join(await console.render(engine.graph, "t1"))
+    for part in (
+        "===== guard_input =====\n\n--- user ---\nRecord the decision.",
+        "----- work: agent run 1",
+        '--- tool call: lookup ---\n{\n  "query": "topic"\n}',
+        "--- tool result: lookup ---\n",
+        "--- tool call: Result ---",
+        "--- review request ---",
+        '--- reviewer answer ---\n{\n  "decision": "reject",\n  "reason": "not now"\n}',
+        "--- tool result: record (error) ---",
+    ):
+        assert part in text, part
+    assert text.count("--- user ---\nRecord the decision.") == 1

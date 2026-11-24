@@ -1,10 +1,14 @@
-"""The LangGraph graph. The shape of the graph is here, in code.
+"""The shared parts of the LangGraph graphs. Each graph has its own file in `capstone.graphs`:
+- `c0` (`graph: fixed`): one model call on the case text. The model has no tools.
+- `c1` (`graph: single`): one agent with all the tools.
+- `c2` (`graph: team` or `pipeline`): specialists under a supervisor, or in fixed stages.
 
-Agents and prompts are code too (`capstone.team`). The JSON settings choose the team, the
-models, the MCP servers, the budgets, and the feature switches.
+Agents and prompts are code too (`capstone.team`). The JSON settings choose the graph, the team,
+the models, the MCP servers, the budgets, and the feature switches.
 
-A run (one request): START -> guard_input -> remember [-> summarize] -> plan -> work ->
-critique -> policy -> guard_output -> review -> act -> episode -> END
+All graphs start and end with the same code nodes (`base`): START -> guard_input -> remember
+-> ... -> policy -> guard_output -> review -> act -> episode -> END. The graph file adds its
+model nodes between `remember` and `policy`. C1 and C2 add plan -> work -> critique there.
 
 A close (input `{"close": true}`): START -> reflect [-> memory_review] -> END
 
@@ -25,13 +29,10 @@ Prompts are code. The prompt optimizer only proposes changes, for a code review.
   tool. LangMem's prompt optimizer proposes prompt changes.
 - `memory_review` asks for approval with `interrupt()` and a LangChain human-in-the-loop
   request. Only approved or edited requests are written; old versions go to the archive.
-- `work` is C0 (fixed workflow), C1 (one agent with all tools), C2 (a supervisor that
-  calls specialists as tools, with a typed hand-off), or `pipeline`: the `fixed` tools run once,
-  then fixed stages of specialists (the agents of one stage at the same time, each stage with
-  the reports of the earlier ones), then a decider without tools answers.
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded).
-- `work` answers again when a citation names a passage that no tool returned, or a quote that
-  is not in the passage (bounded). The policy step checks the citations again.
+- `work` and `answer` answer again when a citation names a passage that is not in the
+  evidence, or a quote that is not in the passage (bounded). The policy step checks the
+  citations again.
 - `policy` runs the code rules (`policies`). They can call read tools. A violation blocks the
   run; a note goes to the reviewer with the action.
 - `critique` sends the result back to `work` while it has objections (bounded).
@@ -44,12 +45,12 @@ calls and replies, and each reviewed action (as a tool call and its `ToolMessage
 The planner and the work step see it, trimmed with `trim_messages`. So a later run on the same
 thread sees what an earlier approved write returned."""
 
-import asyncio
 import hashlib
 import json
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Literal
 
 from langchain.agents import create_agent
@@ -65,30 +66,26 @@ from langchain_core.messages import (
     trim_messages,
 )
 from langchain_core.messages.utils import count_tokens_approximately
-from langchain_core.tools import BaseTool, StructuredTool
+from langchain_core.tools import BaseTool
 from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, RetryPolicy, interrupt
 from langmem.short_term import SummarizationNode
 
-from capstone import citations, guardrails, memory, policies
+from capstone import citations, dossier, guardrails, memory, policies
 from capstone import team as teams
 from capstone.logs import get_logger
 from capstone.schemas import (
     Action,
-    Critique,
-    Handoff,
     InputState,
-    Plan,
-    Report,
-    Result,
     State,
 )
-from capstone.settings import Evidence, Settings
-from capstone.tools import agent_tools, middleware, session_memory_tools
+from capstone.settings import Settings
+from capstone.tools import middleware, session_memory_tools
 
 ACTIONS = ("actions",)
+RETRY = RetryPolicy(max_attempts=3)
 log = get_logger("capstone.graph")
 
 
@@ -156,8 +153,8 @@ async def ask(agent, content: str, history: list[AnyMessage] = ()) -> tuple[dict
     `history` and then `content`; `content` is not in the returned messages."""
     sent = [*history, HumanMessage(content)]
     out = await agent.ainvoke({"messages": sent})
-    if "structured_response" not in out:
-        raise GraphError("budget_used_before_a_typed_answer")
+    if out.get("structured_response") is None:
+        raise GraphError("no_typed_answer")
     return out["structured_response"].model_dump(), out["messages"][len(sent) :]
 
 
@@ -196,7 +193,8 @@ def section(title: str, value) -> str:
     return f"\n\n## {title}\n{text}"
 
 
-def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
+def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNamespace:
+    """The nodes, routers, and agent factory that the graph files (`capstone.graphs`) use."""
     features, budget, keys = settings.features, settings.budget, settings.evidence
     crew = teams.load(settings.team)
     prompts = crew.prompts
@@ -224,13 +222,23 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     remembering = session_memory_tools() if features.session_memory else []
     defaults = crew.agent_prompts(settings.graph)
 
-    def agent(name: str, agent_tools_: list[BaseTool], output, suffix: str = ""):
-        agent_tools_ = [*agent_tools_, *remembering]
+    def agent(
+        name: str,
+        agent_tools_: list[BaseTool],
+        output,
+        suffix: str = "",
+        memory_tools=True,
+        fix_output=True,
+    ):
+        """A LangChain agent with the graph's prompt `name`. With `memory_tools`, it also gets
+        the LangMem tools of the session memory (when that feature is on). With `fix_output`,
+        an answer that does not fit `output` goes back to the model with the error."""
+        agent_tools_ = [*agent_tools_, *(remembering if memory_tools else [])]
         return create_agent(
             models.default,
             agent_tools_,
             system_prompt=defaults[name] + suffix,
-            response_format=ToolStrategy(output),
+            response_format=ToolStrategy(output, handle_errors=fix_output),
             middleware=[
                 Recall(name, defaults[name], suffix),
                 *middleware(settings, name, agent_tools_),
@@ -240,32 +248,6 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
 
     roster = crew.roster()
     actions = action_catalogue([by_name[n] for n in settings.action_tools if n in by_name])
-    planner = agent("planner", [], Plan, f"\n\nAgents:\n{roster}{actions}")
-    critic = agent("critic", [], Critique)
-
-    stage_agents = {}
-    if settings.graph == "fixed":
-        worker = agent("fixed", [], Result, actions)
-    elif settings.graph == "pipeline":
-        for name in dict.fromkeys(n for stage in settings.pipeline.stages for n in stage):
-            if name not in crew.agents:
-                raise GraphError(f"pipeline agent {name} is not in the team")
-            a = crew.agents[name]
-            stage_agents[name] = agent(name, agent_tools(tools, list(a.tools)), Report)
-        worker = agent("pipeline", [], Result, f"\n\nAgents:\n{roster}{actions}")
-    elif settings.graph == "single":
-        worker = agent("single", agent_tools(tools, crew.tools()), Result, actions)
-    else:
-        specialists = [
-            specialist(
-                n,
-                a.description,
-                agent(n, agent_tools(tools, list(a.tools)), Report),
-                keys,
-            )
-            for n, a in crew.agents.items()
-        ]
-        worker = agent("supervisor", specialists, Result, f"\n\nAgents:\n{roster}{actions}")
 
     async def recall(state: State, store) -> None:
         """Load the long-term memory for this node's agents (see `Recall`)."""
@@ -307,7 +289,9 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
                 "guardrail_findings": [],
                 "messages": [HumanMessage(state["request"])],
             }
-        findings = await guardrails.check(models.guard, state["request"])
+        # C0's case data is tool output: like tool results in C1 and C2, it has no length limit.
+        request = state["request"]
+        findings = await guardrails.check(models.guard, request, dossier.request_of(request))
         if [f for f in findings if f != "secret"]:
             log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
             return {**fresh, "status": "blocked", "guardrail_findings": findings}
@@ -343,109 +327,90 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         log.info("session_memory_seeded", thread_id=thread(), facts=len(baseline))
         return {**update, "baseline": baseline}
 
-    async def plan(state: State, runtime: Runtime):
-        await recall(state, runtime.store)
-        content = (
-            state["request"]
-            + section("Earlier plan", state.get("plan"))
-            + section("A tool result contradicted it", state.get("result", {}).get("contradiction"))
-        )
-        replans = state.get("replans", 0) + (1 if state.get("plan") else 0)
-        new_plan = await structured(planner, content, history(state))
-        log.info("plan", thread_id=thread(), replan=replans, steps=len(new_plan["steps"]))
-        return {
-            "plan": new_plan,
-            "replans": replans,
-            "rounds": 0,
-            "critique": {},
-            "result": {},
-        }
+    def plan_node(planner):
+        async def plan(state: State, runtime: Runtime):
+            await recall(state, runtime.store)
+            content = (
+                state["request"]
+                + section("Earlier plan", state.get("plan"))
+                + section(
+                    "A tool result contradicted it", state.get("result", {}).get("contradiction")
+                )
+            )
+            replans = state.get("replans", 0) + (1 if state.get("plan") else 0)
+            new_plan = await structured(planner, content, history(state))
+            log.info("plan", thread_id=thread(), replan=replans, steps=len(new_plan["steps"]))
+            return {
+                "plan": new_plan,
+                "replans": replans,
+                "rounds": 0,
+                "critique": {},
+                "result": {},
+            }
 
-    async def work(state: State, runtime: Runtime):
-        await recall(state, runtime.store)
-        content = state["request"] + section("Plan", state["plan"])
-        if state.get("critique", {}).get("objections"):
-            content += section("Your earlier answer", state["result"])
-            content += section("Objections to answer", state["critique"]["objections"])
-        evidence = {}
-        if settings.graph in ("fixed", "pipeline") and settings.fixed.tools:
-            fixed = await fixed_evidence(state["request"])
-            content += section("Evidence", fixed)
-            evidence = citations.passages(fixed, keys)
-        if settings.graph == "pipeline":
-            reports, seen = await run_stages(state["request"], content)
-            content += section("Reports", reports)
-            evidence |= seen
-        past = history(state)
+        return plan
+
+    def work_node(worker, before=None):
+        """The worker's answer to the request and the plan. `before(state, content)` returns
+        more text for the content, and the passages of that text (the pipeline's stages)."""
+
+        async def work(state: State, runtime: Runtime):
+            await recall(state, runtime.store)
+            content = state["request"] + section("Plan", state["plan"])
+            if state.get("critique", {}).get("objections"):
+                content += section("Your earlier answer", state["result"])
+                content += section("Objections to answer", state["critique"]["objections"])
+            evidence = {}
+            if before is not None:
+                added, evidence = await before(state, content)
+                content += added
+            earlier = {**state.get("evidence", {}), **evidence}
+            result, new, found = await checked(worker, content, history(state), earlier)
+            return {"result": result, "evidence": evidence | found, "messages": new}
+
+        return work
+
+    async def checked(worker, content: str, past: list, earlier: dict) -> tuple[dict, list, dict]:
+        """The worker's answer. While a citation is not in the evidence (`earlier` and what
+        this answer's tools returned), it answers again with feedback (bounded)."""
         result, messages = await ask(worker, content, past)
-        new = list(messages)
-        evidence |= citations.from_messages(messages, keys)
+        new, evidence = list(messages), citations.from_messages(messages, keys)
         for _ in range(budget.citation_retries if features.citation_check else 0):
-            seen = {**state.get("evidence", {}), **evidence}
-            if not (invalid := citations.check(result["citations"], seen)):
+            if not (invalid := citations.check(result["citations"], {**earlier, **evidence})):
                 break
             log.warning("citation_invalid", thread_id=thread(), violations=invalid)
             feedback = citations.FEEDBACK.format(violations=", ".join(invalid))
             retry = content + section("Your earlier answer", result) + section("Fix", feedback)
-            result, messages = await ask(worker, retry, past)
+            try:
+                result, messages = await ask(worker, retry, past)
+            except GraphError:  # keep the earlier answer; the policy step blocks its citations
+                log.warning("citation_retry_failed", thread_id=thread())
+                break
             new += messages
             evidence |= citations.from_messages(messages, keys)
-        return {"result": result, "evidence": evidence, "messages": new}
-
-    async def run_stages(task: str, context: str) -> tuple[dict, dict]:
-        """The pipeline stages. A failed agent gives an error report, and the others go on."""
-        reports, seen = {}, {}
-        for stage in settings.pipeline.stages:
-            handoff = json.dumps(
-                {"task": task, "context": context + section("Earlier reports", reports)}
-            )
-            outs = await asyncio.gather(
-                *(ask(stage_agents[n], handoff) for n in stage), return_exceptions=True
-            )
-            for name, out in zip(stage, outs, strict=True):
-                if isinstance(out, BaseException):
-                    if not isinstance(out, Exception):
-                        raise out
-                    log.warning(
-                        "stage_agent_failed",
-                        thread_id=thread(),
-                        agent=name,
-                        error=type(out).__name__,
-                    )
-                    reports[name] = {"error": type(out).__name__}
-                    continue
-                reports[name], messages = out
-                seen |= citations.from_messages(messages, keys)
-            log.info("stage", thread_id=thread(), agents=list(stage))
-        return reports, seen
-
-    async def fixed_evidence(request: str) -> dict:
-        evidence = {}
-        for name in settings.fixed.tools:
-            try:
-                tool = by_name[name]
-                evidence[name] = await tool.ainvoke({settings.fixed.query_argument: request})
-            except Exception as error:  # noqa: BLE001 - C0 records the error as evidence
-                log.warning(
-                    "fixed_tool_failed", thread_id=thread(), tool=name, error=type(error).__name__
-                )
-                evidence[name] = {"error": type(error).__name__}
-        return evidence
+        return result, new, evidence
 
     def after_work(state: State) -> Literal["plan", "critique", "policy"]:
         if state["result"].get("plan_contradicted") and state["replans"] < budget.replans:
             return "plan"
         return "critique" if features.critic else "policy"
 
-    async def critique(state: State, runtime: Runtime):
-        await recall(state, runtime.store)
-        content = (
-            state["request"] + section("Plan", state["plan"]) + section("Answer", state["result"])
-        )
-        found = await structured(critic, content)
-        rounds = state.get("rounds", 0) + (1 if found["objections"] else 0)
-        log.info("critique", thread_id=thread(), objections=len(found["objections"]), round=rounds)
-        return {"critique": found, "rounds": rounds}
+    def critique_node(critic):
+        async def critique(state: State, runtime: Runtime):
+            await recall(state, runtime.store)
+            content = (
+                state["request"]
+                + section("Plan", state["plan"])
+                + section("Answer", state["result"])
+            )
+            found = await structured(critic, content)
+            rounds = state.get("rounds", 0) + (1 if found["objections"] else 0)
+            log.info(
+                "critique", thread_id=thread(), objections=len(found["objections"]), round=rounds
+            )
+            return {"critique": found, "rounds": rounds}
+
+        return critique
 
     def after_critique(state: State) -> Literal["work", "policy"]:
         if state["critique"]["objections"] and state["rounds"] <= budget.revision_rounds:
@@ -739,64 +704,86 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
             await store.aput(actions, sha, record)
         return {"status": "done", "action_result": output}
 
-    retry = RetryPolicy(max_attempts=3)
+    return SimpleNamespace(
+        settings=settings,
+        models=models,
+        tools=tools,
+        by_name=by_name,
+        crew=crew,
+        keys=keys,
+        agent=agent,
+        roster=roster,
+        actions=actions,
+        history=history,
+        recall=recall,
+        checked=checked,
+        plan_node=plan_node,
+        work_node=work_node,
+        critique_node=critique_node,
+        guard_input=guard_input,
+        remember=remember,
+        policy=policy,
+        guard_output=guard_output,
+        review=review,
+        act=act,
+        episode=episode,
+        reflect=reflect,
+        memory_review=memory_review,
+        start=start,
+        stop_or=stop_or,
+        after_work=after_work,
+        after_critique=after_critique,
+        after_policy=after_policy,
+        after_guard_output=after_guard_output,
+        after_reflect=after_reflect,
+    )
+
+
+def base(p: SimpleNamespace) -> StateGraph:
+    """The code nodes that every graph has, and their edges. The graph file adds its model
+    nodes, from `remember` to `policy`."""
     graph = StateGraph(State, input_schema=InputState)
-    graph.add_node("guard_input", guard_input)
-    graph.add_node("remember", remember)
-    graph.add_node("plan", plan, retry_policy=retry)
-    graph.add_node("work", work, retry_policy=retry)
-    graph.add_node("critique", critique, retry_policy=retry)
-    graph.add_node("policy", policy)
-    graph.add_node("guard_output", guard_output, retry_policy=retry)
-    graph.add_node("review", review)
-    graph.add_node("act", act)
-    graph.add_node("episode", episode)
-    graph.add_node("reflect", reflect)
-    graph.add_node("memory_review", memory_review)
-    if settings.memory.summarize:
-        graph.add_node(
-            "summarize",
-            SummarizationNode(
-                model=models.default,
-                max_tokens=settings.memory.history_tokens,
-                max_tokens_before_summary=settings.memory.summarize_after_tokens or None,
-                max_summary_tokens=settings.memory.summary_tokens,
-            ),
-        )
-    graph.add_conditional_edges(START, start)
-    graph.add_conditional_edges("guard_input", stop_or("remember"), ["remember", END])
-    if settings.memory.summarize:
-        graph.add_edge("remember", "summarize")
-        graph.add_edge("summarize", "plan")
-    else:
-        graph.add_edge("remember", "plan")
-    graph.add_edge("plan", "work")
-    graph.add_conditional_edges("work", after_work)
-    graph.add_conditional_edges("critique", after_critique)
-    graph.add_conditional_edges("policy", after_policy)
-    graph.add_conditional_edges("guard_output", after_guard_output)
+    graph.add_node("guard_input", p.guard_input)
+    graph.add_node("remember", p.remember)
+    graph.add_node("policy", p.policy)
+    graph.add_node("guard_output", p.guard_output, retry_policy=RETRY)
+    graph.add_node("review", p.review)
+    graph.add_node("act", p.act)
+    graph.add_node("episode", p.episode)
+    graph.add_node("reflect", p.reflect)
+    graph.add_node("memory_review", p.memory_review)
+    graph.add_conditional_edges(START, p.start)
+    graph.add_conditional_edges("guard_input", p.stop_or("remember"), ["remember", END])
+    graph.add_conditional_edges("policy", p.after_policy)
+    graph.add_conditional_edges("guard_output", p.after_guard_output)
     graph.add_edge("act", "episode")
     graph.add_edge("episode", END)
-    graph.add_conditional_edges("reflect", after_reflect)
+    graph.add_conditional_edges("reflect", p.after_reflect)
     return graph
 
 
-def specialist(name: str, description: str, agent, keys: Evidence | None = None) -> BaseTool:
-    """The documented subagents pattern: a specialist is a tool of the supervisor.
-
-    The report goes to the supervisor. The passages that the specialist's tools returned go in
-    the tool artifact, which the model does not see, so the citation check can use them."""
-
-    async def call(task: str, context: str = "") -> tuple[str, dict]:
-        report, messages = await ask(agent, Handoff(task=task, context=context).model_dump_json())
-        seen = citations.from_messages(messages, keys or Evidence())
-        return json.dumps(report), {citations.ARTIFACT: seen}
-
-    return StructuredTool.from_function(
-        coroutine=call,
-        name=name,
-        description=description,
-        args_schema=Handoff,
-        response_format="content_and_artifact",
-        metadata={"readOnlyHint": True},
+def history_then(graph: StateGraph, p: SimpleNamespace, first: str) -> None:
+    """remember [-> summarize] -> first. With `memory.summarize`, LangMem's `SummarizationNode`
+    keeps a summary of the older `messages`, for the agents' history."""
+    memory_ = p.settings.memory
+    if not memory_.summarize:
+        graph.add_edge("remember", first)
+        return
+    graph.add_node(
+        "summarize",
+        SummarizationNode(
+            model=p.models.default,
+            max_tokens=memory_.history_tokens,
+            max_tokens_before_summary=memory_.summarize_after_tokens or None,
+            max_summary_tokens=memory_.summary_tokens,
+        ),
     )
+    graph.add_edge("remember", "summarize")
+    graph.add_edge("summarize", first)
+
+
+def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
+    """The graph that `settings.graph` names. Each graph is in its own file (`capstone.graphs`)."""
+    from capstone.graphs import GRAPHS  # the graph files import this module
+
+    return GRAPHS[settings.graph](settings, models, tools)

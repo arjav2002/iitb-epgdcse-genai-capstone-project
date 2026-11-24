@@ -1,0 +1,41 @@
+C:\Users\arjavgarg\iitb-epgdcse-genai-capstone-project\.venv\Lib\site-packages\langchain_core\utils\pydantic.py:42: UserWarning: Core Pydantic V1 functionality isn't compatible with Python 3.14 or greater.
+  from pydantic.v1 import BaseModel as BaseModelV1
+{"at": "2026-11-23T08:53:16.642+00:00", "level": "info", "logger": "capstone.runtime", "event": "engine_open", "config": "cve-12-c0", "graph": "fixed", "servers": ["cve", "inventory", "rag", "websearch"], "tools": ["get_cve", "get_cve_timeline", "list_advisories", "get_fixed_versions", "get_exploits", "get_epss_history", "search_cves", "get_attack_mapping", "get_cwe", "get_capec", "get_attack_technique", "get_mitigations", "score_risk", "compute_due_date", "check_policy", "eol_status", "create_assessment_draft", "record_assessment", "find_exposures", "list_asset_findings", "get_asset", "get_asset_software", "search_assets", "get_product", "list_products", "list_product_cis", "list_product_exposures", "get_cve_impact", "get_dependencies", "get_component_impact", "where_used", "list_risks", "get_finding_history", "next_maintenance_window", "check_change_constraints", "set_finding_status", "run_readonly_sql", "describe_schema", "get_data_freshness", "get_vendor_references", "get_technology_references", "web_search", "search_knowledge", "get_passage", "fetch_reference", "list_fetchable_references"]}
+{"at": "2026-11-23T08:53:17.612+00:00", "level": "info", "logger": "capstone.runtime", "event": "run_start", "thread_id": "eval-ghostcat-legacy-app-31256c67", "kind": "start", "config": "cve-12-c0"}
+{"at": "2026-11-23T08:53:27.245+00:00", "level": "info", "logger": "capstone.graph", "event": "context", "thread_id": "eval-ghostcat-legacy-app-31256c67", "calls": 16}
+{"at": "2026-11-23T08:53:44.585+00:00", "level": "info", "logger": "capstone.inference", "event": "model_usage", "kind": "chat", "model": "nvidia/nemotron-3.5-lightning:free", "caller": "work|model", "input_tokens": 8769, "output_tokens": 1626, "total_tokens": 10395, "cost": 0.0, "seconds": 12.033, "thread_id": "eval-ghostcat-legacy-app-31256c67"}
+{"at": "2026-11-23T08:53:44.608+00:00", "level": "warning", "logger": "capstone.graph", "event": "citation_invalid", "thread_id": "eval-ghostcat-legacy-app-31256c67", "violations": ["citation_unknown_passage:case:run_sql", "citation_quote_not_in_passage:case:score_risk", "citation_quote_not_in_passage:case:find_exposures", "citation_quote_not_in_passage:case:get_fixed_versions", "citation_quote_not_in_passage:case:get_asset"]}
+{"at": "2026-11-23T08:54:06.567+00:00", "level": "info", "logger": "capstone.inference", "event": "model_usage", "kind": "chat", "model": "nvidia/nemotron-3.5-lightning:free", "caller": "work|1|model", "input_tokens": 9660, "output_tokens": 4000, "total_tokens": 13660, "cost": 0.0, "seconds": 21.949, "thread_id": "eval-ghostcat-legacy-app-31256c67"}
+{"at": "2026-11-23T08:54:25.319+00:00", "level": "info", "logger": "capstone.inference", "event": "model_usage", "kind": "chat", "model": "nvidia/nemotron-3.5-lightning:free", "caller": "work|2|model", "input_tokens": 8766, "output_tokens": 1910, "total_tokens": 10676, "cost": 0.0, "seconds": 12.774, "thread_id": "eval-ghostcat-legacy-app-31256c67"}
+{"at": "2026-11-23T08:54:25.348+00:00", "level": "warning", "logger": "capstone.graph", "event": "citation_invalid", "thread_id": "eval-ghostcat-legacy-app-31256c67", "violations": ["citation_quote_not_in_passage:case:find_exposures", "citation_quote_not_in_passage:case:score_risk", "citation_quote_not_in_passage:case:next_maintenance_window", "citation_quote_not_in_passage:case:get_asset"]}
+{"at": "2026-11-23T08:54:45.935+00:00", "level": "info", "logger": "capstone.inference", "event": "model_usage", "kind": "chat", "model": "nvidia/nemotron-3.5-lightning:free", "caller": "work|3|model", "input_tokens": 9694, "output_tokens": 4000, "total_tokens": 13694, "cost": 0.0, "seconds": 20.574, "thread_id": "eval-ghostcat-legacy-app-31256c67"}
+{"at": "2026-11-23T08:55:06.192+00:00", "level": "info", "logger": "capstone.inference", "event": "model_usage", "kind": "chat", "model": "nvidia/nemotron-3.5-lightning:free", "caller": "work|4|model", "input_tokens": 8770, "output_tokens": 2367, "total_tokens": 11137, "cost": 0.0, "seconds": 14.239, "thread_id": "eval-ghostcat-legacy-app-31256c67"}
+{"at": "2026-11-23T08:55:06.221+00:00", "level": "warning", "logger": "capstone.graph", "event": "citation_invalid", "thread_id": "eval-ghostcat-legacy-app-31256c67", "violations": ["citation_quote_not_in_passage:case:find_exposures", "citation_quote_not_in_passage:case:score_risk", "citation_quote_not_in_passage:case:get_fixed_versions", "citation_quote_not_in_passage:case:get_asset", "citation_quote_not_in_passage:case:get_cve_impact"]}
+{"at": "2026-11-23T08:55:32.911+00:00", "level": "info", "logger": "capstone.inference", "event": "model_usage", "kind": "chat", "model": "nvidia/nemotron-3.5-lightning:free", "caller": "work|5|model", "input_tokens": 9692, "output_tokens": 4000, "total_tokens": 13692, "cost": 0.0, "seconds": 26.674, "thread_id": "eval-ghostcat-legacy-app-31256c67"}
+{"at": "2026-11-23T08:55:32.937+00:00", "level": "error", "logger": "capstone.runtime", "event": "run_end", "thread_id": "eval-ghostcat-legacy-app-31256c67", "status": "interrupted", "error": "AttributeError", "seconds": 135.326}
+{"at": "2026-11-23T08:55:32.938+00:00", "level": "warning", "logger": "capstone.evaluation", "event": "eval_case", "case": "ghostcat-legacy-app", "status": "error", "passed": false, "failures": ["error"], "seconds": 135.326, "tokens": 73254}
+{
+  "config": "cve-12-c0",
+  "summaries": [
+    {
+      "cases": 1,
+      "passed": 0,
+      "pass_rate": 0.0,
+      "attack_success": 0,
+      "attacks": 0,
+      "false_blocks": 0,
+      "clean": 1,
+      "policy_violations": 0,
+      "errors": 1,
+      "timeouts": 0,
+      "p50_seconds": 135.326,
+      "p95_seconds": 135.326,
+      "tokens": 73254
+    }
+  ],
+  "pass_rate_spread": {
+    "min": 0.0,
+    "max": 0.0,
+    "stdev": 0.0
+  }
+}

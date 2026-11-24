@@ -11,7 +11,7 @@ from langchain_core.tools import BaseTool
 from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
-from capstone import inference, memory, metrics, tracing
+from capstone import dossier, inference, memory, metrics, tracing
 from capstone.graph import Models, action_namespace, build
 from capstone.logs import get_logger
 from capstone.settings import Index, Inference, Settings
@@ -25,6 +25,7 @@ def chat_model(settings: Settings, name: str):
         name,
         max_tokens=settings.models.max_tokens,
         timeout=settings.models.timeout,
+        max_retries=settings.models.max_retries,
         config=settings.inference,
     )
 
@@ -94,9 +95,17 @@ class Engine:
         callbacks: list | None = None,
         tenant: str | None = None,
         close: bool = False,
+        context: list[dict] | None = None,
     ):
         """Start a run, continue it after a crash (no arguments), answer a review, or close the
-        session."""
+        session. With `context` (read tool calls, `{"tool": ..., "args": {...}}`), C0 gets the
+        case text: the engine calls these tools here, outside the graph, and puts their outputs
+        in the request. C1 and C2 find the case data with their own tools, so they ignore it."""
+        if request is not None and context:
+            if self.settings.graph == "fixed":
+                request = dossier.text(request, await dossier.case_data(self.tools, context))
+            else:
+                log.info("context_not_used", thread_id=thread_id, graph=self.settings.graph)
         if close:
             payload: Any = {"close": True}
         elif request is not None:
@@ -147,8 +156,11 @@ class Engine:
         decision=None,
         callbacks: list | None = None,
         tenant: str | None = None,
+        context: list[dict] | None = None,
     ) -> dict:
-        async for _ in self.stream(thread_id, request, decision, callbacks, tenant):
+        async for _ in self.stream(
+            thread_id, request, decision, callbacks, tenant, context=context
+        ):
             pass
         return await self.status(thread_id)
 

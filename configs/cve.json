@@ -4,8 +4,9 @@
   "team": "capstone.modules.cve_intelligence.team:TEAM",
   "database": "postgresql://capstone@localhost:1465/capstone",
   "models": {
-    "default": "nvidia/nemotron-3.5-lightning:free",
-    "judge": "google/gemma-4-31b-it:free",
+    "default": "openai/gpt-4.1-mini",
+    "judge": "google/gemini-3.1-flash-lite",
+    "judge_retries": 4,
     "guard": "",
     "max_tokens": 4000,
     "timeout": 90

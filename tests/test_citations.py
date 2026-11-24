@@ -39,8 +39,40 @@ def test_check_needs_a_known_passage_and_an_exact_quote():
     ]
 
 
+def test_a_quote_can_join_exact_parts_with_an_ellipsis():
+    evidence = {"p1": "data.risk_score: 80.4\ndata.priority: P1\ndata.factors.in_kev: true"}
+    ok = [
+        "risk_score: 80.4... priority: P1",
+        "in_kev: true … risk_score: 80.4",
+        "...priority: P1...",
+    ]
+    assert citations.check([{"passage_id": "p1", "quote": q} for q in ok], evidence) == []
+    bad = ["risk_score: 80.4... priority: P2", "...", " … "]
+    assert (
+        citations.check([{"passage_id": "p1", "quote": q} for q in bad], evidence)
+        == ["citation_quote_not_in_passage:p1"] * 3
+    )
+
+
 def test_passage_keys_come_from_the_settings():
     keys = Evidence(id_keys=["ref"], text_keys=["body"])
     value = {"ref": "r1", "body": "Text.", "id": "x", "text": "Other."}
     assert citations.passages(value, keys) == {"r1": "Text."}
     assert citations.passages(value) == {"x": "Other."}
+
+
+def test_a_quote_can_join_lines_with_a_space():
+    evidence = {"p1": "risk_score: 80.4\npriority:  P1"}
+    good = [{"passage_id": "p1", "quote": "risk_score: 80.4 priority: P1"}]
+    assert citations.check(good, evidence) == []
+    bad = [{"passage_id": "p1", "quote": "risk_score: 80.4 priority: P2"}]
+    assert citations.check(bad, evidence) == ["citation_quote_not_in_passage:p1"]
+
+
+def test_a_quote_can_be_whole_lines_of_the_passage_in_any_order():
+    evidence = {"p1": "status: open\nname: web 01\nfixed: 9.0.31"}
+    good = ["fixed: 9.0.31 status: open", "name: web 01 fixed: 9.0.31"]
+    assert citations.check([{"passage_id": "p1", "quote": q} for q in good], evidence) == []
+    bad = ["fixed: 9.0.31 status: closed", "fixed: 9.0.31 web 01", "name: web fixed: 9.0.31"]
+    for quote in bad:
+        assert citations.check([{"passage_id": "p1", "quote": quote}], evidence)

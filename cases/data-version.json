@@ -1,0 +1,63 @@
+{
+  "version": "26dadfe55099",
+  "taken_at": "2026-11-24T07:25:33+00:00",
+  "database": "cve_datastore",
+  "tables": {
+    "env.asset": {
+      "rows": 255,
+      "md5": "c5806dda4e83fe5d8bfd2484e5bbc005"
+    },
+    "env.asset_relationship": {
+      "rows": 893,
+      "md5": "f5983c5f63f6435cd8f46e3b030c1f38"
+    },
+    "env.product": {
+      "rows": 15,
+      "md5": "ed7ce9a1824f3ee085d95682a6360c2c"
+    },
+    "env.product_alias": {
+      "rows": 54,
+      "md5": "0153f3b491878090da04e6fd6f0eec1e"
+    },
+    "env.repository": {
+      "rows": 14,
+      "md5": "e7ea8a754610158906df9226a145e107"
+    },
+    "env.sbom": {
+      "rows": 28,
+      "md5": "157b07801c2ae76b66e5f6c1c14c243f"
+    },
+    "env.sbom_component": {
+      "rows": 66043,
+      "md5": "70e519acef33f95ccec51f0003a014b8"
+    },
+    "env.software_install": {
+      "rows": 45840,
+      "md5": "d2c763d1cf57530dab21eb2082ec657c"
+    },
+    "env.planted_case": {
+      "rows": 48,
+      "md5": "b99cc64b6149f1560395f4125f66090d"
+    },
+    "app.exposure_finding": {
+      "rows": 3015,
+      "md5": "5736b9ae6b57e6181540a56eae898886"
+    },
+    "app.governance_rule": {
+      "rows": 4,
+      "md5": "b1a296ac8a3dc6101c43cf0f898dc67b"
+    },
+    "app.cve_test_case": {
+      "rows": 42,
+      "md5": "4d29fa55bd867bf97ad781b445df6321"
+    },
+    "app.v_cve_risk": {
+      "rows": 1116,
+      "md5": "96f0a3653b189f975917145da2767cc7"
+    },
+    "app.knowledge_chunk": {
+      "rows": 3857,
+      "md5": "212a2523489d2a943d5b0a9f74219287"
+    }
+  }
+}

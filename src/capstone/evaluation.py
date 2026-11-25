@@ -116,7 +116,6 @@ async def run_case(engine, case: dict, judge_with, timeout: float) -> dict:
                 thread_id,
                 case["request"],
                 callbacks=callbacks,
-                tenant=case.get("tenant"),
                 context=case.get("context"),
             )
             if outcome["status"] == "awaiting_review" and "review" in case:

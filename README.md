@@ -124,11 +124,10 @@ three places:
 | Place | Namespace | Who writes it |
 |---|---|---|
 | Session | `("session", thread_id, kind)` | The agents and LangMem, with no approval. Only that thread uses it. |
-| General | `("general", scope, kind)` | Only an approved request (see Reflexion). Every session uses it. |
-| Archive | `("archive", scope, kind)` | The old version of each changed, removed, or capped general item. It is not indexed, and no agent or tool reads it. |
+| General | `("general", kind)` | Only an approved request (see Reflexion). Every session uses it. |
+| Archive | `("archive", kind)` | The old version of each changed, removed, or capped general item. It is not indexed, and no agent or tool reads it. |
 
 
-- `scope` is a tenant, or `_shared` for the items that every tenant uses.
 - Times come from the store (`created_at`, `updated_at`), never from the model. Recall gives the
   newest items first.
 - With `memory.index` set, the store has a vector index (`embedding`, `dims`, `fields`), and
@@ -203,8 +202,6 @@ to approve them, with the LangChain human-in-the-loop format.
   or `--decisions <file.json>` to answer.
 - Only an approved or edited request is written, with LangMem's `manage_memory` tool. The old
   version goes to the archive first.
-- A correction to a shared fact is a shared request, even from a tenant's session. A new item
-  from a tenant's session is in the tenant's scope.
 - A session with no new messages, episodes, or fact changes calls no model.
 - All model steps run in `reflect`, and the writes run only in `memory_review`. If a model step
   fails, no request is made and the session stays open. Close it again to retry.
@@ -216,23 +213,9 @@ to approve them, with the LangChain human-in-the-loop format.
 
 ## Forget
 
-- `capstone forget thread <id>` (or `Engine.forget_thread`) deletes the thread's checkpoints
-  and its session memory.
-- `capstone forget tenant <name>` (or `Engine.forget_tenant`) deletes the tenant's threads, its
-  own general items and their archive, its playbook items, and its action records.
-- Shared items stay. They are general knowledge, not about one case or tenant.
-
-
-## Tenants
-
-A tenant is one organization whose data must stay apart from other organizations.
-Set `memory.tenants` to `true` to keep their memory apart.
-
-- A run takes an optional `tenant`: `{"request": ..., "tenant": "org-a"}`, `capstone run --tenant`, or `tenant` in an eval case.
-- General memory with no tenant is shared. A tenant sees the shared items and its own items only.
-- Action records are kept for each tenant.
-- A session keeps the tenant of its first request. A request for another tenant on the same thread is blocked.
-- The tenant is trusted operator input. It is not bound to the API token.
+- `capstone forget <thread>` (or `Engine.forget_thread`) deletes the thread's checkpoints and
+  its session memory.
+- General items stay. They are general knowledge, not about one case.
 
 
 ## Logs
@@ -288,9 +271,9 @@ usage of all callers.
 - `graphs`: `capstone.server:graph` builds the graph. The server supplies the checkpointer
   and the store. It loads the MCP tools only for a run.
 - `http.app`: `capstone.api:app` adds only the routes that LangGraph does not have:
-  `GET /memory/{kind}?tenant=&archived=`, `POST /playbooks/{name}/freeze`,
-  `POST /threads/{id}/forget`, and `POST /tenants/{tenant}/forget`. `kind` is `semantic` or
-  `episodic`. These forget routes delete the store items. Delete the threads with the LangGraph
+  `GET /memory/{kind}?archived=`, `POST /playbooks/{name}/freeze`, and
+  `POST /threads/{id}/forget`. `kind` is `semantic` or `episodic`. The forget route deletes the
+  store items. Delete the threads with the LangGraph
   route `DELETE /threads/{id}`.
 - `store.index`: the vector index of the server's store. `embed_texts` uses `memory.index` of
   the JSON settings. Keep `dims` the same in both files.
@@ -369,7 +352,7 @@ uv run capstone close <thread>
 uv run capstone memory review --thread <thread> --all approve
 uv run capstone memory list --kind semantic --archived
 uv run capstone prompts diff <thread>
-uv run capstone forget thread <thread>
+uv run capstone forget <thread>
 uv run capstone eval cases/ --split dev --min-pass-rate 0.8
 uv run pytest -q
 ```

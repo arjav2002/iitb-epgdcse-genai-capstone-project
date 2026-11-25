@@ -12,7 +12,7 @@ from langgraph.store.base import BaseStore
 from langgraph.types import Command
 
 from capstone import dossier, inference, memory, metrics, tracing
-from capstone.graph import Models, action_namespace, build
+from capstone.graph import Models, build
 from capstone.logs import get_logger
 from capstone.settings import Index, Inference, Settings
 from capstone.tools import load_tools
@@ -93,7 +93,6 @@ class Engine:
         request: str | None = None,
         decision=None,
         callbacks: list | None = None,
-        tenant: str | None = None,
         close: bool = False,
         context: list[dict] | None = None,
     ):
@@ -109,11 +108,7 @@ class Engine:
         if close:
             payload: Any = {"close": True}
         elif request is not None:
-            payload = {
-                "request": request,
-                "close": False,
-                **({"tenant": tenant} if tenant else {}),
-            }
+            payload = {"request": request, "close": False}
         elif decision is not None:
             payload = Command(resume=decision)
         else:
@@ -155,12 +150,9 @@ class Engine:
         request: str | None = None,
         decision=None,
         callbacks: list | None = None,
-        tenant: str | None = None,
         context: list[dict] | None = None,
     ) -> dict:
-        async for _ in self.stream(
-            thread_id, request, decision, callbacks, tenant, context=context
-        ):
+        async for _ in self.stream(thread_id, request, decision, callbacks, context=context):
             pass
         return await self.status(thread_id)
 
@@ -176,16 +168,6 @@ class Engine:
         items = await memory.forget_thread(self.store, thread_id)
         log.info("forget_thread", thread_id=thread_id, items=items)
         return {"thread_id": thread_id, "items": items}
-
-    async def forget_tenant(self, tenant: str) -> dict:
-        """Delete every thread of the tenant, and all of the tenant's own memory and records.
-        Shared general memory stays: it holds no tenant details."""
-        threads = await memory.tenant_threads(self.store, tenant)
-        for thread_id in threads:
-            await self.graph.checkpointer.adelete_thread(thread_id)
-        items = await memory.forget_tenant(self.store, tenant, action_namespace(tenant))
-        log.info("forget_tenant", threads=len(threads), items=items)
-        return {"tenant": tenant, "threads": threads, "items": items}
 
     async def status(self, thread_id: str) -> dict:
         snapshot = await self.graph.aget_state({"configurable": {"thread_id": thread_id}})

@@ -129,10 +129,6 @@ class Recall(AgentMiddleware):
         return await handler(request.override(system_message=SystemMessage(self.system())))
 
 
-def action_namespace(tenant: str | None) -> tuple[str, ...]:
-    return (*ACTIONS, "tenant", tenant) if tenant else ACTIONS
-
-
 @dataclass
 class Models:
     default: BaseChatModel
@@ -201,9 +197,6 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
     by_name = {t.name: t for t in tools}
     rules = policies.load(settings.policies)
 
-    def tenant_of(state: State) -> str | None:
-        return state.get("tenant") or None if settings.memory.tenants else None
-
     indexed = settings.memory.index is not None
 
     def history(state: State) -> list[AnyMessage]:
@@ -253,10 +246,13 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         """Load the long-term memory for this node's agents (see `Recall`)."""
         found = {}
         if store is not None:
-            tenant, playbook = tenant_of(state), settings.memory.playbook
             if features.episodic_memory:
                 found["examples"] = await memory.examples(
-                    store, playbook, tenant, state["request"], settings.memory.examples, indexed
+                    store,
+                    settings.memory.playbook,
+                    state["request"],
+                    settings.memory.examples,
+                    indexed,
                 )
             if features.session_memory and (limit := settings.memory.facts_in_prompt) > 0:
                 query = state["request"] if indexed else None
@@ -266,9 +262,6 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
 
     async def guard_input(state: State):
         # A new request on a thread starts a new run; only `messages` and `evidence` carry over.
-        if "session_tenant" in state and tenant_of(state) != state["session_tenant"]:
-            log.warning("tenant_changed_in_session", thread_id=thread())
-            return {"status": "blocked", "violations": ["tenant_changed_in_session"]}
         fresh = {
             "run_start": len(state.get("messages", [])),
             "plan": {},
@@ -305,27 +298,20 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         }
 
     async def remember(state: State, runtime: Runtime):
-        """Start the session once per thread: fix its tenant (from the first request), register
-        it for `forget_tenant`, and copy general facts into its session memory."""
-        store, tenant = runtime.store, tenant_of(state)
-        update = {}
-        if "session_tenant" not in state:
-            update["session_tenant"] = tenant
-            if store is not None:
-                await memory.register(store, tenant, thread())
+        """Start the session once per thread: copy general facts into its session memory."""
+        store = runtime.store
         if not features.session_memory or store is None or "baseline" in state:
-            return update
+            return {}
         facts = await memory.live(
             store,
             "semantic",
-            tenant,
             settings.memory.playbook,
             query=state["request"] if indexed else None,
             limit=settings.memory.seed_facts,
         )
         baseline = await memory.seed(store, thread(), facts)
         log.info("session_memory_seeded", thread_id=thread(), facts=len(baseline))
-        return {**update, "baseline": baseline}
+        return {"baseline": baseline}
 
     def plan_node(planner):
         async def plan(state: State, runtime: Runtime):
@@ -520,8 +506,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
     async def propose_from_session(state: State, store) -> dict:
         """Only model steps: nothing is written to general memory here. A failure returns no
         update, so a retry does the same work again. Requests that still wait for review stay."""
-        tenant = state.get("session_tenant")
-        new_scope, limit = memory.scope_of(tenant), settings.memory.similar
+        limit = settings.memory.similar
         requests = list(state.get("memory_requests", []))
         update: dict = {}
 
@@ -543,15 +528,13 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             changed = memory.changes(baseline, now_)
             if any(changed.values()):
                 candidates = [
-                    tuple(b["general"])
+                    b["general"]
                     for k, b in baseline.items()
                     if b.get("general") and now_.get(k) != b["content"]
                 ]
                 for fact in changed["new_facts"]:
-                    candidates += await memory.similar(
-                        store, "semantic", tenant, fact, limit, indexed
-                    )
-                candidates += [tuple(b["general"]) for b in baseline.values() if b.get("general")]
+                    candidates += await memory.similar(store, "semantic", fact, limit, indexed)
+                candidates += [b["general"] for b in baseline.values() if b.get("general")]
                 requests += await memory.curate(
                     store,
                     models.default,
@@ -560,14 +543,13 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
                     candidates,
                     {**changed, "episodes": new_episodes},
                     prompts["facts"],
-                    new_scope,
                 )
             update["baseline"] = memory.rebase(baseline, now_)
 
         if new_episodes:
             candidates = []
             for found in new_episodes:
-                candidates += await memory.similar(store, "episodic", tenant, found, limit, indexed)
+                candidates += await memory.similar(store, "episodic", found, limit, indexed)
             requests += await memory.curate(
                 store,
                 models.default,
@@ -576,7 +558,6 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
                 candidates,
                 {"new_episodes": new_episodes},
                 prompts["episodes"],
-                new_scope,
             )
 
         messages, start = state.get("messages", []), state.get("messages_closed", 0)
@@ -620,10 +601,9 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             key = await memory.write(runtime.store, kind, args, source) if args else None
             written.append({"request": asked, "approved": args is not None, "key": key})
             if args and args["action"] == "create":
-                created.add((kind, args["scope"]))
-        for kind, scope in created:
-            if kind == "episodic":
-                await memory.cap(runtime.store, kind, scope, settings.memory.max_episodes, source)
+                created.add(kind)
+        if "episodic" in created:
+            await memory.cap(runtime.store, "episodic", settings.memory.max_episodes, source)
         log.info("memory_review", thread_id=thread(), written=sum(w["approved"] for w in written))
         return Command(goto=END, update={"memory_requests": [], "memory_written": written})
 
@@ -687,7 +667,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         tool = by_name.get(action["tool"])
         if action["tool"] not in settings.action_tools or tool is None:
             return {"status": "blocked", "violations": ["action_tool_not_permitted"]}
-        store, actions = runtime.store, action_namespace(tenant_of(state))
+        store, actions = runtime.store, ACTIONS
         if store is not None and (done := await store.aget(actions, sha)) is not None:
             return {"status": "done", "action_result": done.value["result"]}
         arguments = dict(action["arguments"])

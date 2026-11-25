@@ -4,9 +4,9 @@ Every item has the same LangMem format, `{"kind": "Triple", "content": ...}`, in
 
 - session: `("session", thread, kind)`. Only one thread uses it. The agents keep facts there
   with the LangMem tools, and each run is kept there as one episode.
-- general: `("general", scope, kind)`. Every session uses it. `scope` is a tenant, or `_shared`
-  for the items that every tenant uses. A change goes in only after a person approves it.
-- archive: `("archive", scope, kind)`. The old version of each changed, removed, or capped
+- general: `("general", kind)`. Every session uses it. A change goes in only after a person
+  approves it.
+- archive: `("archive", kind)`. The old version of each changed, removed, or capped
   general item. It is not indexed, and no agent or tool reads it.
 
 Times come from the store (`created_at`, `updated_at`), never from the model. Prompts are not
@@ -32,35 +32,22 @@ from capstone.schemas import Episode, Triple
 
 Kind = Literal["semantic", "episodic"]
 KINDS: dict[str, type[BaseModel]] = {"semantic": Triple, "episodic": Episode}
-SHARED = "_shared"
-"""The scope of general items that every tenant uses."""
 SESSION_FACTS = ("session", "{thread_id}", "semantic")
 """The LangMem namespace template of the agents' tools. LangMem fills it from the config."""
 DRAFT_LIMIT = 10
 PAGE = 1000
 
 
-def scope_of(tenant: str | None) -> str:
-    if tenant == SHARED:
-        raise ValueError(f"{SHARED} is not a tenant name")
-    return tenant or SHARED
+def general_namespace(kind: str) -> tuple[str, ...]:
+    return ("general", kind)
 
 
-def scopes(tenant: str | None) -> list[str]:
-    """The general scopes that `tenant` can see: the shared items, and its own."""
-    return [SHARED, scope_of(tenant)] if tenant else [SHARED]
+def archive_namespace(kind: str) -> tuple[str, ...]:
+    return ("archive", kind)
 
 
-def general_namespace(kind: str, scope: str = SHARED) -> tuple[str, ...]:
-    return ("general", scope, kind)
-
-
-def archive_namespace(kind: str, scope: str = SHARED) -> tuple[str, ...]:
-    return ("archive", scope, kind)
-
-
-def playbook_namespace(name: str, kind: str, scope: str = SHARED) -> tuple[str, ...]:
-    return ("playbook", name, scope, kind)
+def playbook_namespace(name: str, kind: str) -> tuple[str, ...]:
+    return ("playbook", name, kind)
 
 
 def session_namespace(thread: str, kind: str = "semantic") -> tuple[str, ...]:
@@ -69,10 +56,6 @@ def session_namespace(thread: str, kind: str = "semantic") -> tuple[str, ...]:
 
 def draft_namespace(thread: str, kind: str) -> tuple[str, ...]:
     return ("drafts", thread, kind)
-
-
-def threads_namespace(tenant: str | None) -> tuple[str, ...]:
-    return ("threads", scope_of(tenant))
 
 
 def now() -> str:
@@ -131,33 +114,21 @@ async def clear(store: BaseStore, namespace) -> int:
 async def live(
     store: BaseStore,
     kind: str,
-    tenant: str | None,
     playbook: str = "",
     query: str | None = None,
     limit: int = PAGE,
-) -> list[tuple[str, Item]]:
-    """(scope, item) of the general items in use, from a frozen playbook if one is named."""
-    found = []
-    for scope in scopes(tenant):
-        namespace = (
-            playbook_namespace(playbook, kind, scope)
-            if playbook
-            else general_namespace(kind, scope)
-        )
-        found += [(scope, i) for i in await items(store, namespace, query, limit)]
-    if query is not None and all(getattr(i, "score", None) is not None for _, i in found):
-        found.sort(key=lambda si: si[1].score, reverse=True)
-    else:
-        found.sort(key=lambda si: si[1].updated_at, reverse=True)
-    return found[: max(limit, 0)]
+) -> list[Item]:
+    """The general items in use, from a frozen playbook if one is named."""
+    namespace = playbook_namespace(playbook, kind) if playbook else general_namespace(kind)
+    return await items(store, namespace, query, limit)
 
 
-async def listed(store: BaseStore, kind: str, scope: str = SHARED, archived: bool = False):
-    namespace = archive_namespace(kind, scope) if archived else general_namespace(kind, scope)
+async def listed(store: BaseStore, kind: str, archived: bool = False):
+    namespace = archive_namespace(kind) if archived else general_namespace(kind)
     return {i.key: i.value for i in await items(store, namespace)}
 
 
-async def archive(store: BaseStore, kind: str, scope: str, item: Item, reason: str, source: str):
+async def archive(store: BaseStore, kind: str, item: Item, reason: str, source: str):
     """Keep the old version for audit. It is never indexed, so no search can find it."""
     record = {
         **item.value,
@@ -168,21 +139,21 @@ async def archive(store: BaseStore, kind: str, scope: str, item: Item, reason: s
         "updated_at": item.updated_at.isoformat(),
         "archived_at": now(),
     }
-    await store.aput(archive_namespace(kind, scope), uuid4().hex, record, index=False)
+    await store.aput(archive_namespace(kind), uuid4().hex, record, index=False)
 
 
 # Semantic memory in the session
 
 
-async def seed(store: BaseStore, thread: str, facts: list[tuple[str, Item]]) -> dict:
+async def seed(store: BaseStore, thread: str, facts: list[Item]) -> dict:
     """Copy general facts into the session, as the LangMem tools store them (UUID keys).
-    Returns the baseline for `changes`: session key -> content and its general [scope, key]."""
+    Returns the baseline for `changes`: session key -> content and its general key."""
     baseline = {}
-    for scope, item in facts:
+    for item in facts:
         key = str(uuid4())
         content = item.value["content"]
         await store.aput(session_namespace(thread), key, value("semantic", content))
-        baseline[key] = {"content": content, "general": [scope, item.key]}
+        baseline[key] = {"content": content, "general": item.key}
     return baseline
 
 
@@ -269,7 +240,6 @@ def words(text: str) -> set[str]:
 async def examples(
     store: BaseStore,
     playbook: str,
-    tenant: str | None,
     request: str,
     limit: int,
     indexed: bool,
@@ -279,10 +249,10 @@ async def examples(
     if limit <= 0:
         return []
     if indexed:
-        found = await live(store, "episodic", tenant, playbook, query=request, limit=limit)
-        return [i.value["content"] for _, i in found]
+        found = await live(store, "episodic", playbook, query=request, limit=limit)
+        return [i.value["content"] for i in found]
     asked, scored = words(request), []
-    for _, item in await live(store, "episodic", tenant, playbook):
+    for item in await live(store, "episodic", playbook):
         episode = item.value["content"]
         if score := len(asked & words(episode["observation"])):
             scored.append((score, episode))
@@ -294,19 +264,19 @@ async def examples(
 
 
 async def similar(
-    store: BaseStore, kind: str, tenant: str | None, content: dict, limit: int, indexed: bool
-) -> list[tuple[str, str]]:
-    """(scope, key) of the general items most like `content`: the nearest with a vector index,
+    store: BaseStore, kind: str, content: dict, limit: int, indexed: bool
+) -> list[str]:
+    """The keys of the general items most like `content`: the nearest with a vector index,
     or else the ones that share the most words with it."""
     if limit <= 0:
         return []
     text = json.dumps(content, default=str)
     if indexed:
-        return [(s, i.key) for s, i in await live(store, kind, tenant, query=text, limit=limit)]
+        return [i.key for i in await live(store, kind, query=text, limit=limit)]
     asked, scored = words(text), []
-    for scope, item in await live(store, kind, tenant):
+    for item in await live(store, kind):
         if score := len(asked & words(json.dumps(item.value.get("content"), default=str))):
-            scored.append((score, (scope, item.key)))
+            scored.append((score, item.key))
     scored.sort(key=lambda x: x[0], reverse=True)
     return [found for _, found in scored[:limit]]
 
@@ -315,13 +285,13 @@ def tool_name(kind: str) -> str:
     return f"manage_general_{kind}"
 
 
-def request(kind: str, action: str, scope: str, content: dict, key: str | None = None, before=None):
+def request(kind: str, action: str, content: dict, key: str | None = None, before=None):
     """A LangChain human-in-the-loop `ActionRequest` for the general-memory tool."""
-    args = {"action": action, "scope": scope, "content": content}
+    args = {"action": action, "content": content}
     if key:
         args["id"] = key
     what = {"create": "Add", "update": "Change", "delete": "Remove"}[action]
-    description = f"{what} a general {kind} item in scope {scope}."
+    description = f"{what} a general {kind} item."
     if before is not None:
         description += f"\nNow: {json.dumps(before, default=str)}"
     return {"name": tool_name(kind), "args": args, "description": description}
@@ -332,28 +302,27 @@ async def curate(
     model: BaseChatModel,
     kind: str,
     thread: str,
-    candidates: list[tuple[str, str]],
+    candidates: list[str],
     evidence: dict,
     instructions: str,
-    new_scope: str,
 ) -> list[dict]:
-    """LangMem's store manager edits draft copies of the `candidates` ((scope, key) of general
-    items) with what `evidence` shows. Returns each edit as an approval request. It changes
-    nothing in general memory, and a draft it leaves as it was makes no request."""
+    """LangMem's store manager edits draft copies of the `candidates` (keys of general items)
+    with what `evidence` shows. Returns each edit as an approval request. It changes nothing in
+    general memory, and a draft it leaves as it was makes no request."""
     from langmem import create_memory_store_manager
 
     namespace = draft_namespace(thread, kind)
     await clear(store, namespace)
-    drafts: dict[str, tuple[str, dict]] = {}
-    for scope, key in dict.fromkeys(tuple(c) for c in candidates):
+    drafts: dict[str, dict] = {}
+    for key in dict.fromkeys(candidates):
         if len(drafts) == DRAFT_LIMIT:
             break
-        item = await store.aget(general_namespace(kind, scope), key)
-        if item is None or key in drafts:
+        item = await store.aget(general_namespace(kind), key)
+        if item is None:
             continue
         content = parse(kind, item.value["content"])
         await store.aput(namespace, key, value(kind, content))
-        drafts[key] = (scope, content)
+        drafts[key] = content
     manager = create_memory_store_manager(
         model,
         schemas=[KINDS[kind]],
@@ -376,13 +345,12 @@ async def curate(
         except ValueError:
             continue
         if key not in drafts:
-            requests.append(request(kind, "create", new_scope, content))
-        elif content != drafts[key][1]:
-            scope, before = drafts[key]
-            requests.append(request(kind, "update", scope, content, key, before))
-    for key, (scope, before) in drafts.items():
+            requests.append(request(kind, "create", content))
+        elif content != drafts[key]:
+            requests.append(request(kind, "update", content, key, drafts[key]))
+    for key, before in drafts.items():
         if key not in found:
-            requests.append(request(kind, "delete", scope, before, key, before))
+            requests.append(request(kind, "delete", before, key, before))
     return requests
 
 
@@ -429,8 +397,8 @@ async def write(store: BaseStore, kind: str, args: dict, source: str) -> str | N
     the archive first. Returns the key, or None when the item is gone already."""
     from langmem import create_manage_memory_tool
 
-    action, scope = args["action"], args["scope"]
-    namespace = general_namespace(kind, scope_of(None if scope == SHARED else scope))
+    action = args["action"]
+    namespace = general_namespace(kind)
     tool = create_manage_memory_tool(
         namespace=namespace, schema=KINDS[kind], store=store, name=tool_name(kind)
     )
@@ -438,7 +406,7 @@ async def write(store: BaseStore, kind: str, args: dict, source: str) -> str | N
         old = await store.aget(namespace, args["id"])
         if old is None:
             return None
-        await archive(store, kind, scope, old, action, source)
+        await archive(store, kind, old, action, source)
     call = {"action": action}
     if action != "delete":
         call["content"] = parse(kind, args["content"])
@@ -451,26 +419,26 @@ async def write(store: BaseStore, kind: str, args: dict, source: str) -> str | N
     return key
 
 
-async def cap(store: BaseStore, kind: str, scope: str, limit: int, source: str) -> int:
+async def cap(store: BaseStore, kind: str, limit: int, source: str) -> int:
     """Move the oldest general items above `limit` to the archive."""
     if limit <= 0:
         return 0
-    found = await items(store, general_namespace(kind, scope))
+    found = await items(store, general_namespace(kind))
     for item in found[limit:]:
-        await archive(store, kind, scope, item, "cap", source)
-        await store.adelete(general_namespace(kind, scope), item.key)
+        await archive(store, kind, item, "cap", source)
+        await store.adelete(general_namespace(kind), item.key)
     return max(len(found) - limit, 0)
 
 
-async def freeze(store: BaseStore, name: str, tenant: str | None = None) -> dict[str, int]:
-    """Copy the general items that `tenant` can see into a playbook, which eval uses unchanged."""
+async def freeze(store: BaseStore, name: str) -> dict[str, int]:
+    """Copy the general items into a playbook, which eval uses unchanged."""
     if await store.alist_namespaces(prefix=("playbook", name), limit=1):
         raise ValueError(f"playbook {name} is already frozen")
     counts = {}
     for kind in KINDS:
-        found = await live(store, kind, tenant)
-        for scope, item in found:
-            await store.aput(playbook_namespace(name, kind, scope), item.key, item.value)
+        found = await live(store, kind)
+        for item in found:
+            await store.aput(playbook_namespace(name, kind), item.key, item.value)
         counts[kind] = len(found)
     return counts
 
@@ -525,39 +493,11 @@ async def optimize_prompts(
 # Forget
 
 
-async def register(store: BaseStore, tenant: str | None, thread: str) -> None:
-    await store.aput(threads_namespace(tenant), thread, {"at": now()}, index=False)
-
-
 async def forget_thread(store: BaseStore, thread: str) -> int:
     """Delete the session memory and drafts of one thread. General memory is not the thread's:
     a person approved it as general knowledge."""
     count = 0
     for prefix in (("session", thread), ("drafts", thread)):
         for namespace in await namespaces(store, prefix):
-            count += await clear(store, namespace)
-    for namespace in await namespaces(store, ("threads",)):
-        if await store.aget(namespace, thread) is not None:
-            await store.adelete(namespace, thread)
-    return count
-
-
-async def tenant_threads(store: BaseStore, tenant: str) -> list[str]:
-    return [i.key for i in await items(store, threads_namespace(tenant))]
-
-
-async def forget_tenant(store: BaseStore, tenant: str, action_namespace) -> int:
-    """Delete everything of one tenant: its threads' session memory, its own general items and
-    their archive, its playbook items, and its action records. Shared items stay."""
-    scope = scope_of(tenant)
-    count = 0
-    for thread in await tenant_threads(store, tenant):
-        count += await forget_thread(store, thread)
-    owned = [("general", scope), ("archive", scope), tuple(action_namespace), ("threads", scope)]
-    for prefix in owned:
-        for namespace in await namespaces(store, prefix):
-            count += await clear(store, namespace)
-    for namespace in await namespaces(store, ("playbook",)):
-        if len(namespace) > 2 and namespace[2] == scope:
             count += await clear(store, namespace)
     return count

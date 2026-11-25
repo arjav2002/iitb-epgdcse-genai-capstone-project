@@ -15,7 +15,6 @@ EPISODE = {
     "action": "Answered.",
     "result": "The critic objected.",
 }
-SHARED = memory.SHARED
 
 
 @pytest.fixture
@@ -24,8 +23,8 @@ async def store(database):
         yield store
 
 
-async def write(store, kind="semantic", content=FACT, scope=SHARED, action="create", id=None):
-    args = {"action": action, "scope": scope, "content": content, **({"id": id} if id else {})}
+async def write(store, kind="semantic", content=FACT, action="create", id=None):
+    args = {"action": action, "content": content, **({"id": id} if id else {})}
     return await memory.write(store, kind, args, "test")
 
 
@@ -60,47 +59,36 @@ async def test_a_change_or_removal_keeps_the_old_version_in_the_archive(store):
 async def test_no_agent_search_reaches_the_archive(store):
     key = await write(store)
     await write(store, action="delete", id=key)
-    assert await memory.live(store, "semantic", "a") == []
-    assert await memory.examples(store, "", None, "KEV EPSS", 5, indexed=False) == []
-    assert await memory.similar(store, "semantic", None, FACT, 5, indexed=False) == []
+    assert await memory.live(store, "semantic") == []
+    assert await memory.examples(store, "", "KEV EPSS", 5, indexed=False) == []
+    assert await memory.similar(store, "semantic", FACT, 5, indexed=False) == []
     assert memory.SESSION_FACTS[0] == "session"
-
-
-async def test_a_tenant_sees_shared_items_and_its_own_only(store):
-    await write(store, content={**FACT, "object": "shared"})
-    await write(store, content={**FACT, "object": "a"}, scope="a")
-    await write(store, content={**FACT, "object": "b"}, scope="b")
-    seen = {i.value["content"]["object"] for _, i in await memory.live(store, "semantic", "a")}
-    assert seen == {"shared", "a"}
-    assert {s for s, _ in await memory.live(store, "semantic", None)} == {SHARED}
-    with pytest.raises(ValueError):
-        memory.scope_of(SHARED)
 
 
 async def test_examples_are_the_episodes_that_match_the_request(store):
     await write(store, "episodic", EPISODE)
     await write(store, "episodic", {**EPISODE, "observation": "A login problem."})
-    found = await memory.examples(store, "", None, "Handle this refund request", 3, False)
+    found = await memory.examples(store, "", "Handle this refund request", 3, False)
     assert found == [EPISODE]
-    assert await memory.examples(store, "", None, "Unrelated words", 3, False) == []
+    assert await memory.examples(store, "", "Unrelated words", 3, False) == []
 
 
 async def test_recall_gives_the_newest_first(store):
     for x in ("one", "two", "three"):
         await write(store, content={**FACT, "object": x})
-    found = await memory.live(store, "semantic", None, limit=2)
-    assert [i.value["content"]["object"] for _, i in found] == ["three", "two"]
+    found = await memory.live(store, "semantic", limit=2)
+    assert [i.value["content"]["object"] for i in found] == ["three", "two"]
     baseline = await memory.seed(store, "t1", found)
-    assert [b["general"] for b in baseline.values()] == [[SHARED, i.key] for _, i in found]
+    assert [b["general"] for b in baseline.values()] == [i.key for i in found]
     assert all(len(k) == 36 for k in baseline)  # UUIDs, as the LangMem tools need
 
 
 def test_changes_find_new_changed_and_deleted_facts():
     old, new, gone, mine = ({**FACT, "object": x} for x in ("old", "new", "gone", "mine"))
     baseline = {
-        "k1": {"content": FACT, "general": [SHARED, "g1"]},
-        "k2": {"content": old, "general": [SHARED, "g2"]},
-        "k3": {"content": gone, "general": ["a", "g3"]},
+        "k1": {"content": FACT, "general": "g1"},
+        "k2": {"content": old, "general": "g2"},
+        "k3": {"content": gone, "general": "g3"},
         "k4": {"content": mine, "general": None},
     }
     now = {"k1": FACT, "k2": new, "k4": {**mine, "context": "edited"}, "k5": OWNER}
@@ -111,12 +99,12 @@ def test_changes_find_new_changed_and_deleted_facts():
     }
     rebased = memory.rebase(baseline, now)
     assert not any(memory.changes(rebased, now).values())
-    assert rebased["k2"]["general"] == [SHARED, "g2"] and rebased["k5"]["general"] is None
+    assert rebased["k2"]["general"] == "g2" and rebased["k5"]["general"] is None
 
 
 def test_review_replies_follow_the_langchain_human_in_the_loop_format():
-    add = memory.request("semantic", "create", SHARED, FACT)
-    remove = memory.request("semantic", "delete", SHARED, FACT, "k1", FACT)
+    add = memory.request("semantic", "create", FACT)
+    remove = memory.request("semantic", "delete", FACT, "k1", FACT)
     asked = memory.review_request([add, remove])
     assert asked["review_configs"] == [
         {
@@ -142,7 +130,7 @@ def test_review_replies_follow_the_langchain_human_in_the_loop_format():
 async def test_the_episode_cap_moves_the_oldest_to_the_archive(store):
     for x in ("one", "two", "three"):
         await write(store, "episodic", {**EPISODE, "observation": x})
-    assert await memory.cap(store, "episodic", SHARED, 2, "test") == 1
+    assert await memory.cap(store, "episodic", 2, "test") == 1
     left = await memory.listed(store, "episodic")
     assert sorted(v["content"]["observation"] for v in left.values()) == ["three", "two"]
     [old] = (await memory.listed(store, "episodic", archived=True)).values()
@@ -151,30 +139,23 @@ async def test_the_episode_cap_moves_the_oldest_to_the_archive(store):
 
 async def test_frozen_playbook_does_not_change(store):
     key = await write(store)
-    await write(store, "episodic", EPISODE, scope="a")
-    assert await memory.freeze(store, "v1", "a") == {"semantic": 1, "episodic": 1}
+    await write(store, "episodic", EPISODE)
+    assert await memory.freeze(store, "v1") == {"semantic": 1, "episodic": 1}
     await write(store, action="delete", id=key)
-    assert [i.key for _, i in await memory.live(store, "semantic", "a", "v1")] == [key]
+    assert [i.key for i in await memory.live(store, "semantic", "v1")] == [key]
     with pytest.raises(ValueError):
         await memory.freeze(store, "v1")
 
 
-async def test_forget_keeps_shared_items_and_other_tenants(store):
-    shared = await write(store)
-    own = await write(store, scope="a")
-    await write(store, scope="b")
-    await write(store, content={**FACT, "object": "x"}, scope="a", action="update", id=own)
-    for thread, tenant in (("t1", "a"), ("t2", "b")):
-        await memory.register(store, tenant, thread)
+async def test_forget_a_thread_keeps_general_memory_and_other_threads(store):
+    general = await write(store)
+    for thread in ("t1", "t2"):
         await store.aput(memory.session_namespace(thread), "k", memory.value("semantic", OWNER))
-    await store.aput(("actions", "a"), "sha", {"result": 1})
-    assert await memory.tenant_threads(store, "a") == ["t1"]
-    assert await memory.forget_thread(store, "t2") == 1
-    assert await memory.tenant_threads(store, "b") == []
-    await memory.forget_tenant(store, "a", ("actions", "a"))
+    await store.aput(memory.draft_namespace("t2", "semantic"), "d", memory.value("semantic", FACT))
+    assert await memory.forget_thread(store, "t2") == 2
     left = await memory.namespaces(store, ())
-    assert sorted(left) == sorted([("general", SHARED, "semantic"), ("general", "b", "semantic")])
-    assert list(await memory.listed(store, "semantic")) == [shared]
+    assert sorted(left) == sorted([("general", "semantic"), ("session", "t1", "semantic")])
+    assert list(await memory.listed(store, "semantic")) == [general]
 
 
 @pytest.mark.parametrize(
@@ -242,8 +223,8 @@ async def test_with_a_vector_index_recall_finds_the_nearest_items(database):
     async with persistence(database, index) as (_, store):
         await write(store, "episodic", {**EPISODE, "observation": "A login problem."})
         await write(store, "episodic", EPISODE)
-        found = await memory.examples(store, "", None, "a refund", 1, indexed=True)
-        near = await memory.similar(store, "episodic", None, EPISODE, 1, indexed=True)
+        found = await memory.examples(store, "", "a refund", 1, indexed=True)
+        near = await memory.similar(store, "episodic", EPISODE, 1, indexed=True)
         key = near[0][1]
         await write(store, "episodic", action="delete", id=key)
         archived = await store.asearch(("archive",), query="refund")

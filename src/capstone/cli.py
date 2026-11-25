@@ -29,7 +29,7 @@ def show(value) -> None:
 async def run(args) -> int:
     async with open_engine(settings_of(args)) as engine:
         thread_id = args.thread or uuid4().hex
-        stream = engine.stream(thread_id, args.request, tenant=args.tenant)
+        stream = engine.stream(thread_id, args.request)
         async for update in stream:
             show(update)
         show(await engine.status(thread_id))
@@ -163,12 +163,11 @@ async def memory_command(args) -> int:
     async with open_engine(settings_of(args), tools=[]) as engine:
         store = engine.store
         if args.action == "list":
-            scope = memory.scope_of(args.tenant)
-            show(await memory.listed(store, args.kind, scope, args.archived))
+            show(await memory.listed(store, args.kind, args.archived))
         elif args.action == "review":
             return await memory_review(engine, args)
         elif args.action == "freeze":
-            items = await memory.freeze(store, args.name, args.tenant)
+            items = await memory.freeze(store, args.name)
             show({"playbook": args.name, "items": items})
         elif args.action == "reindex":
             show({"reindexed": await memory.reindex(store)})
@@ -215,10 +214,7 @@ async def prompts_command(args) -> int:
 
 async def forget(args) -> int:
     async with open_engine(settings_of(args), tools=[]) as engine:
-        if args.what == "thread":
-            show(await engine.forget_thread(args.id))
-        else:
-            show(await engine.forget_tenant(args.id))
+        show(await engine.forget_thread(args.thread))
     return 0
 
 
@@ -231,7 +227,6 @@ def parser() -> argparse.ArgumentParser:
     p = commands.add_parser("run")
     p.add_argument("request")
     p.add_argument("--thread")
-    p.add_argument("--tenant", help="The organization (used when memory.tenants is on).")
     p.set_defaults(handler=run)
 
     p = commands.add_parser("review")
@@ -274,7 +269,6 @@ def parser() -> argparse.ArgumentParser:
     p = commands.add_parser("memory", help="General memory: list, review, freeze, reindex.")
     p.add_argument("action", choices=["list", "review", "freeze", "reindex"])
     p.add_argument("--kind", choices=list(memory.KINDS), default="semantic")
-    p.add_argument("--tenant", help="The tenant's own items (default: the shared items).")
     p.add_argument("--archived", action="store_true", help="List the archive.")
     p.add_argument("--thread", help="For review: the closed thread.")
     p.add_argument("--decisions", help='For review: a JSON file {"decisions": [...]}.')
@@ -287,9 +281,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("thread")
     p.set_defaults(handler=prompts_command)
 
-    p = commands.add_parser("forget", help="Delete a thread, or everything of a tenant.")
-    p.add_argument("what", choices=["thread", "tenant"])
-    p.add_argument("id")
+    p = commands.add_parser("forget", help="Delete a thread and its session memory.")
+    p.add_argument("thread")
     p.set_defaults(handler=forget)
     return root
 

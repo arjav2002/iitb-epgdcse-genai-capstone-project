@@ -13,7 +13,6 @@ from prometheus_client import CONTENT_TYPE_LATEST
 from pydantic import Field
 
 from capstone import memory, metrics
-from capstone.graph import action_namespace
 
 
 def store() -> BaseStore:
@@ -38,21 +37,16 @@ async def prometheus_metrics():
 
 
 @app.get("/memory/{kind}")
-async def listed(
-    kind: memory.Kind, store: Store, tenant: str | None = None, archived: bool = False
-):
-    """The general items of one scope: the shared items, or the tenant's own. A review of new
-    general memory is a thread interrupt: resume the thread with `{"decisions": [...]}`."""
-    try:
-        return await memory.listed(store, kind, memory.scope_of(tenant), archived)
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from None
+async def listed(kind: memory.Kind, store: Store, archived: bool = False):
+    """The general items. A review of new general memory is a thread interrupt: resume the
+    thread with `{"decisions": [...]}`."""
+    return await memory.listed(store, kind, archived)
 
 
 @app.post("/playbooks/{name}/freeze")
-async def freeze(name: Name, store: Store, tenant: str | None = None):
+async def freeze(name: Name, store: Store):
     try:
-        return {"playbook": name, "items": await memory.freeze(store, name, tenant)}
+        return {"playbook": name, "items": await memory.freeze(store, name)}
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
 
@@ -62,15 +56,3 @@ async def forget_thread(thread_id: Name, store: Store):
     """Delete the thread's session memory. Delete the thread itself with the LangGraph server's
     `DELETE /threads/{thread_id}`."""
     return {"thread_id": thread_id, "items": await memory.forget_thread(store, thread_id)}
-
-
-@app.post("/tenants/{tenant}/forget")
-async def forget_tenant(tenant: Name, store: Store):
-    """Delete all of the tenant's own memory and records. Returns its threads: delete each with
-    the LangGraph server's `DELETE /threads/{thread_id}`."""
-    try:
-        threads = await memory.tenant_threads(store, tenant)
-        items = await memory.forget_tenant(store, tenant, action_namespace(tenant))
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from None
-    return {"tenant": tenant, "threads": threads, "items": items}

@@ -447,11 +447,10 @@ EPISODE = {
     "action": "Proposed a record.",
     "result": "The reviewer rejected it: wrong owner.",
 }
-SHARED = memory.SHARED
 
 
-async def general(store, kind="semantic", content=FACT, tenant=None) -> str:
-    args = {"action": "create", "scope": memory.scope_of(tenant), "content": content}
+async def general(store, kind="semantic", content=FACT) -> str:
+    args = {"action": "create", "content": content}
     return await memory.write(store, kind, args, "test")
 
 
@@ -507,7 +506,7 @@ async def test_a_new_session_starts_with_a_copy_of_the_general_facts(
         await engine.run("t1", "Question again")
         [item] = await memory.items(engine.store, memory.session_namespace("t1"))
     [(key, copy)] = first["state"]["baseline"].items()
-    assert copy == {"content": FACT, "general": [SHARED, general_id]}
+    assert copy == {"content": FACT, "general": general_id}
     assert item.key == key and item.value == {"kind": "Triple", "content": FACT}  # seeded once
 
 
@@ -538,21 +537,6 @@ async def test_every_agent_gets_the_code_prompt_examples_and_facts(settings, scr
         assert "wrong owner" in system and "Unrelated." not in system  # a matching example
         assert '"object": "EPSS"' in system  # the session facts
     assert system_prompts(models.default, "Plan")[0].count("Agents:") == 1
-
-
-@pytest.mark.parametrize("tenants", [True, False])
-async def test_a_session_gets_only_the_facts_that_the_tenant_may_see(
-    settings, scripted, local_tools, tenants
-):
-    models = scripted(Plan=[PLAN], Result=[result()])
-    config = settings(graph="single", features={"critic": False}, memory={"tenants": tenants})
-    async with open_engine(config, models, local_tools[0]) as engine:
-        for name, tenant in [("shared", None), ("for a", "a"), ("for b", "b")]:
-            await general(engine.store, content={**FACT, "object": name}, tenant=tenant)
-        await engine.run("t1", "Question", tenant="a")
-        seen = await memory.snapshot(engine.store, memory.session_namespace("t1"))
-    objects = sorted(f["object"] for f in seen.values())
-    assert objects == (["for a", "shared"] if tenants else ["shared"])
 
 
 async def test_after_a_run_langmem_corrects_the_session_facts_without_approval(
@@ -659,7 +643,6 @@ async def test_closing_a_session_asks_for_approval_and_writes_only_what_is_appro
     assert closed["status"] == "awaiting_review" and len(requests) == 3
     assert change["args"] == {
         "action": "update",
-        "scope": SHARED,
         "content": CORRECTED,
         "id": general_id,
     }
@@ -726,7 +709,6 @@ async def test_a_deleted_copy_asks_to_remove_its_general_fact(settings, scripted
         [old] = (await memory.listed(engine.store, "semantic", archived=True)).values()
     assert request["args"] == {
         "action": "delete",
-        "scope": SHARED,
         "content": FACT,
         "id": general_id,
     }
@@ -816,55 +798,23 @@ async def test_a_close_that_fails_outside_the_model_does_not_eat_the_next_reques
     assert after["status"] == "done"
 
 
-async def test_a_session_keeps_the_tenant_of_its_first_request(settings, scripted, local_tools):
-    models = scripted(Plan=[PLAN], Result=[result()])
-    config = settings(graph="single", features={"critic": False}, memory={"tenants": True})
-    async with open_engine(config, models, local_tools[0]) as engine:
-        first = await engine.run("t1", "Question", tenant="a")
-        second = await engine.run("t1", "Question", tenant="b")
-    assert first["status"] == "done" and first["state"]["session_tenant"] == "a"
-    assert second["status"] == "blocked"
-    assert second["state"]["violations"] == ["tenant_changed_in_session"]
-
-
-async def test_a_tenant_correction_to_a_shared_fact_is_a_shared_request(
-    settings, scripted, local_tools
-):
-    models = scripted(Plan=[PLAN, PLAN], Result=[result(), result()])
-    features = {**REFLECT_ON, "procedural_memory": False}
-    config = settings(graph="single", features=features, memory={"tenants": True})
-    async with open_engine(config, models, local_tools[0]) as engine:
-        general_id = await general(engine.store)
-        [copy_key] = (await engine.run("t1", "Question", tenant="a"))["state"]["baseline"]
-        models.default.script["Result"].insert(0, remember(CORRECTED, "update", copy_key))
-        await engine.run("t1", "Question again", tenant="a")
-        drafts = memory.draft_namespace("t1", "semantic")
-        fix = patch(drafts, general_id, "predicate", CORRECTED["predicate"])
-        models.default.script["Triple"] = [{"calls": [("Triple", GENERAL), fix]}]
-        requests = asked(await engine.close("t1"))
-    scopes = {r["args"]["action"]: r["args"]["scope"] for r in requests}
-    assert scopes == {"create": "a", "update": SHARED}  # a new fact stays with tenant a
-
-
-async def test_forget_a_tenant_deletes_its_threads_and_memory_only(settings, scripted, local_tools):
+async def test_forget_a_thread_deletes_it_and_keeps_general_memory(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN, PLAN], Result=[remember(OWNER), result(), result()])
-    config = settings(graph="single", features={"critic": False}, memory={"tenants": True})
+    config = settings(graph="single", features={"critic": False})
     async with open_engine(config, models, local_tools[0]) as engine:
-        shared = await general(engine.store)
-        await general(engine.store, tenant="a")
-        await general(engine.store, tenant="b")
-        await engine.run("t1", "Question", tenant="a")
-        await engine.run("t2", "Question", tenant="b")
-        gone = await engine.forget_tenant("a")
+        kept = await general(engine.store)
+        await engine.run("t1", "Question")
+        await engine.run("t2", "Question")
+        gone = await engine.forget_thread("t1")
         t1 = await engine.status("t1")
         t2 = await engine.status("t2")
         left = await memory.namespaces(engine.store, ())
-        shared_left = await memory.listed(engine.store, "semantic")
-    assert gone["threads"] == ["t1"] and gone["items"] > 0
+        general_left = await memory.listed(engine.store, "semantic")
+    assert gone["items"] > 0
     assert t1["state"] == {} and t2["state"]["status"] == "done"
-    assert not [n for n in left if "a" in n or "t1" in n]
-    assert ("general", "b", "semantic") in left and ("session", "t2", "semantic") in left
-    assert list(shared_left) == [shared]
+    assert not [n for n in left if "t1" in n]
+    assert ("session", "t2", "semantic") in left
+    assert list(general_left) == [kept]
 
 
 def test_the_summarize_flag_adds_the_langmem_summary_step(settings, scripted, local_tools):

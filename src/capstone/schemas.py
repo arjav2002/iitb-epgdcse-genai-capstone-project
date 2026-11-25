@@ -97,8 +97,6 @@ class InputState(TypedDict):
     """A new request on the thread. Each request starts a new run."""
     close: NotRequired[bool]
     """True closes the session: reflect on it, and propose general memory for review."""
-    tenant: NotRequired[str]
-    """The organization that the request is for. Used only when `memory.tenants` is on."""
 
 
 def merge(old: dict | None, new: dict | None) -> dict:
@@ -125,11 +123,9 @@ class State(InputState, total=False):
     review: dict
     action_result: Any
     baseline: dict[str, dict]
-    """Session memory key -> {"content", "general": [scope, key]} as it was at the start of the
+    """Session memory key -> {"content", "general": key} as it was at the start of the
     session (the copied general facts) or at the last close. The reflect step compares the session
     memory with it, because a LangMem update keeps only `content` in the stored value."""
-    session_tenant: str | None
-    """The tenant of the session's first request. A request for another tenant is blocked."""
     episodes_closed: list[str]
     """The keys of the session's episodes that a close already proposed."""
     messages_closed: int

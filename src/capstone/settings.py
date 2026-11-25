@@ -161,14 +161,11 @@ class Memory(Strict):
     similar: int = 5
     """At close, give the store manager this many similar general items for each new one."""
     max_episodes: int = 200
-    """Keep at most this many general episodes in each scope. The oldest go to the archive."""
+    """Keep at most this many general episodes. The oldest go to the archive."""
     optimizer: Literal["prompt_memory", "metaprompt", "gradient"] = "prompt_memory"
     """The LangMem prompt optimizer that proposes prompt changes at close and in eval."""
     playbook: str = ""
     """A frozen playbook name. Empty: use the approved general memory as it is now."""
-    tenants: bool = False
-    """Keep the general memory and action records of each tenant apart. Shared items (no
-    tenant) still apply to every tenant. Off: all memory is shared."""
 
 
 class Settings(Strict):

@@ -34,25 +34,21 @@ async def test_no_token_configured_fails_closed(monkeypatch):
 async def test_list_freeze_and_forget_memory(client):
     http, memory_store = client
     fact = {"subject": "KEV", "predicate": "is checked before", "object": "EPSS", "context": None}
-    args = {"action": "create", "scope": "a", "content": fact}
+    args = {"action": "create", "content": fact}
     key = await memory.write(memory_store, "semantic", args, "test")
-    await memory.register(memory_store, "a", "t1")
-    assert http.get("/memory/semantic").json() == {}
-    listed = http.get("/memory/semantic", params={"tenant": "a"}).json()
+    listed = http.get("/memory/semantic").json()
     assert listed[key]["content"] == fact
     assert http.get("/memory/procedural").status_code == 422
-    assert http.get("/memory/semantic", params={"tenant": "_shared"}).status_code == 422
 
     counts = {"semantic": 1, "episodic": 0}
-    frozen = http.post("/playbooks/v1/freeze", params={"tenant": "a"}).json()
+    frozen = http.post("/playbooks/v1/freeze").json()
     assert frozen == {"playbook": "v1", "items": counts}
     assert http.post("/playbooks/v1/freeze").status_code == 409
 
-    assert http.post("/threads/t1/forget").json() == {"thread_id": "t1", "items": 0}
-    await memory.register(memory_store, "a", "t2")
-    gone = http.post("/tenants/a/forget").json()
-    assert gone["threads"] == ["t2"] and gone["items"] >= 2
-    assert http.get("/memory/semantic", params={"tenant": "a"}).json() == {}
+    session = memory.session_namespace("t1")
+    await memory_store.aput(session, "k", memory.value("semantic", fact))
+    assert http.post("/threads/t1/forget").json() == {"thread_id": "t1", "items": 1}
+    assert list(http.get("/memory/semantic").json()) == [key]
 
 
 def test_metrics_count_log_events_and_need_no_secret_labels(client):

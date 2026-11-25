@@ -25,11 +25,9 @@ def scrub(text: str) -> str:
     return SECRET.sub("[REDACTED]", text)
 
 
-def rule_findings(text: str, request: str | None = None) -> list[str]:
-    """The length limit is for `request` (default: all the text). The other rules check all
-    the text."""
+def rule_findings(text: str) -> list[str]:
     findings = []
-    if len(text if request is None else request) > MAX_REQUEST_CHARS:
+    if len(text) > MAX_REQUEST_CHARS:
         findings.append("too_long")
     if INJECTION.search(text):
         findings.append("instruction_like_text")
@@ -49,5 +47,5 @@ async def classify(model: BaseChatModel | None, text: str) -> list[str]:
     return []
 
 
-async def check(model: BaseChatModel | None, text: str, request: str | None = None) -> list[str]:
-    return rule_findings(text, request) + await classify(model, text)
+async def check(model: BaseChatModel | None, text: str) -> list[str]:
+    return rule_findings(text) + await classify(model, text)

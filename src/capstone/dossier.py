@@ -1,8 +1,8 @@
 """The case text of C0: the request, followed by the outputs of the case's read tools.
 
-C0 is one model call with no tools. So the engine calls the case's `context` tools before the
-run, outside the graph, with the same MCP tools that the agents of C1 and C2 use. LangGraph
-does not see these calls: it gets only the text. Each output is one `### case:<tool>` block,
+C0 is one model call with no tools. So its `case_data` node calls the input's `case_tools`
+before that call, with the same MCP tools that the agents of C1 and C2 use. Each output is one
+`### case:<tool>` block,
 with one `path: value` line for each fact, so that a model can quote a fact exactly. The block
 heading is the passage ID that a citation names.
 
@@ -27,7 +27,6 @@ from capstone.logs import get_logger
 from capstone.tools import is_write
 
 HEADING = "## Case data"
-BLOCK = re.compile(r"^### (case:\S+)$", re.MULTILINE)
 log = get_logger("capstone.dossier")
 LONG = 200
 """Characters from which a text that an earlier block shows is left out."""
@@ -101,16 +100,3 @@ def text(request: str, data: dict[str, str]) -> str:
         return request
     blocks = "\n\n".join(f"### {pid}\n{body}" for pid, body in data.items())
     return f"{request}\n\n{HEADING}\n{blocks}"
-
-
-def request_of(text_: str) -> str:
-    """The request part of a case text, without its case data."""
-    return text_.split(f"\n\n{HEADING}\n", 1)[0]
-
-
-def passages(text_: str) -> dict[str, str]:
-    """The case data blocks of a case text, by passage ID."""
-    if HEADING not in text_:
-        return {}
-    parts = BLOCK.split(text_.split(HEADING, 1)[1])
-    return {pid: body.strip("\n") for pid, body in zip(parts[1::2], parts[2::2], strict=True)}

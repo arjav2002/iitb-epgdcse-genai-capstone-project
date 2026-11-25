@@ -1,23 +1,26 @@
-"""Open the models, MCP tools, checkpointer, and store, then run or resume threads."""
+"""Open the models, MCP tools, checkpointer, and store; run, resume, and inspect threads.
+
+The graph is a plain compiled LangGraph graph. `configure` gives it the same run settings in
+the CLI and on the LangGraph server (`capstone.server`)."""
 
 import json
 import time
-from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
-from dataclasses import dataclass
+from contextlib import asynccontextmanager
 from typing import Any
+from uuid import UUID
 
+from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.tools import BaseTool
-from langgraph.store.base import BaseStore
-from langgraph.types import Command
+from langgraph.callbacks import GraphCallbackHandler, GraphInterruptEvent
 
-from capstone import dossier, inference, memory, metrics, tracing
+from capstone import inference, memory, metrics, tracing
 from capstone.graph import Models, build
 from capstone.logs import get_logger
 from capstone.settings import Index, Inference, Settings
 from capstone.tools import load_tools
 
 log = get_logger("capstone.runtime")
+RECURSION_LIMIT = 60
 
 
 def chat_model(settings: Settings, name: str):
@@ -71,141 +74,125 @@ def jsonable(value: Any) -> Any:
     return json.loads(json.dumps(value, default=lambda o: getattr(o, "__dict__", str(o))))
 
 
-@dataclass
-class Engine:
-    settings: Settings
-    graph: Any
-    store: BaseStore
-    tools: list[BaseTool]
+class RunLog(AsyncCallbackHandler, GraphCallbackHandler):
+    """Logs `run_start` and `run_end` for each graph run, in the CLI and on the LangGraph
+    server. `capstone.metrics` counts the runs from `run_end`."""
 
-    def config(self, thread_id: str, callbacks: list | None = None) -> dict:
-        return {
-            "configurable": {"thread_id": thread_id},
-            "recursion_limit": 60,
-            "callbacks": [*tracing.callbacks(self.settings), *(callbacks or [])],
-            "metadata": tracing.metadata(self.settings, thread_id),
-            "run_name": "capstone",
-        }
+    def __init__(self):
+        self.started: dict[UUID, tuple[float, str | None]] = {}
+        self.paused: set[UUID] = set()
 
-    async def stream(
-        self,
-        thread_id: str,
-        request: str | None = None,
-        decision=None,
-        callbacks: list | None = None,
-        close: bool = False,
-        context: list[dict] | None = None,
-    ):
-        """Start a run, continue it after a crash (no arguments), answer a review, or close the
-        session. With `context` (read tool calls, `{"tool": ..., "args": {...}}`), C0 gets the
-        case text: the engine calls these tools here, outside the graph, and puts their outputs
-        in the request. C1 and C2 find the case data with their own tools, so they ignore it."""
-        if request is not None and context:
-            if self.settings.graph == "fixed":
-                request = dossier.text(request, await dossier.case_data(self.tools, context))
+    def on_interrupt(self, event: GraphInterruptEvent) -> None:
+        if event.run_id is not None:
+            self.paused.add(event.run_id)
+
+    async def on_chain_start(self, serialized, inputs, *, run_id, parent_run_id=None, **kwargs):
+        if parent_run_id is None:
+            thread_id = (kwargs.get("metadata") or {}).get("thread_id")
+            self.started[run_id] = (time.monotonic(), thread_id)
+            log.info("run_start", thread_id=thread_id)
+
+    async def on_chain_end(self, outputs, *, run_id, parent_run_id=None, **kwargs):
+        if parent_run_id is None and run_id in self.started:
+            if run_id in self.paused:
+                status = "awaiting_review"
             else:
-                log.info("context_not_used", thread_id=thread_id, graph=self.settings.graph)
-        if close:
-            payload: Any = {"close": True}
-        elif request is not None:
-            payload = {"request": request, "close": False}
-        elif decision is not None:
-            payload = Command(resume=decision)
-        else:
-            payload = None
-        started = time.monotonic()
-        kind = (
-            "close"
-            if close
-            else "start"
-            if request is not None
-            else "review"
-            if decision is not None
-            else "resume"
-        )
-        log.info("run_start", thread_id=thread_id, kind=kind, config=self.settings.version)
-        failed = None
-        try:
-            async for update in self.graph.astream(
-                payload, self.config(thread_id, callbacks), stream_mode="updates"
-            ):
-                yield jsonable(update)
-        except BaseException as error:
-            failed = type(error).__name__
-            raise
-        finally:
-            status = (await self.status(thread_id))["status"]
-            fields = {
-                "thread_id": thread_id,
-                "status": status,
-                "error": failed,
-                "seconds": round(time.monotonic() - started, 3),
-            }
-            (log.error if failed else log.info)("run_end", **fields)
-            tracing.flush(self.settings)
+                status = (outputs if isinstance(outputs, dict) else {}).get("status")
+            self.end(run_id, status or "unknown", None)
 
-    async def run(
-        self,
-        thread_id: str,
-        request: str | None = None,
-        decision=None,
-        callbacks: list | None = None,
-        context: list[dict] | None = None,
-    ) -> dict:
-        async for _ in self.stream(thread_id, request, decision, callbacks, context=context):
-            pass
-        return await self.status(thread_id)
+    async def on_chain_error(self, error, *, run_id, parent_run_id=None, **kwargs):
+        if parent_run_id is None and run_id in self.started:
+            self.end(run_id, "interrupted", type(error).__name__)
 
-    async def close(self, thread_id: str) -> dict:
-        """Close the session: the reflect step proposes general memory from it."""
-        async for _ in self.stream(thread_id, close=True):
-            pass
-        return await self.status(thread_id)
+    def end(self, run_id: UUID, status: str, error: str | None) -> None:
+        self.paused.discard(run_id)
+        started, thread_id = self.started.pop(run_id)
+        seconds = round(time.monotonic() - started, 3)
+        fields = {"thread_id": thread_id, "status": status, "error": error, "seconds": seconds}
+        (log.error if error else log.info)("run_end", **fields)
 
-    async def forget_thread(self, thread_id: str) -> dict:
-        """Delete the thread's checkpoints and its session memory."""
-        await self.graph.checkpointer.adelete_thread(thread_id)
-        items = await memory.forget_thread(self.store, thread_id)
-        log.info("forget_thread", thread_id=thread_id, items=items)
-        return {"thread_id": thread_id, "items": items}
 
-    async def status(self, thread_id: str) -> dict:
-        snapshot = await self.graph.aget_state({"configurable": {"thread_id": thread_id}})
-        values = dict(snapshot.values)
-        interrupts = [jsonable(i.value) for i in snapshot.interrupts]
-        if interrupts:
-            status = "awaiting_review"
-        elif snapshot.next:
-            status = "interrupted"
-        else:
-            status = values.get("status", "unknown")
-        return {"thread_id": thread_id, "status": status, "review": interrupts, "state": values}
+def configure(compiled, settings: Settings):
+    """The run settings of every graph run, in the CLI and on the LangGraph server."""
+    return compiled.with_config(
+        recursion_limit=RECURSION_LIMIT,
+        callbacks=[*tracing.callbacks(settings), RunLog()],
+        metadata={"config_version": settings.version, "graph": settings.graph},
+    )
+
+
+def thread(thread_id: str, callbacks: list | None = None) -> dict:
+    """The config of one run on a thread. Langfuse groups the thread's traces by
+    `langfuse_session_id`."""
+    return {
+        "configurable": {"thread_id": thread_id},
+        "metadata": {"langfuse_session_id": thread_id},
+        "callbacks": callbacks or [],
+    }
+
+
+def request(text: str, case_tools: list[dict] | None = None) -> dict:
+    """The graph input of a new request. `case_tools` are C0's read tool calls (`dossier`)."""
+    return {"request": text, "close": False, **({"case_tools": case_tools} if case_tools else {})}
+
+
+CLOSE = {"close": True}
+"""The graph input that closes the session."""
+
+
+async def status(graph, thread_id: str) -> dict:
+    snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id}})
+    values = dict(snapshot.values)
+    interrupts = [jsonable(i.value) for i in snapshot.interrupts]
+    if interrupts:
+        state = "awaiting_review"
+    elif snapshot.next:
+        state = "interrupted"
+    else:
+        state = values.get("status", "unknown")
+    return {"thread_id": thread_id, "status": state, "review": interrupts, "state": values}
+
+
+async def run(graph, thread_id: str, input_: Any, callbacks: list | None = None) -> dict:
+    """Run the graph on the thread to its end or its next pause, then give its status. The
+    input is a LangGraph input: `request(...)`, `CLOSE`, `Command(resume=...)` for a review,
+    or `None` to continue after a crash."""
+    await graph.ainvoke(input_, thread(thread_id, callbacks))
+    return await status(graph, thread_id)
+
+
+async def forget_thread(graph, thread_id: str) -> dict:
+    """Delete the thread's checkpoints and its session memory."""
+    await graph.checkpointer.adelete_thread(thread_id)
+    items = await memory.forget_thread(graph.store, thread_id)
+    log.info("forget_thread", thread_id=thread_id, items=items)
+    return {"thread_id": thread_id, "items": items}
 
 
 @asynccontextmanager
-async def open_engine(
+async def open_graph(
     settings: Settings,
     models: Models | None = None,
     tools: list[BaseTool] | None = None,
     embeddings=None,
-) -> AsyncIterator[Engine]:
-    async with AsyncExitStack() as stack:
-        metrics.enable()
-        saver, store = await stack.enter_async_context(
-            persistence(
-                settings.database,
-                store_index(settings.memory.index, embeddings, settings.inference),
-            )
-        )
+):
+    """The compiled graph with the Postgres checkpointer and store, outside the LangGraph
+    server: for the CLI and the tests."""
+    metrics.enable()
+    index = store_index(settings.memory.index, embeddings, settings.inference)
+    async with persistence(settings.database, index) as (saver, store):
         tools = await load_tools(settings) if tools is None else tools
         log.info(
-            "engine_open",
+            "graph_open",
             config=settings.version,
             graph=settings.graph,
             servers=sorted(settings.servers),
             tools=[t.name for t in tools],
         )
-        graph = build(settings, models or default_models(settings), tools).compile(
+        compiled = build(settings, models or default_models(settings), tools).compile(
             checkpointer=saver, store=store
         )
-        yield Engine(settings, graph, store, tools)
+        try:
+            yield configure(compiled, settings)
+        finally:
+            tracing.flush(settings)

@@ -5,7 +5,8 @@ from conftest import NO_OBJECTIONS, PLAN, result
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import StructuredTool
 
-from capstone.runtime import open_engine
+from capstone import runtime
+from capstone.runtime import open_graph
 from capstone.tools import ToolHooks, agent_tools, is_write, load_tools
 
 
@@ -78,8 +79,8 @@ async def test_tool_budget_stops_extra_calls(settings, scripted):
         Critique=[NO_OBJECTIONS],
     )
     config = settings(graph="single", budget={"tool_calls": 1})
-    async with open_engine(config, models, tools) as engine:
-        outcome = await engine.run("t1", "Question")
+    async with open_graph(config, models, tools) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
     assert calls == ["a"]
 

@@ -15,6 +15,8 @@ A close (`{"close": true}`): `reflect`
 
 - `work` is `fixed` (C0), `single` (C1), `team` (C2: supervisor, specialists as tools, typed hand-off),
   or `pipeline` (fixed stages of specialists, then a decider). Set it with `graph` in the JSON.
+- `fixed` (C0): the `case_data` node calls the tools in the input `case_tools`
+  (`[{"tool": ..., "args": {...}}]`) and puts the results in `case_data`. Then one model call answers.
 - `pipeline`: the `fixed.tools` run once with the request (retrieve). Then each stage of
   `pipeline.stages` runs. The agents of one stage run at the same time, and each stage sees the
   reports of the earlier stages. A failed agent gives an error report, and the others go on.
@@ -192,7 +194,7 @@ to approve them, with the LangChain human-in-the-loop format.
 - Prompts: LangMem's `create_multi_prompt_optimizer` (`memory.optimizer`) reads the session's
   new messages, with the new episodes as feedback. The changes go to `proposed_prompts` in the
   state. `capstone prompts diff <thread>` prints them as a diff, for a code review.
-- Close a session with `capstone close <thread>`, `Engine.close()`, or the input `{"close": true}`.
+- Close a session with `capstone close <thread>` or the input `{"close": true}` (`runtime.CLOSE`).
 - The interrupt value is a `HITLRequest`: `action_requests` (`name`, `args`, `description`) and
   `review_configs`. Resume the thread with a `HITLResponse`:
   `{"decisions": [{"type": "approve"} | {"type": "edit", "edited_action": {...}} | {"type": "reject"}]}`,
@@ -213,7 +215,7 @@ to approve them, with the LangChain human-in-the-loop format.
 
 ## Forget
 
-- `capstone forget <thread>` (or `Engine.forget_thread`) deletes the thread's checkpoints and
+- `capstone forget <thread>` (or `runtime.forget_thread`) deletes the thread's checkpoints and
   its session memory.
 - General items stay. They are general knowledge, not about one case.
 
@@ -227,7 +229,8 @@ Set the level with `--log-level`.
 `GET /metrics` gives Prometheus metrics, with the same bearer token as the other routes.
 `capstone.metrics` counts them from the log events: tokens, cost, and seconds for each model,
 tool calls, blocks, invalid citations, reviews, actions, and runs. The labels never hold thread
-IDs or user text. Runs are counted only by the CLI engine (`run_end`).
+IDs or user text. Runs are counted from `run_end`. The `runtime.RunLog` callback writes it for
+each graph run, in the CLI and on the server.
 
 
 ## Models
@@ -287,9 +290,11 @@ To answer a memory review, resume it with `Command(resume={"decisions": [...]})`
 
 
 The CLI runs the graph in the same process:
-`load_settings()` -> `runtime.open_engine()` -> `graph.build()` -> `Engine.stream()` or `Engine.run()`.
+`load_settings()` -> `runtime.open_graph()` -> `graph.build()` -> `graph.astream()` or `runtime.run()`.
 
-`open_engine()` opens the Postgres checkpointer and store, and it loads the MCP tools.
+`open_graph()` opens the Postgres checkpointer and store, and it loads the MCP tools.
+The CLI and the server both call `runtime.configure()`. It sets the recursion limit, the tracing
+callbacks, and `RunLog`.
 
 
 Each graph has its own file in `src/capstone/graphs/`: `c0.py` (`graph: fixed`), `c1.py`

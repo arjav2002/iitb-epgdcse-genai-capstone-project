@@ -3,9 +3,11 @@ import json
 import pytest
 from conftest import PLAN, result
 from langchain_core.tools import StructuredTool
+from langgraph.types import Command
 
+from capstone import runtime
 from capstone.modules.cve_intelligence.policy import governance
-from capstone.runtime import open_engine
+from capstone.runtime import open_graph
 
 RULE = "capstone.modules.cve_intelligence.policy:governance"
 DRAFT = {"tool": "create_assessment_draft", "arguments": {"finding_id": 7, "decision": "patch"}}
@@ -103,7 +105,7 @@ async def test_no_rules_is_a_note_not_a_block():
     assert verdict.violations == [] and verdict.notes == ["governance: no active rules"]
 
 
-def draft_engine(settings, scripted, tools):
+def draft_graph(settings, scripted, tools):
     config = settings(
         graph="single",
         features={"critic": False},
@@ -112,13 +114,13 @@ def draft_engine(settings, scripted, tools):
         approval_argument="",
     )
     models = scripted(Plan=[PLAN], Result=[result(action=DRAFT)])
-    return open_engine(config, models, tools)
+    return open_graph(config, models, tools)
 
 
 async def test_the_policy_step_blocks_a_draft_that_a_rule_blocks(settings, scripted):
     calls = []
-    async with draft_engine(settings, scripted, fake_tools([rule("kev", "BLOCK")], calls)) as e:
-        outcome = await e.run("t1", "Decide.")
+    async with draft_graph(settings, scripted, fake_tools([rule("kev", "BLOCK")], calls)) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Decide."))
     assert outcome["status"] == "blocked"
     assert outcome["state"]["violations"] == ["governance:kev:BLOCK"]
     assert not any(c[0] == "write" for c in calls)
@@ -127,12 +129,14 @@ async def test_the_policy_step_blocks_a_draft_that_a_rule_blocks(settings, scrip
 async def test_the_reviewer_sees_the_notes_with_the_draft(settings, scripted):
     calls = []
     tools = fake_tools([rule("pci", "NEEDS_APPROVAL")], calls)
-    async with draft_engine(settings, scripted, tools) as engine:
-        outcome = await engine.run("t1", "Decide.")
+    async with draft_graph(settings, scripted, tools) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Decide."))
         assert outcome["status"] == "awaiting_review"
         review = outcome["review"][0]
         assert review["policy_notes"] == ["governance:pci:NEEDS_APPROVAL"]
-        done = await engine.run(
-            "t1", decision={"decision": "approve", "payload_sha256": review["payload_sha256"]}
+        done = await runtime.run(
+            graph,
+            "t1",
+            Command(resume={"decision": "approve", "payload_sha256": review["payload_sha256"]}),
         )
     assert done["status"] == "done" and ("write", 7, "patch") in calls

@@ -9,10 +9,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from dotenv import load_dotenv
+from langgraph.types import Command
 
-from capstone import console, evaluation, logs, memory
+from capstone import console, evaluation, logs, memory, runtime
 from capstone import team as teams
-from capstone.runtime import chat_model, open_engine
+from capstone.runtime import CLOSE, chat_model, open_graph
 from capstone.settings import Settings, load_settings
 
 log = logs.get_logger("capstone.cli")
@@ -27,12 +28,12 @@ def show(value) -> None:
 
 
 async def run(args) -> int:
-    async with open_engine(settings_of(args)) as engine:
+    async with open_graph(settings_of(args)) as graph:
         thread_id = args.thread or uuid4().hex
-        stream = engine.stream(thread_id, args.request)
-        async for update in stream:
-            show(update)
-        show(await engine.status(thread_id))
+        request, config = runtime.request(args.request), runtime.thread(thread_id)
+        async for update in graph.astream(request, config, stream_mode="updates"):
+            show(runtime.jsonable(update))
+        show(await runtime.status(graph, thread_id))
     return 0
 
 
@@ -42,23 +43,23 @@ async def review(args) -> int:
         decision["payload_sha256"] = args.sha
     if args.payload:
         decision["payload"] = json.loads(Path(args.payload).read_text("utf-8"))
-    async with open_engine(settings_of(args)) as engine:
-        if (await engine.status(args.thread))["status"] != "awaiting_review":
+    async with open_graph(settings_of(args)) as graph:
+        if (await runtime.status(graph, args.thread))["status"] != "awaiting_review":
             log.error("not_awaiting_review", thread_id=args.thread)
             return 2
-        show(await engine.run(args.thread, decision=decision))
+        show(await runtime.run(graph, args.thread, Command(resume=decision)))
     return 0
 
 
 async def resume(args) -> int:
-    async with open_engine(settings_of(args)) as engine:
-        show(await engine.run(args.thread))
+    async with open_graph(settings_of(args)) as graph:
+        show(await runtime.run(graph, args.thread, None))
     return 0
 
 
 async def close(args) -> int:
-    async with open_engine(settings_of(args)) as engine:
-        outcome = await engine.close(args.thread)
+    async with open_graph(settings_of(args)) as graph:
+        outcome = await runtime.run(graph, args.thread, CLOSE)
         show(
             {
                 "thread_id": args.thread,
@@ -71,21 +72,21 @@ async def close(args) -> int:
 
 
 async def status(args) -> int:
-    async with open_engine(settings_of(args)) as engine:
-        show(await engine.status(args.thread))
+    async with open_graph(settings_of(args)) as graph:
+        show(await runtime.status(graph, args.thread))
     return 0
 
 
 async def transcript(args) -> int:
-    async with open_engine(settings_of(args), tools=[]) as engine:
-        text = "\n".join(await console.render(engine.graph, args.thread))
+    async with open_graph(settings_of(args), tools=[]) as graph:
+        text = "\n".join(await console.render(graph, args.thread))
     print(console.colour(text) if console.use_colour() else text)
     return 0
 
 
-async def graph(args) -> int:
-    async with open_engine(settings_of(args), tools=[]) as engine:
-        print(engine.graph.get_graph().draw_mermaid())
+async def draw(args) -> int:
+    async with open_graph(settings_of(args), tools=[]) as graph:
+        print(graph.get_graph().draw_mermaid())
     return 0
 
 
@@ -108,13 +109,14 @@ async def evaluate(args) -> int:
         if (settings.models.judge)
         else None
     )
-    async with open_engine(settings) as engine:
-        report = await evaluation.evaluate(engine, cases, judge, args.timeout, args.repeat)
-        if args.reflect:
-            model = chat_model(settings, settings.models.default)
-            report["proposed_prompts"] = await evaluation.reflect(
-                engine, model, report["runs"][-1]["rows"], cases
-            )
+    async with open_graph(settings) as graph:
+        report = await evaluation.evaluate(graph, cases, judge, args.timeout, args.repeat)
+    report = {"config": settings.version, **report}
+    if args.reflect:
+        model = chat_model(settings, settings.models.default)
+        report["proposed_prompts"] = await evaluation.reflect(
+            settings, model, report["runs"][-1]["rows"], cases
+        )
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(report, indent=2, default=str), "utf-8")
@@ -160,12 +162,12 @@ async def kappa(args) -> int:
 
 
 async def memory_command(args) -> int:
-    async with open_engine(settings_of(args), tools=[]) as engine:
-        store = engine.store
+    async with open_graph(settings_of(args), tools=[]) as graph:
+        store = graph.store
         if args.action == "list":
             show(await memory.listed(store, args.kind, args.archived))
         elif args.action == "review":
-            return await memory_review(engine, args)
+            return await memory_review(graph, args)
         elif args.action == "freeze":
             items = await memory.freeze(store, args.name)
             show({"playbook": args.name, "items": items})
@@ -174,13 +176,13 @@ async def memory_command(args) -> int:
     return 0
 
 
-async def memory_review(engine, args) -> int:
+async def memory_review(graph, args) -> int:
     """Answer a thread's general-memory review: a LangChain `HITLResponse`, from a JSON file
     (`{"decisions": [...]}`), or approve or reject every request."""
     if not args.thread:
         log.error("review_needs_thread", hint="use --thread")
         return 2
-    current = await engine.status(args.thread)
+    current = await runtime.status(graph, args.thread)
     asked = [r for r in current["review"] if "action_requests" in r]
     if not asked:
         log.error("no_memory_review", thread_id=args.thread)
@@ -193,7 +195,7 @@ async def memory_review(engine, args) -> int:
     else:
         show(asked[0])
         return 0
-    show(await engine.run(args.thread, decision=response))
+    show(await runtime.run(graph, args.thread, Command(resume=response)))
     return 0
 
 
@@ -201,8 +203,8 @@ async def prompts_command(args) -> int:
     """Print the proposed prompt changes of a thread as a diff of the prompts in code."""
     settings = settings_of(args)
     current = teams.load(settings.team).agent_prompts(settings.graph)
-    async with open_engine(settings, tools=[]) as engine:
-        proposed = (await engine.status(args.thread))["state"].get("proposed_prompts", {})
+    async with open_graph(settings, tools=[]) as graph:
+        proposed = (await runtime.status(graph, args.thread))["state"].get("proposed_prompts", {})
     for agent, text in sorted(proposed.items()):
         before = current.get(agent, "").splitlines(keepends=True)
         after = (text + "\n").splitlines(keepends=True)
@@ -213,8 +215,8 @@ async def prompts_command(args) -> int:
 
 
 async def forget(args) -> int:
-    async with open_engine(settings_of(args), tools=[]) as engine:
-        show(await engine.forget_thread(args.thread))
+    async with open_graph(settings_of(args), tools=[]) as graph:
+        show(await runtime.forget_thread(graph, args.thread))
     return 0
 
 
@@ -248,7 +250,7 @@ def parser() -> argparse.ArgumentParser:
         p.add_argument("thread")
         p.set_defaults(handler=handler)
 
-    commands.add_parser("graph").set_defaults(handler=graph)
+    commands.add_parser("graph").set_defaults(handler=draw)
 
     p = commands.add_parser("eval")
     p.add_argument("cases", help="A JSONL file or a folder of them.")

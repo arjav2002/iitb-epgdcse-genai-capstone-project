@@ -182,8 +182,6 @@ async def test_the_optimizer_proposes_only_changed_prompts(which, new_prompt, pr
 
 
 async def test_eval_reflect_proposes_prompt_changes_from_failed_dev_cases(store, settings):
-    from types import SimpleNamespace
-
     from capstone import evaluation
 
     model = ScriptedModel(
@@ -192,7 +190,6 @@ async def test_eval_reflect_proposes_prompt_changes_from_failed_dev_cases(store,
             "GeneralResponse": [{"logic": "l", "update_prompt": True, "new_prompt": "Check."}],
         }
     )
-    engine = SimpleNamespace(settings=settings(graph="single"), store=store)
     cases = [
         {"id": "d1", "split": "dev", "request": "q1", "expect": {"status": "done"}},
         {"id": "d2", "split": "dev", "request": "q2"},
@@ -201,7 +198,9 @@ async def test_eval_reflect_proposes_prompt_changes_from_failed_dev_cases(store,
         {"id": "d1", "passed": False, "failures": ["status"], "result": {"answer": "a"}},
         {"id": "d2", "passed": True, "failures": [], "result": {}},
     ]
-    assert await evaluation.reflect(engine, model, rows, cases) == {"critic": "Check."}
+    assert await evaluation.reflect(settings(graph="single"), model, rows, cases) == {
+        "critic": "Check."
+    }
     trajectories = model.received[0][-1].content
     assert "q1" in trajectories and "q2" not in trajectories
 

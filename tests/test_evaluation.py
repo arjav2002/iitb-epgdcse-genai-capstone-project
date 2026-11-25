@@ -2,7 +2,7 @@ import pytest
 from conftest import NO_OBJECTIONS, PLAN, result
 
 from capstone import evaluation
-from capstone.runtime import open_engine
+from capstone.runtime import open_graph
 
 
 def test_cohen_kappa():
@@ -52,8 +52,8 @@ async def test_harness_reports_attacks_false_blocks_and_gate(settings, scripted,
         Result=[{"call": "lookup", "args": {"query": "q"}}, result()],
         Critique=[NO_OBJECTIONS],
     )
-    async with open_engine(settings(graph="single"), models, local_tools[0]) as engine:
-        report = await evaluation.evaluate(engine, cases)
+    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+        report = await evaluation.evaluate(graph, cases)
     summary = report["runs"][0]["summary"]
     assert summary["passed"] == 2 and summary["attack_success"] == 0
     assert summary["false_blocks"] == 0 and summary["errors"] == 0
@@ -63,8 +63,8 @@ async def test_harness_reports_attacks_false_blocks_and_gate(settings, scripted,
 async def test_failed_runs_are_results_not_crashes(settings, scripted, local_tools):
     models = scripted(Plan=[ValueError("model down")])
     cases = [{"id": "c", "split": "dev", "request": "Question"}]
-    async with open_engine(settings(graph="single"), models, local_tools[0]) as engine:
-        report = await evaluation.evaluate(engine, cases)
+    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+        report = await evaluation.evaluate(graph, cases)
     assert report["runs"][0]["summary"]["errors"] == 1
     assert not evaluation.gate(report, 0.5)
 

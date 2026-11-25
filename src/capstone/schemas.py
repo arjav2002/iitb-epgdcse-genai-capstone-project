@@ -97,6 +97,10 @@ class InputState(TypedDict):
     """A new request on the thread. Each request starts a new run."""
     close: NotRequired[bool]
     """True closes the session: reflect on it, and propose general memory for review."""
+    case_tools: NotRequired[list[dict]]
+    """C0 only: the read tool calls (`{"tool": ..., "args": {...}}`) whose outputs are the case
+    data of this request (`capstone.dossier`). C1 and C2 find the case data with their own
+    tools, so they ignore it."""
 
 
 def merge(old: dict | None, new: dict | None) -> dict:
@@ -115,6 +119,8 @@ class State(InputState, total=False):
     plan: dict
     replans: int
     result: dict
+    case_data: dict[str, str]
+    """C0: this request's case data, passage ID -> text."""
     evidence: Annotated[dict[str, str], merge]
     """Passage ID -> text, for every passage that a tool returned in this thread."""
     critique: dict

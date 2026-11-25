@@ -11,9 +11,9 @@ from contextlib import asynccontextmanager
 
 from langgraph_sdk.runtime import ServerRuntime
 
-from capstone import inference, logs, metrics, tracing
+from capstone import inference, logs, metrics
 from capstone.graph import build
-from capstone.runtime import default_models
+from capstone.runtime import configure, default_models
 from capstone.settings import load_settings
 from capstone.tools import load_tools
 
@@ -24,11 +24,7 @@ async def graph(runtime: ServerRuntime):
     metrics.enable()
     settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.json"))
     tools = await load_tools(settings) if runtime.execution_runtime else []
-    compiled = build(settings, default_models(settings), tools).compile()
-    yield compiled.with_config(
-        callbacks=tracing.callbacks(settings),
-        metadata={"config_version": settings.version, "graph": settings.graph},
-    )
+    yield configure(build(settings, default_models(settings), tools).compile(), settings)
 
 
 async def embed_texts(texts: list[str]) -> list[list[float]]:

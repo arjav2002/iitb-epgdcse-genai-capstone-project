@@ -1,11 +1,11 @@
 """C0: a fixed workflow with one model call. There is no planner, critic, or tool for the model.
 
-START -> guard_input -> remember -> answer -> policy -> guard_output -> review -> act ->
-episode -> END
+START -> guard_input -> remember -> case_data -> answer -> policy -> guard_output -> review ->
+act -> episode -> END
 
-The request is the case text (`capstone.dossier`). The engine called the case's read tools
-before the run, outside the graph. `answer` is one agent (the `fixed` prompt) with no tools
-and no history. Its citations name the `### case:<tool>` blocks of the request.
+`case_data` is code: it calls the read tools of the input's `case_tools` (`capstone.dossier`).
+`answer` is one agent (the `fixed` prompt) with no tools and no history. It gets the request
+and the case data as one text. Its citations name the `### case:<tool>` blocks of that text.
 
 `answer` makes exactly one model call. It has no retry of any kind: no citation retry, no node
 retry, and no second try for an answer that does not fit the schema. Set
@@ -28,16 +28,21 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     p = parts(settings, models, tools)
     model = p.agent("fixed", [], Result, p.actions, memory_tools=False, fix_output=False)
 
+    async def case_data(state: State):
+        # The input keeps `case_tools` on the thread; clear it, so a later request without
+        # case tools gets no old case data.
+        data = await dossier.case_data(tools, state.get("case_tools") or [])
+        return {"case_data": data, "evidence": data, "case_tools": []}
+
     async def answer(state: State):
-        result, messages = await ask(model, state["request"])
-        return {
-            "result": result,
-            "evidence": dossier.passages(state["request"]),
-            "messages": messages,
-        }
+        text = dossier.text(state["request"], state.get("case_data", {}))
+        result, messages = await ask(model, text)
+        return {"result": result, "messages": messages}
 
     graph = base(p)
+    graph.add_node("case_data", case_data)
     graph.add_node("answer", answer)
-    graph.add_edge("remember", "answer")
+    graph.add_edge("remember", "case_data")
+    graph.add_edge("case_data", "answer")
     graph.add_edge("answer", "policy")
     return graph

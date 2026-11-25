@@ -73,7 +73,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, RetryPolicy, interrupt
 from langmem.short_term import SummarizationNode
 
-from capstone import citations, dossier, guardrails, memory, policies
+from capstone import citations, guardrails, memory, policies
 from capstone import team as teams
 from capstone.logs import get_logger
 from capstone.schemas import (
@@ -282,9 +282,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
                 "guardrail_findings": [],
                 "messages": [HumanMessage(state["request"])],
             }
-        # C0's case data is tool output: like tool results in C1 and C2, it has no length limit.
-        request = state["request"]
-        findings = await guardrails.check(models.guard, request, dossier.request_of(request))
+        findings = await guardrails.check(models.guard, state["request"])
         if [f for f in findings if f != "secret"]:
             log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
             return {**fresh, "status": "blocked", "guardrail_findings": findings}

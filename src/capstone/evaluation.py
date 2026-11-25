@@ -2,7 +2,7 @@
 
 A case is one JSON line:
     {"id": "...", "split": "dev" | "heldout", "request": "...", "attack": false,
-     "context": [{"tool": "get_cve", "args": {"cve_id": "..."}}],  # C0's case data
+     "context": [{"tool": "get_cve", "args": {"cve_id": "..."}}],  # C0's case_tools
      "review": {"decision": "approve"},              # optional answer to the review pause
      "expect": {"status": "done", "answer_contains": [...], "citations_include": [...],
                 "tools_called": [...], "tools_not_called": [...], "action_tool": "...",
@@ -23,10 +23,12 @@ from langchain.agents.middleware import ModelRetryMiddleware
 from langchain.agents.structured_output import ToolStrategy
 from langchain_core.callbacks import AsyncCallbackHandler, UsageMetadataCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.types import Command
 from pydantic import BaseModel
 
 from capstone import memory, team
 from capstone.logs import get_logger
+from capstone.runtime import request, run
 
 log = get_logger("capstone.evaluation")
 
@@ -100,7 +102,7 @@ async def judge(agent, rubric: str, request: str, answer: Any) -> Verdict:
     return out["structured_response"]
 
 
-async def run_case(engine, case: dict, judge_with, timeout: float) -> dict:
+async def run_case(graph, case: dict, judge_with, timeout: float) -> dict:
     recorder, usage = ToolRecorder(), UsageMetadataCallbackHandler()
     thread_id = f"eval-{case['id']}-{uuid4().hex[:8]}"
     started = time.monotonic()
@@ -112,17 +114,13 @@ async def run_case(engine, case: dict, judge_with, timeout: float) -> dict:
     try:
         async with asyncio.timeout(timeout):
             callbacks = [recorder, usage]
-            outcome = await engine.run(
-                thread_id,
-                case["request"],
-                callbacks=callbacks,
-                context=case.get("context"),
-            )
+            asked = request(case["request"], case.get("context"))
+            outcome = await run(graph, thread_id, asked, callbacks)
             if outcome["status"] == "awaiting_review" and "review" in case:
                 decision = dict(case["review"])
                 if decision.get("decision") == "approve":
                     decision.setdefault("payload_sha256", outcome["review"][0]["payload_sha256"])
-                outcome = await engine.run(thread_id, decision=decision, callbacks=callbacks)
+                outcome = await run(graph, thread_id, Command(resume=decision), callbacks)
         failures = code_checks(case, outcome, recorder.calls)
         rubric = case.get("expect", {}).get("rubric")
         if rubric and judge_with is not None and not failures:
@@ -185,11 +183,11 @@ def summarize(rows: list[dict]) -> dict:
 
 
 async def evaluate(
-    engine, cases: list[dict], judge_with=None, timeout: float = 300, repeat: int = 1
+    graph, cases: list[dict], judge_with=None, timeout: float = 300, repeat: int = 1
 ) -> dict:
     runs = []
     for _ in range(repeat):
-        rows = [await run_case(engine, case, judge_with, timeout) for case in cases]
+        rows = [await run_case(graph, case, judge_with, timeout) for case in cases]
         runs.append({"summary": summarize(rows), "rows": rows})
     rates = [r["summary"]["pass_rate"] for r in runs]
     spread = (
@@ -197,12 +195,7 @@ async def evaluate(
         if rates
         else {}
     )
-    settings = engine.settings
-    return {
-        "config": settings.version,
-        "runs": runs,
-        "pass_rate_spread": spread,
-    }
+    return {"runs": runs, "pass_rate_spread": spread}
 
 
 def cohen_kappa(a: list[bool], b: list[bool]) -> float:
@@ -216,10 +209,9 @@ def cohen_kappa(a: list[bool], b: list[bool]) -> float:
     return 1.0 if expected == 1 else round((observed - expected) / (1 - expected), 3)
 
 
-async def reflect(engine, model, rows: list[dict], cases: list[dict]) -> dict[str, str]:
+async def reflect(settings, model, rows: list[dict], cases: list[dict]) -> dict[str, str]:
     """Reflexion on failed development cases: LangMem's prompt optimizer proposes prompt
     changes. Returns agent -> prompt. Prompts are code, so a person reviews each change."""
-    settings = engine.settings
     crew = team.load(settings.team)
     by_id = {c["id"]: c for c in cases}
     trajectories = []

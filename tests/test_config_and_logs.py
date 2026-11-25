@@ -108,15 +108,6 @@ async def test_langgraph_server_factory_builds_the_same_graph(monkeypatch):
     assert '"capstone.server:graph"' in langgraph
 
 
-def test_the_length_limit_is_for_the_request_and_not_the_case_data():
-    from capstone import dossier
-
-    text = dossier.text("Question", {"case:x": "a: " + "b" * guardrails.MAX_REQUEST_CHARS})
-    assert guardrails.rule_findings(text, dossier.request_of(text)) == []
-    assert guardrails.rule_findings(text) == ["too_long"]
-    assert dossier.request_of(text) == "Question"
-
-
 def test_case_data_leaves_out_the_envelope_sql_columns_and_repeats():
     from capstone import dossier
 

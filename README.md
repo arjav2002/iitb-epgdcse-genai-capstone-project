@@ -157,7 +157,7 @@ for the session's own facts, `("session", thread_id, "semantic")`.
 - Set `features.session_memory` to `false` to turn it off.
 
 
-The state keeps a `baseline` of the copied facts and their general `[scope, key]`, so the close
+The state keeps a `baseline` of the copied facts and their general key, so the close
 can see what the session changed.
 
 
@@ -187,7 +187,7 @@ to approve them, with the LangChain human-in-the-loop format.
   is a `delete`. The drafts are then removed.
 - Episodes: the same store manager compares the new episodes with similar general episodes
   (`memory.similar`). It adds, merges, or removes episodes. When an episode adds nothing new,
-  there is no request. At most `memory.max_episodes` general episodes are kept in each scope.
+  there is no request. At most `memory.max_episodes` general episodes are kept.
   The oldest go to the archive.
 - Prompts: LangMem's `create_multi_prompt_optimizer` (`memory.optimizer`) reads the session's
   new messages, with the new episodes as feedback. The changes go to `proposed_prompts` in the

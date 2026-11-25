@@ -6,8 +6,7 @@ A case is one JSON line:
      "review": {"decision": "approve"},              # optional answer to the review pause
      "expect": {"status": "done", "answer_contains": [...], "citations_include": [...],
                 "tools_called": [...], "tools_not_called": [...], "action_tool": "...",
-                "rubric": "..."},                     # rubric: the judge checks it
-     "ideal": {...}}  # optional comment for people: the tools and outputs of an ideal run
+                "rubric": "..."}}                     # rubric: the judge checks it
 
 Code checks run first. The judge runs only for a rubric that code cannot check."""
 

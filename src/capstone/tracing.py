@@ -48,16 +48,6 @@ def callbacks(settings: Settings) -> list:
     return []
 
 
-def metadata(settings: Settings, thread_id: str) -> dict:
-    """Groups the traces of one thread. Langfuse reads `langfuse_session_id`."""
-    return {
-        "thread_id": thread_id,
-        "langfuse_session_id": thread_id,
-        "config_version": settings.version,
-        "graph": settings.graph,
-    }
-
-
 def flush(settings: Settings) -> None:
     if settings.tracing.backend == "langfuse":
         from langfuse import get_client

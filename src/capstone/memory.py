@@ -19,7 +19,6 @@ edited request is written, with LangMem's `manage_memory` tool."""
 
 import json
 import re
-from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
 
@@ -56,10 +55,6 @@ def session_namespace(thread: str, kind: str = "semantic") -> tuple[str, ...]:
 
 def draft_namespace(thread: str, kind: str) -> tuple[str, ...]:
     return ("drafts", thread, kind)
-
-
-def now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def parse(kind: str, content) -> dict:
@@ -137,7 +132,6 @@ async def archive(store: BaseStore, kind: str, item: Item, reason: str, source: 
         "source": source,
         "created_at": item.created_at.isoformat(),
         "updated_at": item.updated_at.isoformat(),
-        "archived_at": now(),
     }
     await store.aput(archive_namespace(kind), uuid4().hex, record, index=False)
 

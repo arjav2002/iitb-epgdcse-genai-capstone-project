@@ -191,12 +191,6 @@ class Settings(Strict):
     """If set, the `act` node sends the approved payload hash in this tool argument, so the
     write server can check it again."""
 
-    @model_validator(mode="after")
-    def database_is_postgres(self):
-        if not self.database.startswith(("postgres://", "postgresql://")):
-            raise ValueError("database must be a postgresql:// URL")
-        return self
-
 
 def load_settings(path: Path | str = "configs/base.json") -> Settings:
     return Settings.model_validate(json.loads(Path(path).read_text(encoding="utf-8")))

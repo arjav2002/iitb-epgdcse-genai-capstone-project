@@ -48,15 +48,10 @@ def block(title: str, body: Any = "") -> str:
 
 
 def thinking(message: BaseMessage) -> str:
-    """The reasoning text of a reply. Providers put it in a field or in content blocks."""
-    parts = [message.additional_kwargs.get("reasoning_content") or ""]
-    if isinstance(message.content, list):
-        parts += [
-            b.get("reasoning") or b.get("thinking") or ""
-            for b in message.content
-            if isinstance(b, dict) and b.get("type") in ("reasoning", "thinking")
-        ]
-    return "\n".join(p for p in parts if p)
+    """The reasoning text of a reply. LangChain's `content_blocks` gives it in one format."""
+    return "\n".join(
+        b.get("reasoning", "") for b in message.content_blocks if b["type"] == "reasoning"
+    )
 
 
 def body(message: BaseMessage) -> str:

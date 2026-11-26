@@ -1,6 +1,6 @@
 """An example FastMCP server for tests only. Product servers come later.
 
-`lookup` is a read tool. `record` is a write tool: only the act step may call it."""
+`lookup` is a read tool. `record` is a write tool: only the `act` node may call it."""
 
 from typing import Annotated
 

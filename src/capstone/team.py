@@ -1,6 +1,6 @@
 """Agents and prompts are code. The JSON config only names the team: `"team": "module:NAME"`.
 
-A team has the prompts of the graph steps and the specialists of the `team` graph. To add,
+A team has the prompts of the graph nodes and the specialists of the `team` graph. To add,
 remove, or change an agent, edit its team. `TEAM` here is the use-case-neutral team.
 `capstone.modules.cve_intelligence.team:TEAM` is Riya's CVE team."""
 
@@ -20,7 +20,7 @@ class Agent:
 class Team:
     agents: dict[str, Agent]
     prompts: dict[str, str]
-    """Prompts of the graph steps (`STEPS`)."""
+    """Prompts of the graph nodes (`STEPS`)."""
 
     def roster(self) -> str:
         return "\n".join(f"- {n}: {a.description}" for n, a in self.agents.items())

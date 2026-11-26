@@ -31,7 +31,7 @@ Print the diagram with `capstone graph`.
 
 ## Policy
 
-`policies` in the JSON lists code rules as `module:function`. The `policy` step runs each rule
+`policies` in the JSON lists code rules as `module:function`. The `policy` node runs each rule
 as `rule(state, tools)`. A rule can be async, and `tools` has only the read tools.
 
 - A rule returns violations, or a `Verdict` with violations and notes.
@@ -55,9 +55,9 @@ as `rule(state, tools)`. A rule can be async, and `tools` has only the read tool
 A citation is `{passage_id, quote}`. It is valid only if a tool returned that passage in this
 run, and the quote is an exact part of the passage text (`capstone.citations`).
 
-- The `work` step collects passages from all tool results, including the results of each specialist.
+- The `work` node collects passages from all tool results, including the results of each specialist.
 - After an invalid citation, `work` answers again with feedback (`budget.citation_retries` times).
-- The `policy` step checks again and blocks the result if a citation is still invalid.
+- The `policy` node checks again and blocks the result if a citation is still invalid.
 - For a server with other field names, add them to `evidence.id_keys` and `evidence.text_keys`.
 - To switch the check off, set `features.citation_check` to `false`.
 
@@ -72,7 +72,7 @@ Settings are JSON (`capstone.settings`). Unknown keys fail. All features are on.
   passages, and the proposer and `threat_intel` can call it.
 
 - Add an MCP server: add an entry to `servers`. It goes unchanged to `MultiServerMCPClient`.
-- Allow a write: add the tool to `action_tools`. The planner and the work step see these tools and their arguments, so they can propose one. Only the `act` step calls it, after approval.
+- Allow a write: add the tool to `action_tools`. The planner and the `work` node see these tools and their arguments, so they can propose one. Only the `act` node calls it, after approval.
 - The server's MCP tool hints decide which tools an agent gets. An agent gets a tool that has
   `readOnlyHint`, or a tool that only adds data and is safe to repeat (`destructiveHint: false` and
   `idempotentHint: true`, for example the `fetch_reference` cache). Every other tool is a write tool.
@@ -82,12 +82,12 @@ Settings are JSON (`capstone.settings`). Unknown keys fail. All features are on.
 ## Teams
 
 Agents and prompts are code. `team` in the settings names a `capstone.team.Team` as `module:NAME`.
-A team has the specialists and the prompts of the graph steps.
+A team has the specialists and the prompts of the graph nodes.
 
 - `capstone.team:TEAM`: the neutral team (researcher, analyst, reviewer).
 - `capstone.modules.cve_intelligence.team:TEAM`: Riya's team. It uses her `AGENT_CONTRACTS`
   and her `prompts/cve/*.txt` unchanged. Her decider prompt is added to the supervisor and to
-  the pipeline decider, and her critic prompt is the critic step.
+  the pipeline decider, and her critic prompt is the `critique` node.
 - `configs/cve.json` uses her fixed graph (`pipeline`): retrieve (`search_knowledge`), proposer,
   then threat_intel, infra_sre, business_owner, and compliance at the same time, then the
   decider. This is the baseline. To compare, set `graph` to `team` and run the same eval.
@@ -98,10 +98,10 @@ To add, remove, or change an agent, or to give it a tool, edit its team.
 ## Short-term memory
 
 Each thread keeps a `messages` history in the state, the LangGraph way (`add_messages` and the
-checkpointer). It holds each request, the work step's tool calls and replies, and each reviewed
+checkpointer). It holds each request, the `work` node's tool calls and replies, and each reviewed
 action as a tool call and its reply.
 
-- The planner and the work step see the history, trimmed to `memory.history_tokens`.
+- The planner and the `work` node see the history, trimmed to `memory.history_tokens`.
 - A new request on the same thread can use what an earlier approved write returned, for example a draft ID.
 - Set `memory.history_tokens` to `0` to turn the history off, for a memory-on vs memory-off comparison.
 - A request that the input guardrail blocks is not kept.
@@ -147,7 +147,7 @@ A session is one thread. Every agent has the LangMem tools `manage_memory` and `
 for the session's own facts, `("session", thread_id, "semantic")`.
 
 
-- The `remember` step runs once for each thread. It copies the newest general facts (at most
+- The `remember` node runs once for each thread. It copies the newest general facts (at most
   `memory.seed_facts`) into the session.
 - Each agent sees at most `memory.facts_in_prompt` facts in its prompt. It can search for more.
 - The agents can add, change, and delete session facts. They cannot change the general facts.
@@ -165,12 +165,12 @@ can see what the session changed.
 
 ## Episodes
 
-The `episode` step ends each run that no guardrail blocked. LangMem's `create_memory_manager`
+The `episode` node ends each run that no guardrail blocked. LangMem's `create_memory_manager`
 writes the run as one `Episode` in `("session", thread_id, "episodic")`.
 
 - The input is the request and the outcome: plan, answer, action, critic objections, policy
   violations, replans, and the reviewer's decision and reason.
-- If the step fails, the run is still done. Only its episode is lost.
+- If the node fails, the run is still done. Only its episode is lost.
 - Each agent sees at most `memory.examples` general episodes that match the request.
 - An episode is kept only when `features.reflexion` is on, because only a close uses it.
 - Set `features.episodic_memory` to `false` to turn it off.
@@ -178,8 +178,8 @@ writes the run as one `Episode` in `("session", thread_id, "episodic")`.
 
 ## Reflexion
 
-When a session closes, the `reflect` step makes requests for the general-memory tools
-(`manage_general_semantic`, `manage_general_episodic`). The `memory_review` step asks a person
+When a session closes, the `reflect` node makes requests for the general-memory tools
+(`manage_general_semantic`, `manage_general_episodic`). The `memory_review` node asks a person
 to approve them, with the LangChain human-in-the-loop format.
 
 
@@ -199,13 +199,13 @@ to approve them, with the LangChain human-in-the-loop format.
   `review_configs`. Resume the thread with a `HITLResponse`:
   `{"decisions": [{"type": "approve"} | {"type": "edit", "edited_action": {...}} | {"type": "reject"}]}`,
   one decision for each request. An edit can change only the content. A `delete` cannot be
-  edited. An invalid reply writes nothing, and the step asks again.
+  edited. An invalid reply writes nothing, and the node asks again.
 - `capstone memory review --thread <id>` shows the requests. Add `--all approve`, `--all reject`,
   or `--decisions <file.json>` to answer.
 - Only an approved or edited request is written, with LangMem's `manage_memory` tool. The old
   version goes to the archive first.
 - A session with no new messages, episodes, or fact changes calls no model.
-- All model steps run in `reflect`, and the writes run only in `memory_review`. If a model step
+- All model calls run in `reflect`, and the writes run only in `memory_review`. If a model call
   fails, no request is made and the session stays open. Close it again to retry.
 - `capstone eval` never closes a session, and it turns reflexion off, so held-out cases never
   become memory. General memory is still used. `--reflect` proposes prompt changes from failed

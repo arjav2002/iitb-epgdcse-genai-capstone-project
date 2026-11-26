@@ -1,4 +1,4 @@
-"""Typed state and the typed outputs of the model steps."""
+"""Typed state and the typed outputs of the model calls."""
 
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
@@ -57,7 +57,7 @@ class Result(Strict):
     answer: Text
     citations: Citations
     plan_contradicted: bool = False
-    """True when a tool result shows that the plan is wrong. The plan step then runs again."""
+    """True when a tool result shows that the plan is wrong. The `plan` node then runs again."""
     contradiction: str = ""
     action: Action | None = None
 
@@ -110,7 +110,7 @@ def merge(old: dict | None, new: dict | None) -> dict:
 class State(InputState, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     """The thread's history, kept by the checkpointer across runs: each request, the work
-    step's tool calls and replies, and each reviewed action as a tool call and its reply."""
+    node's tool calls and replies, and each reviewed action as a tool call and its reply."""
     status: Literal["running", "blocked", "awaiting_review", "rejected", "done"]
     guardrail_findings: list[str]
     violations: list[str]
@@ -130,7 +130,7 @@ class State(InputState, total=False):
     action_result: Any
     baseline: dict[str, dict]
     """Session memory key -> {"content", "general": key} as it was at the start of the
-    session (the copied general facts) or at the last close. The reflect step compares the session
+    session (the copied general facts) or at the last close. The `reflect` node compares the session
     memory with it, because a LangMem update keeps only `content` in the stored value."""
     episodes_closed: list[str]
     """The keys of the session's episodes that a close already proposed."""

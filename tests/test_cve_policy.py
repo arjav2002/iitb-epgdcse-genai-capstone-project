@@ -117,7 +117,7 @@ def draft_graph(settings, scripted, tools):
     return open_graph(config, models, tools)
 
 
-async def test_the_policy_step_blocks_a_draft_that_a_rule_blocks(settings, scripted):
+async def test_the_policy_node_blocks_a_draft_that_a_rule_blocks(settings, scripted):
     calls = []
     async with draft_graph(settings, scripted, fake_tools([rule("kev", "BLOCK")], calls)) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Decide."))

@@ -8,11 +8,11 @@ Her contracts (`agent_contracts.py`) and prompts (`prompts/cve/*.txt`) are used 
   replaced with `OUTPUT`.
 
 Graph roles: proposer and the four specialists are the team's agents. Her decider is the
-supervisor (`team` graph) or the decider (`pipeline` graph), and her critic is the critic step.
+supervisor (`team` graph) or the decider (`pipeline` graph), and her critic is the `critique` node.
 
 Her TOML graph was plan -> retrieve -> proposer -> the four specialists -> critic -> decider
 (revise: back to retrieve) -> policy -> guardrails -> human -> action. The `pipeline` graph in
-`configs/cve.json` is that graph: `fixed.tools` is the retrieve step, and `pipeline.stages` is
+`configs/cve.json` is that graph: `fixed.tools` is her retrieve node, and `pipeline.stages` is
 proposer, then the four specialists at the same time. One difference: the decider answers
 before the critic, and an objection sends the work back to retrieve.
 

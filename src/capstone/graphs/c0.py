@@ -10,7 +10,7 @@ and the case data as one text. Its citations name the `### case:<tool>` blocks o
 `answer` makes exactly one model call. It has no retry of any kind: no citation retry, no node
 retry, and no second try for an answer that does not fit the schema. Set
 `models.max_retries: 0` and `budget.model_calls: 1` to also stop the HTTP retries. The policy
-step blocks invalid citations; it does not ask again.
+node blocks invalid citations; it does not ask again.
 
 The other nodes are code, the same as in C1 and C2: the guardrails, the policy gate, the human
 review, and the approved write (`capstone.graph`)."""

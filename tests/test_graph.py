@@ -344,7 +344,7 @@ def tool_replies(messages, name: str) -> list[ToolMessage]:
     return [m for m in messages if isinstance(m, ToolMessage) and m.name == name]
 
 
-async def test_the_work_step_is_told_which_actions_it_may_propose(settings, scripted, local_tools):
+async def test_the_work_node_is_told_which_actions_it_may_propose(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()])
     config = settings(graph="single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
@@ -424,7 +424,7 @@ async def test_resume_after_a_crash_continues_from_the_checkpoint(settings, scri
     assert models.default.seen.count("Plan") == 1
 
 
-async def test_a_run_logs_its_steps_through_the_logger(settings, scripted, local_tools):
+async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local_tools):
     from capstone import logs
 
     events = []
@@ -878,7 +878,7 @@ async def test_forget_a_thread_deletes_it_and_keeps_general_memory(settings, scr
     assert list(general_left) == [kept]
 
 
-def test_the_summarize_flag_adds_the_langmem_summary_step(settings, scripted, local_tools):
+def test_the_summarize_flag_adds_the_langmem_summary_node(settings, scripted, local_tools):
     from capstone.graph import build
 
     on = build(settings(memory={"summarize": True}), scripted(), local_tools[0])

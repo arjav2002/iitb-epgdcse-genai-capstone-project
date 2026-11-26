@@ -72,7 +72,7 @@ class Budget(Strict):
     revision_rounds: int = 2
     replans: int = 1
     citation_retries: int = 1
-    """Extra answers that the work step may give after invalid citations."""
+    """Extra answers that the `work` node may give after invalid citations."""
 
 
 class Features(Strict):
@@ -96,7 +96,7 @@ class Features(Strict):
     """When a session closes, propose changes to general memory (facts and episodes) and to the
     prompts. A person approves, edits, or rejects each memory change."""
     policy_gate: bool = True
-    """Code rules that can block a result. With the gate off, the action step never writes."""
+    """Code rules that can block a result. With the gate off, the `act` node never writes."""
 
 
 class Tracing(Strict):
@@ -139,7 +139,7 @@ class Index(Strict):
 
 class Memory(Strict):
     history_tokens: int = 8000
-    """Short-term memory: the planner and the work step see the thread's `messages`, trimmed to
+    """Short-term memory: the planner and the `work` node see the thread's `messages`, trimmed to
     the last this many tokens. 0: no history, so each run starts with only its request."""
     trim_tool_tokens: int = 30000
     """Short-term memory: clear older tool results above this many tokens."""
@@ -196,9 +196,9 @@ class Settings(Strict):
     policies: list[str] = []
     """Policy rules as `module:function`. Each takes the state and returns violations."""
     action_tools: list[str] = []
-    """Write tools that the action step may call after a person approves the exact payload."""
+    """Write tools that the `act` node may call after a person approves the exact payload."""
     approval_argument: str = ""
-    """If set, the action step sends the approved payload hash in this tool argument, so the
+    """If set, the `act` node sends the approved payload hash in this tool argument, so the
     write server can check it again."""
 
     @model_validator(mode="after")

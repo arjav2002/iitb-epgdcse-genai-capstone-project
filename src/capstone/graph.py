@@ -31,7 +31,7 @@ Prompts are code. The prompt optimizer only proposes changes, for a code review.
   request. Only approved or edited requests are written; old versions go to the archive.
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded).
 - `work` and `answer` answer again when a citation names a passage that is not in the
-  evidence, or a quote that is not in the passage (bounded). The policy step checks the
+  evidence, or a quote that is not in the passage (bounded). The `policy` node checks the
   citations again.
 - `policy` runs the code rules (`policies`). They can call read tools. A violation blocks the
   run; a note goes to the reviewer with the action.
@@ -40,9 +40,9 @@ Prompts are code. The prompt optimizer only proposes changes, for a code review.
   An edit makes a new payload, which goes through the policy gate and review again.
 
 Short-term memory is the documented LangGraph way: `messages` in the state, with
-`add_messages`, kept by the checkpointer for each thread. Each request, the work step's tool
+`add_messages`, kept by the checkpointer for each thread. Each request, the `work` node's tool
 calls and replies, and each reviewed action (as a tool call and its `ToolMessage`) go in it.
-The planner and the work step see it, trimmed with `trim_messages`. So a later run on the same
+The planner and the `work` node see it, trimmed with `trim_messages`. So a later run on the same
 thread sees what an earlier approved write returned."""
 
 import hashlib
@@ -160,7 +160,7 @@ async def structured(agent, content: str, history: list[AnyMessage] = ()) -> dic
 
 def action_catalogue(tools: list[BaseTool]) -> str:
     """The write tools that a result may propose as its action, with their arguments. Agents
-    never call these tools; a person approves each proposal, and then the action step calls it."""
+    never call these tools; a person approves each proposal, and then the `act` node calls it."""
     if not tools:
         return ""
     lines = [f"- {t.name}: {t.description}\n  arguments: {json.dumps(t.args)}" for t in tools]
@@ -367,7 +367,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             retry = content + section("Your earlier answer", result) + section("Fix", feedback)
             try:
                 result, messages = await ask(worker, retry, past)
-            except GraphError:  # keep the earlier answer; the policy step blocks its citations
+            except GraphError:  # keep the earlier answer; the policy node blocks its citations
                 log.warning("citation_retry_failed", thread_id=thread())
                 break
             new += messages
@@ -502,7 +502,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             return {"close": False}
 
     async def propose_from_session(state: State, store) -> dict:
-        """Only model steps: nothing is written to general memory here. A failure returns no
+        """Only model calls: nothing is written to general memory here. A failure returns no
         update, so a retry does the same work again. Requests that still wait for review stay."""
         limit = settings.memory.similar
         requests = list(state.get("memory_requests", []))

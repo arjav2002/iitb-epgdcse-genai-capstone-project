@@ -190,7 +190,7 @@ async def upkeep(
     await normalize(store, namespace, "semantic")
     before = {i.key for i in await items(store, namespace)}
     # Inserts stay on: trustcall loops without end when they are off. The agents add the facts,
-    # so a new item from this step is removed.
+    # so a new item from this manager is removed.
     manager = create_memory_store_manager(
         model,
         schemas=[Triple],

@@ -1,7 +1,7 @@
 """MCP tools and the hooks around every tool call.
 
 Before a call, the hook checks the agent's permission. Write tools are never given to an
-agent; only the action step calls them, after approval. The one exception is the LangMem
+agent; only the `act` node calls them, after approval. The one exception is the LangMem
 session memory tools: they write only to the session's own namespace in our store. After a
 call, the hook removes secrets, and logs the call. A tool that fails gives the model an error
 result, and the run goes on. Call budgets use the built-in limit middleware."""

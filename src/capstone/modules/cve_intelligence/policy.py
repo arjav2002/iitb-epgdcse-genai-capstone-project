@@ -1,7 +1,7 @@
-"""The CVE governance gate: Mrunal's rules, checked by the engine's policy step.
+"""The CVE governance gate: Mrunal's rules, checked by the engine's `policy` node.
 
 The rules are rows in `app.governance_rule`, and his `check_policy` tool tests them in code.
-The agents can call `check_policy` too, but they can skip it. This rule runs in the policy step,
+The agents can call `check_policy` too, but they can skip it. This rule runs in the `policy` node,
 so the model cannot skip it. It checks the action that would be written, not the answer text:
 
 - The decision must be one of `DECISIONS`, the values that the rules match on.

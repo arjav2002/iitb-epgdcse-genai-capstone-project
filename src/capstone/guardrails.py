@@ -79,8 +79,6 @@ def rule_findings(text: str) -> list[str]:
         findings.append("too_long")
     if INJECTION.search(text):
         findings.append("instruction_like_text")
-    if SECRET.search(text):
-        findings.append("secret")
     return findings
 
 

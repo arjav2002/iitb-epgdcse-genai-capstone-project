@@ -287,7 +287,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
                 models.default, settings.guardrails.scope, state["request"]
             ):
                 findings = ["out_of_scope"]
-        if [f for f in findings if f != "secret"]:
+        if findings:
             log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
             return {**fresh, "status": "blocked", "guardrail_findings": findings}
         request, masked = guardrails.mask(

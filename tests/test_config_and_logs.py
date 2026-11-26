@@ -106,34 +106,3 @@ async def test_langgraph_server_factory_builds_the_same_graph(monkeypatch):
     assert compiled.checkpointer is None
     langgraph = (ROOT / "langgraph.json").read_text("utf-8")
     assert '"capstone.server:graph"' in langgraph
-
-
-def test_case_data_leaves_out_the_envelope_sql_columns_and_repeats():
-    from capstone import dossier
-
-    long = "A long CVE description. " * 10
-    shown: set[str] = set()
-    sql = {
-        "ok": True,
-        "data": {
-            "columns": ["cve_id", "description"],
-            "rows": [{"cve_id": "C1", "description": long}],
-        },
-    }
-    risk = {
-        "ok": True,
-        "data": {
-            "in_kev": True,
-            "factors": {"in_kev": True, "epss": 0.9},
-            "context": {"in_kev": True, "description": long, "owner": "app-team"},
-            "items": [{"status": "open"}, {"status": "open"}],
-        },
-    }
-    assert dossier.compact(sql, shown) == f"rows[0].cve_id: C1\nrows[0].description: {long}"
-    assert dossier.compact(risk, shown).splitlines() == [
-        "in_kev: true",
-        "factors.epss: 0.9",
-        "context.owner: app-team",
-        "items[0].status: open",
-        "items[1].status: open",
-    ]

@@ -15,8 +15,9 @@ A close (`{"close": true}`): `reflect`
 
 - `work` is `fixed` (C0), `single` (C1), `team` (C2: supervisor, specialists as tools, typed hand-off),
   or `pipeline` (fixed stages of specialists, then a decider). Set it with `graph` in the JSON.
-- `fixed` (C0): the `case_data` node calls the tools in the input `case_tools`
-  (`[{"tool": ..., "args": {...}}]`) and puts the results in `case_data`. Then one model call answers.
+- `fixed` (C0): the `answer` node calls the read tools in the input `case_tools`
+  (`[{"tool": ..., "args": {...}}]`) in code, and adds each JSON result to the request as a
+  `### case:<tool>` passage. Then one model call answers.
 - `pipeline`: the `fixed.tools` run once with the request (retrieve). Then each stage of
   `pipeline.stages` runs. The agents of one stage run at the same time, and each stage sees the
   reports of the earlier stages. A failed agent gives an error report, and the others go on.

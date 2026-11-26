@@ -132,7 +132,8 @@ def thread(thread_id: str, callbacks: list | None = None) -> dict:
 
 
 def request(text: str, case_tools: list[dict] | None = None) -> dict:
-    """The graph input of a new request. `case_tools` are C0's read tool calls (`dossier`)."""
+    """The graph input of a new request. `case_tools` are C0's read tool calls
+    (`capstone.graphs.c0`)."""
     return {"request": text, "close": False, **({"case_tools": case_tools} if case_tools else {})}
 
 

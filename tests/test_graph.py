@@ -44,7 +44,7 @@ async def test_single_agent_calls_tools_directly(settings, scripted, local_tools
 async def test_c0_is_one_model_call_on_the_case_text_with_no_tools_in_the_graph(
     settings, scripted, local_tools
 ):
-    cite = {"passage_id": "case:lookup", "quote": "data[0].text: About Ghostcat"}
+    cite = {"passage_id": "case:lookup", "quote": '"text": "About Ghostcat"'}
     models = scripted(Result=[result(citations=[cite])])
     context = [
         {"tool": "lookup", "args": {"query": "Ghostcat"}},
@@ -56,13 +56,13 @@ async def test_c0_is_one_model_call_on_the_case_text_with_no_tools_in_the_graph(
         outcome = await runtime.run(graph, "t1", runtime.request("Question", context))
     state = outcome["state"]
     assert outcome["status"] == "done" and state["violations"] == []
-    assert {"case_data", "answer"} <= nodes
+    assert "answer" in nodes
     assert not nodes & {"plan", "work", "critique", "summarize"}
     assert models.default.seen == ["Result"] and not written
     asked = [m for m in models.default.received[0] if m.type == "human"]
     assert len(asked) == 1 and state["request"] == "Question"
-    assert asked[0].content.startswith("Question\n\n## Case data\n### case:lookup\n")
-    assert "### case:record\nerror: tool_not_permitted_for_context" in asked[0].content
+    assert asked[0].content.startswith("Question\n\n### case:lookup\n{")
+    assert '### case:record\n{\n "error": "not a read tool"\n}' in asked[0].content
     assert set(state["evidence"]) == {"case:lookup", "case:record"}
     assert state["case_tools"] == []  # a later request does not fetch this case data again
     assert all(m.name == "Result" for m in state["messages"] if m.type == "tool")

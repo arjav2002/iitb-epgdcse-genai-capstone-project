@@ -22,7 +22,7 @@ import json
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 
-from capstone import policies
+from capstone import guardrails, policies
 from capstone.graph import RETRY, Models, ask, parts
 from capstone.schemas import InputState, Result, State
 from capstone.settings import Settings
@@ -43,7 +43,7 @@ async def case_data(tools: list[BaseTool], calls: list[dict]) -> dict[str, str]:
                 output = policies.payload(await tool.ainvoke(call.get("args") or {}))
             except Exception as error:  # noqa: BLE001
                 output = {"error": type(error).__name__}
-        data[pid] = json.dumps(output, indent=1, default=str)
+        data[pid] = guardrails.scrub(json.dumps(output, indent=1, default=str))
     return data
 
 

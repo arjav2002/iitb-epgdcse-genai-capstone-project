@@ -17,18 +17,16 @@ from langgraph.graph import StateGraph
 
 from capstone import citations
 from capstone.graph import (
-    RETRY,
     GraphError,
     Models,
     ask,
-    base,
-    history_then,
     parts,
     section,
     thread,
+    work_loop,
 )
 from capstone.logs import get_logger
-from capstone.schemas import Critique, Handoff, Plan, Report, Result, State
+from capstone.schemas import Handoff, Report, Result, State
 from capstone.settings import Evidence, Settings
 from capstone.tools import agent_tools
 
@@ -56,20 +54,6 @@ def specialist(name: str, description: str, agent, keys: Evidence | None = None)
     )
 
 
-def team_loop(p, work) -> StateGraph:
-    planner = p.agent("planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}")
-    critic = p.agent("critic", [], Critique)
-    graph = base(p)
-    graph.add_node("plan", p.plan_node(planner), retry_policy=RETRY)
-    graph.add_node("work", work, retry_policy=RETRY)
-    graph.add_node("critique", p.critique_node(critic), retry_policy=RETRY)
-    history_then(graph, p, "plan")
-    graph.add_edge("plan", "work")
-    graph.add_conditional_edges("work", p.after_work)
-    graph.add_conditional_edges("critique", p.after_critique)
-    return graph
-
-
 def supervisor(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
     p = parts(settings, models, tools)
     specialists = [
@@ -77,7 +61,7 @@ def supervisor(settings: Settings, models: Models, tools: list[BaseTool]) -> Sta
         for n, a in p.crew.agents.items()
     ]
     boss = p.agent("supervisor", specialists, Result, f"\n\nAgents:\n{p.roster}{p.actions}")
-    return team_loop(p, p.work_node(boss))
+    return work_loop(p, p.work_node(boss))
 
 
 def pipeline(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
@@ -140,4 +124,4 @@ def pipeline(settings: Settings, models: Models, tools: list[BaseTool]) -> State
         reports, seen = await run_stages(state["request"], content + added)
         return added + section("Reports", reports), evidence | seen
 
-    return team_loop(p, p.work_node(decider, before))
+    return work_loop(p, p.work_node(decider, before))

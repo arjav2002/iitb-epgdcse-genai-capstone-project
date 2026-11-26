@@ -78,7 +78,9 @@ from capstone import team as teams
 from capstone.logs import get_logger
 from capstone.schemas import (
     Action,
+    Critique,
     InputState,
+    Plan,
     State,
 )
 from capstone.settings import Settings
@@ -758,6 +760,21 @@ def history_then(graph: StateGraph, p: SimpleNamespace, first: str) -> None:
     )
     graph.add_edge("remember", "summarize")
     graph.add_edge("summarize", first)
+
+
+def work_loop(p: SimpleNamespace, work) -> StateGraph:
+    """The plan -> work -> critique loop of C1 and C2. Only the `work` node differs."""
+    planner = p.agent("planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}")
+    critic = p.agent("critic", [], Critique)
+    graph = base(p)
+    graph.add_node("plan", p.plan_node(planner), retry_policy=RETRY)
+    graph.add_node("work", work, retry_policy=RETRY)
+    graph.add_node("critique", p.critique_node(critic), retry_policy=RETRY)
+    history_then(graph, p, "plan")
+    graph.add_edge("plan", "work")
+    graph.add_conditional_edges("work", p.after_work)
+    graph.add_conditional_edges("critique", p.after_critique)
+    return graph
 
 
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:

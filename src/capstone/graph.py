@@ -49,7 +49,6 @@ import hashlib
 import json
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Literal
 
@@ -657,13 +656,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             arguments[settings.approval_argument] = sha
         output = json.loads(json.dumps(await tool.ainvoke(arguments), default=str))
         if store is not None:
-            record = {
-                "action": action,
-                "review": state.get("review"),
-                "result": output,
-                "at": datetime.now(UTC).isoformat(timespec="seconds"),
-            }
-            await store.aput(actions, sha, record)
+            await store.aput(actions, sha, {"action": action, "result": output})
         return {"status": "done", "action_result": output}
 
     # LangMem keeps a summary of the older `messages` for the agents' history (`memory.summarize`).

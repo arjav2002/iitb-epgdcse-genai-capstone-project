@@ -259,10 +259,10 @@ this machine:
 - `embed(texts, model)` and `DeployedEmbeddings(model)`: embeddings (`/embeddings`).
 - `rerank(query, documents, model)`: relevance scores from 0 to 1 (`/rerank`).
 
-Each call logs one `model_usage` event: `kind`, `model`, `provider`, `caller` (the agent name,
-for example `researcher`, else the graph node), `thread_id`, tokens, `cost`, and `seconds`. The provider is not
+Each call logs one `model_usage` event: `kind`, `model`, `provider`, `thread_id`,
+tokens, `cost`, and `seconds`. The provider is not
 in chat events. The MCP servers import the same module, so one log stream holds the token
-usage of all callers.
+usage of all processes.
 
 
 

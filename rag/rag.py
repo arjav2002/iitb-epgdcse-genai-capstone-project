@@ -70,7 +70,7 @@ _embedder = None
 def embedder():
     global _embedder
     if _embedder is None:
-        _embedder = inference.DeployedEmbeddings(MODEL, caller="rag")
+        _embedder = inference.DeployedEmbeddings(MODEL)
     return _embedder
 
 
@@ -233,7 +233,7 @@ def search(query: str, k: int = 5, source_type: str = None, conn=None):
     model = reranker()
     if model is not None:
         relevance = inference.rerank(query, [(r["heading"] + "\n" + r["content"]) if r["heading"] else r["content"]
-                                             for r in rows], model, caller="rag")
+                                             for r in rows], model)
         for r, rel in zip(rows, relevance):
             r["relevance"] = round(float(rel), 3)
         rows = [r for r in rows if r["relevance"] >= MIN_RELEVANCE]

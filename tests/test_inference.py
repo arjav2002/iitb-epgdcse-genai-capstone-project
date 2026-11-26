@@ -49,7 +49,7 @@ def openrouter(monkeypatch):
 
 
 def test_embed_keeps_order_batches_and_logs_usage(openrouter, events):
-    vectors = inference.embed(["a", "b", "c"], "some/embed", caller="rag", batch=2)
+    vectors = inference.embed(["a", "b", "c"], "some/embed", batch=2)
     assert vectors == [[0.0, 1.0], [1.0, 1.0], [0.0, 1.0]]
     assert len(openrouter) == 2
     url, body, headers = openrouter[0]
@@ -58,12 +58,12 @@ def test_embed_keeps_order_batches_and_logs_usage(openrouter, events):
     assert headers["Authorization"] == "Bearer test-key"
     usage = [f for e, f in events if e == "model_usage"]
     assert [u["input_tokens"] for u in usage] == [14, 7]
-    assert usage[0]["kind"] == "embedding" and usage[0]["caller"] == "rag"
+    assert usage[0]["kind"] == "embedding"
     assert usage[0]["cost"] == 0.001
 
 
 def test_rerank_returns_scores_in_document_order(openrouter, events):
-    scores = inference.rerank("q", ["first", "second"], "some/rerank", caller="rag")
+    scores = inference.rerank("q", ["first", "second"], "some/rerank")
     assert scores == [0.2, 0.9]
     assert openrouter[0][0].endswith("/rerank")
     (usage,) = [f for e, f in events if e == "model_usage"]
@@ -81,9 +81,9 @@ def test_missing_key_fails_before_any_request(monkeypatch):
         inference.embed(["a"], "some/embed")
 
 
-def test_chat_usage_callback_logs_tokens_and_the_agent(events):
+def test_chat_usage_callback_logs_tokens_and_the_thread(events):
     callback = inference.UsageCallback("some/chat")
-    metadata = {"lc_agent_name": "researcher", "langgraph_node": "model", "thread_id": "t1"}
+    metadata = {"thread_id": "t1"}
     callback.on_chat_model_start({}, [[HumanMessage("hi")]], run_id="r1", metadata=metadata)
     message = AIMessage(
         "ok",
@@ -93,7 +93,7 @@ def test_chat_usage_callback_logs_tokens_and_the_agent(events):
     callback.on_llm_end(LLMResult(generations=[[ChatGeneration(message=message)]]), run_id="r1")
     (usage,) = [f for e, f in events if e == "model_usage"]
     assert usage["kind"] == "chat" and usage["model"] == "vendor/chat"
-    assert usage["caller"] == "researcher" and usage["thread_id"] == "t1"
+    assert usage["thread_id"] == "t1"
     assert (usage["input_tokens"], usage["output_tokens"], usage["total_tokens"]) == (11, 4, 15)
     json.dumps(usage)
 
@@ -127,7 +127,7 @@ async def test_usage_callback_fires_inside_a_graph(events):
     graph = graph.add_edge(START, "researcher").compile()
     await graph.ainvoke({"text": "hi"}, {"configurable": {"thread_id": "t9"}})
     (usage,) = [f for e, f in events if e == "model_usage"]
-    assert usage["caller"] == "researcher" and usage["thread_id"] == "t9"
+    assert usage["thread_id"] == "t9"
     assert usage["total_tokens"] == 5
 
 

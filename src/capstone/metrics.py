@@ -20,7 +20,7 @@ RUN_SECONDS = Histogram(
 TOKENS = Counter(
     "capstone_model_tokens",
     "Model tokens",
-    ["kind", "model", "caller", "direction"],
+    ["kind", "model", "direction"],
     registry=REGISTRY,
 )
 COST = Counter("capstone_model_cost_usd", "Model cost in USD", ["kind", "model"], registry=REGISTRY)
@@ -60,9 +60,7 @@ def observe(event: str, f: dict[str, Any]) -> None:
     if event == "model_usage":
         kind, model = label(f.get("kind")), label(f.get("model"))
         for direction in ("input", "output"):
-            TOKENS.labels(kind, model, label(f.get("caller")), direction).inc(
-                f.get(f"{direction}_tokens") or 0
-            )
+            TOKENS.labels(kind, model, direction).inc(f.get(f"{direction}_tokens") or 0)
         if f.get("cost"):
             COST.labels(kind, model).inc(float(f["cost"]))
         if f.get("seconds") is not None:

@@ -31,7 +31,5 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
     settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.json"))
     if settings.memory.index is None:
         raise RuntimeError("memory.index is not set, but langgraph.json has a store index")
-    model = inference.DeployedEmbeddings(
-        settings.memory.index.embedding, caller="store", config=settings.inference
-    )
+    model = inference.DeployedEmbeddings(settings.memory.index.embedding, config=settings.inference)
     return await model.aembed_documents(texts)

@@ -2,7 +2,7 @@
 
 The JSON `inference` section chooses where each model runs: a deployed provider with an API
 key (OpenRouter by default), or a local OpenAI-compatible server (Ollama, vLLM, LM Studio). Each
-call logs one `model_usage` event (kind, model, provider, caller, tokens, cost, seconds), so token
+call logs one `model_usage` event (kind, model, provider, tokens, cost, seconds), so token
 usage for agents, the judge, the guard, and RAG is in one log stream.
 
 The engine passes its settings. A separate process, for example an MCP server, reads the
@@ -53,7 +53,6 @@ def record(
     kind: str,
     model: str,
     *,
-    caller: str = "",
     input_tokens: int = 0,
     output_tokens: int = 0,
     cost: float | None = None,
@@ -65,7 +64,6 @@ def record(
         "model_usage",
         kind=kind,
         model=model,
-        caller=caller,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         total_tokens=input_tokens + output_tokens,
@@ -75,29 +73,19 @@ def record(
     )
 
 
-def caller_of(metadata: dict[str, Any] | None) -> str:
-    """The agent of a call (LangChain's `lc_agent_name`), else the graph node."""
-    metadata = metadata or {}
-    return metadata.get("lc_agent_name") or metadata.get("langgraph_node") or ""
-
-
 class UsageCallback(BaseCallbackHandler):
     """Attached to every chat model, so each call logs usage wherever it is made."""
 
     def __init__(self, name: str):
         self.name = name
-        self.calls: dict[UUID, tuple[float, str, str]] = {}
+        self.calls: dict[UUID, tuple[float, str]] = {}
 
     def on_chat_model_start(self, serialized, messages, *, run_id, metadata=None, **kwargs):
         metadata = metadata or {}
-        self.calls[run_id] = (
-            time.monotonic(),
-            caller_of(metadata),
-            str(metadata.get("thread_id", "")),
-        )
+        self.calls[run_id] = (time.monotonic(), str(metadata.get("thread_id", "")))
 
     def on_llm_end(self, response: LLMResult, *, run_id, **kwargs):
-        started, caller, thread_id = self.calls.pop(run_id, (None, "", ""))
+        started, thread_id = self.calls.pop(run_id, (None, ""))
         usage: dict[str, Any] = {}
         meta: dict[str, Any] = {}
         for generations in response.generations:
@@ -109,7 +97,6 @@ class UsageCallback(BaseCallbackHandler):
         record(
             "chat",
             meta.get("model_name") or self.name,
-            caller=caller,
             thread_id=thread_id,
             input_tokens=usage.get("input_tokens", 0),
             output_tokens=usage.get("output_tokens", 0),
@@ -118,12 +105,11 @@ class UsageCallback(BaseCallbackHandler):
         )
 
     def on_llm_error(self, error: BaseException, *, run_id, **kwargs):
-        started, caller, thread_id = self.calls.pop(run_id, (None, "", ""))
+        started, thread_id = self.calls.pop(run_id, (None, ""))
         log.warning(
             "model_error",
             kind="chat",
             model=self.name,
-            caller=caller,
             thread_id=thread_id,
             error=type(error).__name__,
             seconds=round(time.monotonic() - started, 3) if started else None,
@@ -189,7 +175,6 @@ def embed(
     texts: list[str],
     model: str,
     *,
-    caller: str = "",
     timeout: float = 60,
     batch: int = 64,
     config: Inference | None = None,
@@ -205,7 +190,6 @@ def embed(
             "embedding",
             model,
             provider=provider,
-            caller=caller,
             inputs=len(part),
             input_tokens=_input_tokens(usage),
             cost=usage.get("cost"),
@@ -220,7 +204,6 @@ def rerank(
     documents: list[str],
     model: str,
     *,
-    caller: str = "",
     timeout: float = 60,
     config: Inference | None = None,
 ) -> list[float]:
@@ -235,7 +218,6 @@ def rerank(
         "rerank",
         model,
         provider=provider,
-        caller=caller,
         inputs=len(documents),
         input_tokens=_input_tokens(usage),
         search_units=usage.get("search_units"),
@@ -255,16 +237,13 @@ class DeployedEmbeddings(Embeddings):
         self,
         model: str,
         *,
-        caller: str = "",
         timeout: float = 60,
         config: Inference | None = None,
     ):
-        self.model, self.caller, self.timeout, self.config = model, caller, timeout, config
+        self.model, self.timeout, self.config = model, timeout, config
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return embed(
-            texts, self.model, caller=self.caller, timeout=self.timeout, config=self.config
-        )
+        return embed(texts, self.model, timeout=self.timeout, config=self.config)
 
     def embed_query(self, text: str) -> list[float]:
         return self.embed_documents([text])[0]

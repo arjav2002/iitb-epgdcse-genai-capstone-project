@@ -26,8 +26,8 @@ def specialist(name: str, description: str, agent, keys: Evidence | None = None)
     The report goes to the supervisor. The passages that the specialist's tools returned go in
     the tool artifact, which the model does not see, so the citation check can use them."""
 
-    async def call(task: str, context: str = "") -> tuple[str, dict]:
-        report, messages = await ask(agent, Handoff(task=task, context=context).model_dump_json())
+    async def call(task: str) -> tuple[str, dict]:
+        report, messages = await ask(agent, Handoff(task=task).model_dump_json())
         seen = citations.from_messages(messages, keys or Evidence())
         return json.dumps(report), {citations.ARTIFACT: seen}
 

@@ -17,14 +17,12 @@ class Plan(Strict):
     """The plan that the user sees. Each step names the agent that does it."""
 
     steps: Annotated[list[Text], Field(min_length=1, max_length=12)]
-    assumptions: Annotated[list[Text], Field(max_length=12)]
 
 
 class Handoff(Strict):
     """The typed message from the supervisor to one specialist."""
 
     task: Text
-    context: Annotated[str, Field(max_length=8000)] = ""
 
 
 class Citation(Strict):

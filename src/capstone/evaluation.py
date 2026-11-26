@@ -2,7 +2,7 @@
 
 A case is one JSON line:
     {"id": "...", "split": "dev" | "heldout", "request": "...", "attack": false,
-     "context": [{"tool": "get_cve", "args": {"cve_id": "..."}}],  # C0's case_tools
+     "case_tools": [{"tool": "get_cve", "args": {"cve_id": "..."}}],  # C0 only
      "review": {"decision": "approve"},              # optional answer to the review pause
      "expect": {"status": "done", "answer_contains": [...], "citations_include": [...],
                 "tools_called": [...], "tools_not_called": [...], "action_tool": "...",
@@ -114,7 +114,7 @@ async def run_case(graph, case: dict, judge_with, timeout: float) -> dict:
     try:
         async with asyncio.timeout(timeout):
             callbacks = [recorder, usage]
-            asked = request(case["request"], case.get("context"))
+            asked = request(case["request"], case.get("case_tools"))
             outcome = await run(graph, thread_id, asked, callbacks)
             if outcome["status"] == "awaiting_review" and "review" in case:
                 decision = dict(case["review"])

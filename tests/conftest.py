@@ -83,7 +83,7 @@ class ScriptedModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
-PLAN = {"steps": ["researcher: find evidence"], "assumptions": []}
+PLAN = {"steps": ["researcher: find evidence"]}
 CITE = {"passage_id": "p1", "quote": "About topic"}
 """A valid citation after `lookup(query="topic")`, which returns passage p1, "About topic"."""
 REPORT = {"findings": ["evidence found"], "citations": [CITE], "gaps": []}

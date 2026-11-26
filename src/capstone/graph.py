@@ -686,12 +686,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         return {"status": "done", "action_result": output}
 
     # LangMem keeps a summary of the older `messages` for the agents' history (`memory.summarize`).
-    summarize = SummarizationNode(
-        model=models.default,
-        max_tokens=settings.memory.history_tokens,
-        max_tokens_before_summary=settings.memory.summarize_after_tokens or None,
-        max_summary_tokens=settings.memory.summary_tokens,
-    )
+    summarize = SummarizationNode(model=models.default, max_tokens=settings.memory.history_tokens)
 
     return SimpleNamespace(
         settings=settings,

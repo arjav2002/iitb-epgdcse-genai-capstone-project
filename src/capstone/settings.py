@@ -144,11 +144,7 @@ class Memory(Strict):
     """Short-term memory: clear older tool results above this many tokens."""
     summarize: bool = False
     """Short-term memory: LangMem's `SummarizationNode` replaces the older messages with a
-    running summary, in place of only trimming them."""
-    summary_tokens: int = 256
-    """The longest summary, in tokens."""
-    summarize_after_tokens: int = 0
-    """Summarize only when the history is longer than this. 0: at `history_tokens`."""
+    running summary, in place of only trimming them. LangMem's defaults set the summary size."""
     index: Index | None = None
     """None: no vector search. Search then returns the newest items."""
     seed_facts: int = 20

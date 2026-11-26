@@ -56,8 +56,6 @@
     "history_tokens": 8000,
     "trim_tool_tokens": 30000,
     "summarize": false,
-    "summary_tokens": 256,
-    "summarize_after_tokens": 0,
     "seed_facts": 20,
     "facts_in_prompt": 10,
     "examples": 3,

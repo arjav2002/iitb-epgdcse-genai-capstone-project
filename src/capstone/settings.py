@@ -105,21 +105,6 @@ class Tracing(Strict):
     """The LangSmith project. Langfuse takes the project from its keys."""
 
 
-class Fixed(Strict):
-    """The `pipeline` graph: call these read tools once with the request, before the stages."""
-
-    tools: list[str] = []
-    query_argument: str = "query"
-
-
-class Pipeline(Strict):
-    """The `pipeline` graph: fixed stages of team agents. The agents of one stage run at the same
-    time, and each stage sees the reports of the earlier stages. Then one decider answers."""
-
-    stages: list[list[str]] = []
-    """For example `[["proposer"], ["threat_intel", "compliance"]]`."""
-
-
 class Evidence(Strict):
     """How to find passages in tool results: the first matching key gives the ID and the text."""
 
@@ -170,9 +155,8 @@ class Memory(Strict):
 
 class Settings(Strict):
     version: str
-    graph: Literal["fixed", "single", "team", "pipeline"] = "team"
-    """C0 fixed workflow, C1 single agent, C2 supervisor and specialists, or a fixed pipeline of
-    specialists and a decider (`pipeline`)."""
+    graph: Literal["fixed", "single", "team"] = "team"
+    """C0 fixed workflow, C1 single agent, or C2 supervisor and specialists."""
     team: str = "capstone.team:TEAM"
     """The agents and prompts, as `module:NAME` of a `capstone.team.Team` in code."""
     database: str = "postgresql://capstone@localhost:1465/capstone"
@@ -190,9 +174,6 @@ class Settings(Strict):
     """MCP connections, passed unchanged to `MultiServerMCPClient`. For example
     `{"transport": "stdio", "command": "python", "args": [...]}` in development, or
     `{"transport": "streamable_http", "url": "http://knowledge:8000/mcp"}` in Docker."""
-    fixed: Fixed = Fixed()
-    """The read tools that run once with the request. The `pipeline` graph uses them too."""
-    pipeline: Pipeline = Pipeline()
     policies: list[str] = []
     """Policy rules as `module:function`. Each takes the state and returns violations."""
     action_tools: list[str] = []
@@ -205,12 +186,6 @@ class Settings(Strict):
     def database_is_postgres(self):
         if not self.database.startswith(("postgres://", "postgresql://")):
             raise ValueError("database must be a postgresql:// URL")
-        return self
-
-    @model_validator(mode="after")
-    def pipeline_has_stages(self):
-        if self.graph == "pipeline" and not any(self.pipeline.stages):
-            raise ValueError("the pipeline graph needs pipeline.stages")
         return self
 
 

@@ -80,13 +80,6 @@
     "backend": "none",
     "project": "capstone"
   },
-  "fixed": {
-    "tools": [],
-    "query_argument": "query"
-  },
-  "pipeline": {
-    "stages": []
-  },
   "servers": {},
   "policies": [],
   "action_tools": [],

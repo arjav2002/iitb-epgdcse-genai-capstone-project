@@ -1,36 +1,23 @@
-"""C2: a team of specialists, in the same plan -> work -> critique loop as C1. Two variants:
-
-- `supervisor` (`graph: team`): the supervisor calls the specialists as tools, with a typed
-  hand-off (the documented subagents pattern). It answers with citations.
-- `pipeline` (`graph: pipeline`): the `fixed` tools run once, then fixed stages of specialists
-  (the agents of one stage at the same time, each stage with the reports of the earlier ones).
-  Then a decider with no tools answers.
+"""C2 (`graph: team`): a supervisor and a team of specialists, in the same plan -> work ->
+critique loop as C1.
 
 START -> guard_input -> remember [-> summarize] -> plan -> work -> critique -> policy ->
-guard_output -> review -> act -> episode -> END"""
+guard_output -> review -> act -> episode -> END
 
-import asyncio
+- `work`: the supervisor calls the specialists as tools, with a typed hand-off (the documented
+  subagents pattern). It answers with citations.
+- A close (`{"close": true}`) goes from START to `reflect`, then to `memory_review`."""
+
 import json
 
 from langchain_core.tools import BaseTool, StructuredTool
-from langgraph.graph import StateGraph
+from langgraph.graph import END, START, StateGraph
 
 from capstone import citations
-from capstone.graph import (
-    GraphError,
-    Models,
-    ask,
-    parts,
-    section,
-    thread,
-    work_loop,
-)
-from capstone.logs import get_logger
-from capstone.schemas import Handoff, Report, Result, State
+from capstone.graph import RETRY, Models, ask, parts
+from capstone.schemas import Critique, Handoff, InputState, Plan, Report, Result, State
 from capstone.settings import Evidence, Settings
 from capstone.tools import agent_tools
-
-log = get_logger("capstone.graph")
 
 
 def specialist(name: str, description: str, agent, keys: Evidence | None = None) -> BaseTool:
@@ -54,74 +41,43 @@ def specialist(name: str, description: str, agent, keys: Evidence | None = None)
     )
 
 
-def supervisor(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
+def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
     p = parts(settings, models, tools)
+    planner = p.agent("planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}")
     specialists = [
         specialist(n, a.description, p.agent(n, agent_tools(tools, list(a.tools)), Report), p.keys)
         for n, a in p.crew.agents.items()
     ]
     boss = p.agent("supervisor", specialists, Result, f"\n\nAgents:\n{p.roster}{p.actions}")
-    return work_loop(p, p.work_node(boss))
+    critic = p.agent("critic", [], Critique)
+    graph = StateGraph(State, input_schema=InputState)
+    graph.add_node("guard_input", p.guard_input)
+    graph.add_node("remember", p.remember)
+    graph.add_node("plan", p.plan_node(planner), retry_policy=RETRY)
+    graph.add_node("work", p.work_node(boss), retry_policy=RETRY)
+    graph.add_node("critique", p.critique_node(critic), retry_policy=RETRY)
+    graph.add_node("policy", p.policy)
+    graph.add_node("guard_output", p.guard_output, retry_policy=RETRY)
+    graph.add_node("review", p.review)
+    graph.add_node("act", p.act)
+    graph.add_node("episode", p.episode)
+    graph.add_node("reflect", p.reflect)
+    graph.add_node("memory_review", p.memory_review)
 
-
-def pipeline(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
-    p = parts(settings, models, tools)
-    stages = settings.pipeline.stages
-    agents = {}
-    for name in dict.fromkeys(n for stage in stages for n in stage):
-        if name not in p.crew.agents:
-            raise GraphError(f"pipeline agent {name} is not in the team")
-        own = agent_tools(tools, list(p.crew.agents[name].tools))
-        agents[name] = p.agent(name, own, Report)
-    decider = p.agent("pipeline", [], Result, f"\n\nAgents:\n{p.roster}{p.actions}")
-
-    async def fixed_evidence(request: str) -> dict:
-        evidence = {}
-        for name in settings.fixed.tools:
-            try:
-                tool = p.by_name[name]
-                evidence[name] = await tool.ainvoke({settings.fixed.query_argument: request})
-            except Exception as error:  # noqa: BLE001 - the error is recorded as evidence
-                log.warning(
-                    "fixed_tool_failed", thread_id=thread(), tool=name, error=type(error).__name__
-                )
-                evidence[name] = {"error": type(error).__name__}
-        return evidence
-
-    async def run_stages(task: str, context: str) -> tuple[dict, dict]:
-        """A failed agent gives an error report, and the others go on."""
-        reports, seen = {}, {}
-        for stage in stages:
-            handoff = json.dumps(
-                {"task": task, "context": context + section("Earlier reports", reports)}
-            )
-            outs = await asyncio.gather(
-                *(ask(agents[n], handoff) for n in stage), return_exceptions=True
-            )
-            for name, out in zip(stage, outs, strict=True):
-                if isinstance(out, BaseException):
-                    if not isinstance(out, Exception):
-                        raise out
-                    log.warning(
-                        "stage_agent_failed",
-                        thread_id=thread(),
-                        agent=name,
-                        error=type(out).__name__,
-                    )
-                    reports[name] = {"error": type(out).__name__}
-                    continue
-                reports[name], messages = out
-                seen |= citations.from_messages(messages, p.keys)
-            log.info("stage", thread_id=thread(), agents=list(stage))
-        return reports, seen
-
-    async def before(state: State, content: str) -> tuple[str, dict]:
-        added, evidence = "", {}
-        if settings.fixed.tools:
-            fixed = await fixed_evidence(state["request"])
-            added = section("Evidence", fixed)
-            evidence = citations.passages(fixed, p.keys)
-        reports, seen = await run_stages(state["request"], content + added)
-        return added + section("Reports", reports), evidence | seen
-
-    return work_loop(p, p.work_node(decider, before))
+    graph.add_conditional_edges(START, p.start)
+    graph.add_conditional_edges("guard_input", p.stop_or("remember"), ["remember", END])
+    if settings.memory.summarize:
+        graph.add_node("summarize", p.summarize)
+        graph.add_edge("remember", "summarize")
+        graph.add_edge("summarize", "plan")
+    else:
+        graph.add_edge("remember", "plan")
+    graph.add_edge("plan", "work")
+    graph.add_conditional_edges("work", p.after_work)
+    graph.add_conditional_edges("critique", p.after_critique)
+    graph.add_conditional_edges("policy", p.after_policy)
+    graph.add_conditional_edges("guard_output", p.after_guard_output)
+    graph.add_edge("act", "episode")
+    graph.add_edge("episode", END)
+    graph.add_conditional_edges("reflect", p.after_reflect)
+    return graph

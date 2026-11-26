@@ -7,14 +7,13 @@ Her contracts (`agent_contracts.py`) and prompts (`prompts/cve/*.txt`) are used 
   engine gives each agent a typed output (Report, Result, or Critique), so that section is
   replaced with `OUTPUT`.
 
-Graph roles: proposer and the four specialists are the team's agents. Her decider is the
-supervisor (`team` graph) or the decider (`pipeline` graph), and her critic is the `critique` node.
+Graph roles: proposer and the four specialists are the team's agents. Her decider prompt is
+added to the supervisor, and her critic is the `critique` node.
 
 Her TOML graph was plan -> retrieve -> proposer -> the four specialists -> critic -> decider
-(revise: back to retrieve) -> policy -> guardrails -> human -> action. The `pipeline` graph in
-`configs/cve.json` is that graph: `fixed.tools` is her retrieve node, and `pipeline.stages` is
-proposer, then the four specialists at the same time. One difference: the decider answers
-before the critic, and an objection sends the work back to retrieve.
+(revise: back to retrieve) -> policy -> guardrails -> human -> action. The `team` graph does
+the same work with a supervisor: it calls the proposer and the specialists as tools, and the
+critic sends the answer back to it.
 
 Tools: her TOML named placeholder tools (`knowledge.search`, `records.query`, `policy.check`).
 These are the matching read tools of Mrunal's MCP servers (cve, inventory, websearch, rag).
@@ -98,7 +97,6 @@ TEAM = Team(
     prompts={
         **PROMPTS,
         "supervisor": PROMPTS["supervisor"] + "\n\n" + prompt("decider"),
-        "pipeline": PROMPTS["pipeline"] + "\n\n" + prompt("decider"),
         "critic": prompt("critic"),
     },
 )

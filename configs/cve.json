@@ -1,6 +1,6 @@
 {
-  "version": "cve-12",
-  "graph": "pipeline",
+  "version": "cve-13",
+  "graph": "team",
   "team": "capstone.modules.cve_intelligence.team:TEAM",
   "database": "postgresql://capstone@localhost:1465/capstone",
   "models": {
@@ -80,25 +80,6 @@
     "backend": "none",
     "project": "capstone"
   },
-  "fixed": {
-    "tools": [
-      "search_knowledge"
-    ],
-    "query_argument": "query"
-  },
-  "pipeline": {
-    "stages": [
-      [
-        "proposer"
-      ],
-      [
-        "threat_intel",
-        "infra_sre",
-        "business_owner",
-        "compliance"
-      ]
-    ]
-  },
   "servers": {
     "cve": {
       "url": "http://127.0.0.1:8001/mcp",
@@ -117,7 +98,9 @@
       "transport": "streamable_http"
     }
   },
-  "policies": ["capstone.modules.cve_intelligence.policy:governance"],
+  "policies": [
+    "capstone.modules.cve_intelligence.policy:governance"
+  ],
   "action_tools": [
     "create_assessment_draft",
     "record_assessment"

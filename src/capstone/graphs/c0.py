@@ -18,11 +18,11 @@ review, and the approved write (`capstone.graph`)."""
 import json
 
 from langchain_core.tools import BaseTool
-from langgraph.graph import StateGraph
+from langgraph.graph import END, START, StateGraph
 
 from capstone import policies
-from capstone.graph import Models, ask, base, parts
-from capstone.schemas import Result, State
+from capstone.graph import RETRY, Models, ask, parts
+from capstone.schemas import InputState, Result, State
 from capstone.settings import Settings
 from capstone.tools import is_write
 
@@ -57,8 +57,25 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
         # case tools gets no old case data.
         return {"result": result, "messages": messages, "evidence": data, "case_tools": []}
 
-    graph = base(p)
+    graph = StateGraph(State, input_schema=InputState)
+    graph.add_node("guard_input", p.guard_input)
+    graph.add_node("remember", p.remember)
     graph.add_node("answer", answer)
+    graph.add_node("policy", p.policy)
+    graph.add_node("guard_output", p.guard_output, retry_policy=RETRY)
+    graph.add_node("review", p.review)
+    graph.add_node("act", p.act)
+    graph.add_node("episode", p.episode)
+    graph.add_node("reflect", p.reflect)
+    graph.add_node("memory_review", p.memory_review)
+
+    graph.add_conditional_edges(START, p.start)
+    graph.add_conditional_edges("guard_input", p.stop_or("remember"), ["remember", END])
     graph.add_edge("remember", "answer")
     graph.add_edge("answer", "policy")
+    graph.add_conditional_edges("policy", p.after_policy)
+    graph.add_conditional_edges("guard_output", p.after_guard_output)
+    graph.add_edge("act", "episode")
+    graph.add_edge("episode", END)
+    graph.add_conditional_edges("reflect", p.after_reflect)
     return graph

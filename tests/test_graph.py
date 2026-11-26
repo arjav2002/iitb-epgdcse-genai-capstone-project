@@ -112,56 +112,6 @@ async def test_a_failing_tool_gives_the_model_an_error_and_the_run_goes_on(setti
     assert replies and "ValueError: bad arguments" in replies[-1].content
 
 
-PIPELINE = {"stages": [["researcher"], ["analyst", "reviewer"]]}
-
-
-async def test_pipeline_runs_fixed_stages_and_a_decider(settings, scripted, local_tools):
-    models = scripted(
-        Plan=[PLAN],
-        Report=[{"call": "lookup", "args": {"query": "topic"}}, REPORT, REPORT, REPORT],
-        Result=[result(citations=[CITE])],
-    )
-    config = settings(graph="pipeline", pipeline=PIPELINE, features={"critic": False})
-    async with open_graph(config, models, local_tools[0]) as graph:
-        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
-    assert outcome["status"] == "done" and outcome["state"]["violations"] == []
-    seen, received = models.default.seen, models.default.received
-    assert seen == ["Plan", "Report", "Report", "Report", "Report", "Result"]
-    second_stage = received[3][-1].content  # the first model call of the second stage
-    assert "Earlier reports" in second_stage and "researcher" in second_stage
-    decider = received[-1][-1].content
-    assert "## Reports" in decider and all(n in decider for n in ("analyst", "reviewer"))
-
-
-async def test_pipeline_goes_on_when_one_agent_fails(settings, scripted, local_tools):
-    models = scripted(
-        Plan=[PLAN],
-        Report=[ValueError("model down"), REPORT],
-        Result=[result()],
-    )
-    pipeline = {"stages": [["researcher"], ["analyst"]]}
-    config = settings(
-        graph="pipeline",
-        pipeline=pipeline,
-        fixed={"tools": ["lookup"]},
-        features={"critic": False},
-    )
-    async with open_graph(config, models, local_tools[0]) as graph:
-        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
-    decider = models.default.received[-1][-1].content
-    assert outcome["status"] == "done"
-    assert '"error": "ValueError"' in decider and "About Question" in decider
-
-
-def test_pipeline_needs_stages_of_team_agents(settings, scripted, local_tools):
-    from capstone.graph import GraphError, build
-
-    with pytest.raises(ValueError):
-        settings(graph="pipeline")
-    with pytest.raises(GraphError):
-        build(settings(graph="pipeline", pipeline={"stages": [["nobody"]]}), scripted(), [])
-
-
 async def test_invalid_citation_gets_one_more_answer_with_feedback(settings, scripted, local_tools):
     made_up = {"passage_id": "p9", "quote": "About topic"}
     models = scripted(

@@ -1,14 +1,15 @@
 """The shared parts of the LangGraph graphs. Each graph has its own file in `capstone.graphs`:
 - `c0` (`graph: fixed`): one model call on the case text. The model has no tools.
 - `c1` (`graph: single`): one agent with all the tools.
-- `c2` (`graph: team` or `pipeline`): specialists under a supervisor, or in fixed stages.
+- `c2` (`graph: team`): specialists under a supervisor.
 
 Agents and prompts are code too (`capstone.team`). The JSON settings choose the graph, the team,
 the models, the MCP servers, the budgets, and the feature switches.
 
-All graphs start and end with the same code nodes (`base`): START -> guard_input -> remember
--> ... -> policy -> guard_output -> review -> act -> episode -> END. The graph file adds its
-model nodes between `remember` and `policy`. C1 and C2 add plan -> work -> critique there.
+All graphs start and end with the same code nodes: START -> guard_input -> remember
+-> ... -> policy -> guard_output -> review -> act -> episode -> END. Each graph file declares
+its whole graph, with its model nodes between `remember` and `policy`. C1 and C2 put
+plan -> work -> critique there.
 
 A close (input `{"close": true}`): START -> reflect [-> memory_review] -> END
 
@@ -68,7 +69,7 @@ from langchain_core.messages import (
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.tools import BaseTool
 from langgraph.config import get_config
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import END, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, RetryPolicy, interrupt
 from langmem.short_term import SummarizationNode
@@ -78,9 +79,6 @@ from capstone import team as teams
 from capstone.logs import get_logger
 from capstone.schemas import (
     Action,
-    Critique,
-    InputState,
-    Plan,
     State,
 )
 from capstone.settings import Settings
@@ -336,9 +334,8 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
 
         return plan
 
-    def work_node(worker, before=None):
-        """The worker's answer to the request and the plan. `before(state, content)` returns
-        more text for the content, and the passages of that text (the pipeline's stages)."""
+    def work_node(worker):
+        """The worker's answer to the request and the plan."""
 
         async def work(state: State, runtime: Runtime):
             await recall(state, runtime.store)
@@ -346,13 +343,10 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             if state.get("critique", {}).get("objections"):
                 content += section("Your earlier answer", state["result"])
                 content += section("Objections to answer", state["critique"]["objections"])
-            evidence = {}
-            if before is not None:
-                added, evidence = await before(state, content)
-                content += added
-            earlier = {**state.get("evidence", {}), **evidence}
-            result, new, found = await checked(worker, content, history(state), earlier)
-            return {"result": result, "evidence": evidence | found, "messages": new}
+            result, new, found = await checked(
+                worker, content, history(state), state.get("evidence", {})
+            )
+            return {"result": result, "evidence": found, "messages": new}
 
         return work
 
@@ -684,6 +678,14 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             await store.aput(actions, sha, record)
         return {"status": "done", "action_result": output}
 
+    # LangMem keeps a summary of the older `messages` for the agents' history (`memory.summarize`).
+    summarize = SummarizationNode(
+        model=models.default,
+        max_tokens=settings.memory.history_tokens,
+        max_tokens_before_summary=settings.memory.summarize_after_tokens or None,
+        max_summary_tokens=settings.memory.summary_tokens,
+    )
+
     return SimpleNamespace(
         settings=settings,
         models=models,
@@ -700,6 +702,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         plan_node=plan_node,
         work_node=work_node,
         critique_node=critique_node,
+        summarize=summarize,
         guard_input=guard_input,
         remember=remember,
         policy=policy,
@@ -717,64 +720,6 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         after_guard_output=after_guard_output,
         after_reflect=after_reflect,
     )
-
-
-def base(p: SimpleNamespace) -> StateGraph:
-    """The code nodes that every graph has, and their edges. The graph file adds its model
-    nodes, from `remember` to `policy`."""
-    graph = StateGraph(State, input_schema=InputState)
-    graph.add_node("guard_input", p.guard_input)
-    graph.add_node("remember", p.remember)
-    graph.add_node("policy", p.policy)
-    graph.add_node("guard_output", p.guard_output, retry_policy=RETRY)
-    graph.add_node("review", p.review)
-    graph.add_node("act", p.act)
-    graph.add_node("episode", p.episode)
-    graph.add_node("reflect", p.reflect)
-    graph.add_node("memory_review", p.memory_review)
-    graph.add_conditional_edges(START, p.start)
-    graph.add_conditional_edges("guard_input", p.stop_or("remember"), ["remember", END])
-    graph.add_conditional_edges("policy", p.after_policy)
-    graph.add_conditional_edges("guard_output", p.after_guard_output)
-    graph.add_edge("act", "episode")
-    graph.add_edge("episode", END)
-    graph.add_conditional_edges("reflect", p.after_reflect)
-    return graph
-
-
-def history_then(graph: StateGraph, p: SimpleNamespace, first: str) -> None:
-    """remember [-> summarize] -> first. With `memory.summarize`, LangMem's `SummarizationNode`
-    keeps a summary of the older `messages`, for the agents' history."""
-    memory_ = p.settings.memory
-    if not memory_.summarize:
-        graph.add_edge("remember", first)
-        return
-    graph.add_node(
-        "summarize",
-        SummarizationNode(
-            model=p.models.default,
-            max_tokens=memory_.history_tokens,
-            max_tokens_before_summary=memory_.summarize_after_tokens or None,
-            max_summary_tokens=memory_.summary_tokens,
-        ),
-    )
-    graph.add_edge("remember", "summarize")
-    graph.add_edge("summarize", first)
-
-
-def work_loop(p: SimpleNamespace, work) -> StateGraph:
-    """The plan -> work -> critique loop of C1 and C2. Only the `work` node differs."""
-    planner = p.agent("planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}")
-    critic = p.agent("critic", [], Critique)
-    graph = base(p)
-    graph.add_node("plan", p.plan_node(planner), retry_policy=RETRY)
-    graph.add_node("work", work, retry_policy=RETRY)
-    graph.add_node("critique", p.critique_node(critic), retry_policy=RETRY)
-    history_then(graph, p, "plan")
-    graph.add_edge("plan", "work")
-    graph.add_conditional_edges("work", p.after_work)
-    graph.add_conditional_edges("critique", p.after_critique)
-    return graph
 
 
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:

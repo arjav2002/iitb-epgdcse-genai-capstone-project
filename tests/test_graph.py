@@ -133,7 +133,7 @@ async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_t
 
 
 async def test_replans_when_a_tool_result_contradicts_the_plan(settings, scripted, local_tools):
-    contradicted = result(plan_contradicted=True, contradiction="The record does not exist.")
+    contradicted = result(contradiction="The record does not exist.")
     models = scripted(
         Plan=[PLAN, PLAN],
         Result=[contradicted, contradicted],

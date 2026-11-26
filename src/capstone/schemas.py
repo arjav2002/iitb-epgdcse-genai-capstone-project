@@ -54,9 +54,8 @@ class Action(Strict):
 class Result(Strict):
     answer: Text
     citations: Citations
-    plan_contradicted: bool = False
-    """True when a tool result shows that the plan is wrong. The `plan` node then runs again."""
     contradiction: str = ""
+    """Why a tool result shows that the plan is wrong. If it is set, the `plan` node runs again."""
     action: Action | None = None
 
 

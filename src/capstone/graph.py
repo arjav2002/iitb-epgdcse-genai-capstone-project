@@ -359,7 +359,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         return work
 
     def after_work(state: State) -> Literal["plan", "critique", "policy"]:
-        if state["result"].get("plan_contradicted") and state["replans"] < budget.replans:
+        if state["result"].get("contradiction") and state["replans"] < budget.replans:
             return "plan"
         return "critique" if features.critic else "policy"
 

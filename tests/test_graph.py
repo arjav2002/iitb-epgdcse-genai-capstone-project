@@ -652,7 +652,6 @@ async def test_closing_a_session_asks_for_approval_and_writes_only_what_is_appro
     [old] = archived.values()
     assert old["id"] == general_id and old["content"] == FACT and old["reason"] == "update"
     assert old["source"] == "session:t1" and episodes == {}
-    assert [w["approved"] for w in done["state"]["memory_written"]].count(True) == 2
     assert done["state"]["memory_requests"] == []
     assert closed["state"]["proposed_prompts"] == {"planner": "Plan. Check the owner first."}
     assert left == [] and closed["state"]["close"] is False
@@ -673,9 +672,9 @@ async def test_an_invalid_review_reply_writes_nothing_and_asks_again(
         wrong = await runtime.run(graph, "t1", Command(resume={"decisions": []}))
         written = await memory.listed(graph.store, "semantic")
         right = await runtime.run(graph, "t1", Command(resume={"decisions": [{"type": "approve"}]}))
+        approved = await memory.listed(graph.store, "semantic")
     assert wrong["status"] == "awaiting_review" and written == {}
-    assert right["status"] != "awaiting_review"
-    assert right["state"]["memory_written"][0]["approved"] is True
+    assert right["status"] != "awaiting_review" and len(approved) == 1
 
 
 async def test_a_known_episode_makes_no_approval_request(settings, scripted, local_tools):

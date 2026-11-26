@@ -574,19 +574,19 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             log.warning("memory_review_invalid", thread_id=thread(), error=str(error))
             return Command(goto="memory_review")
         source = f"session:{thread()}"
-        written, created = [], set()
+        approved, created = 0, set()
         for asked, args in decisions:
             kind = asked["name"].removeprefix("manage_general_")
-            written.append({"request": asked, "approved": args is not None})
             if not args:
                 continue
+            approved += 1
             await memory.write(runtime.store, kind, args, source)
             if args["action"] == "create":
                 created.add(kind)
         if "episodic" in created:
             await memory.cap(runtime.store, "episodic", settings.memory.max_episodes, source)
-        log.info("memory_review", thread_id=thread(), written=sum(w["approved"] for w in written))
-        return Command(goto=END, update={"memory_requests": [], "memory_written": written})
+        log.info("memory_review", thread_id=thread(), written=approved)
+        return Command(goto=END, update={"memory_requests": []})
 
     async def review(
         state: State,

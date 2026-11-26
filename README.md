@@ -83,7 +83,7 @@ Settings are JSON (`capstone.settings`). Unknown keys fail. All features are on.
 Agents and prompts are code. `team` in the settings names a `capstone.team.Team` as `module:NAME`.
 A team has the specialists and the prompts of the graph nodes.
 
-- `capstone.team:TEAM`: the neutral team (researcher, analyst, reviewer).
+- `capstone.team:TEAM`: the neutral team, with one example specialist (researcher).
 - `capstone.modules.cve_intelligence.team:TEAM`: Riya's team. It uses her `AGENT_CONTRACTS`
   and her `prompts/cve/*.txt` unchanged. Her decider prompt is added to the supervisor, and her
   critic prompt is the `critique` node.

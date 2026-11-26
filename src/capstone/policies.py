@@ -61,8 +61,3 @@ def payload(output: Any) -> Any:
         except ValueError:
             return output
     return output
-
-
-def requires_citations(state: dict, tools: dict[str, BaseTool]) -> list[str]:
-    """An example rule: an answer must cite evidence."""
-    return [] if state.get("result", {}).get("citations") else ["answer_has_no_citations"]

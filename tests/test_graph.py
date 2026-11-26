@@ -220,7 +220,7 @@ async def test_policy_gate_blocks_and_cannot_be_argued_past(settings, scripted, 
     config = settings(
         graph="single",
         features={"critic": False},
-        policies=["capstone.policies:requires_citations"],
+        policies=["conftest:requires_citations"],
     )
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))

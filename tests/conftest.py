@@ -180,3 +180,8 @@ def example_server():
             "args": [str(ROOT / "tests" / "example_server.py")],
         }
     }
+
+
+def requires_citations(state: dict, tools: dict) -> list[str]:
+    """A policy rule for the tests: an answer must cite evidence."""
+    return [] if state.get("result", {}).get("citations") else ["answer_has_no_citations"]

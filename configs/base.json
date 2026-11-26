@@ -45,6 +45,13 @@
     "reflexion": true,
     "policy_gate": true
   },
+  "guardrails": {
+    "mask": [
+      "email",
+      "credit_card"
+    ],
+    "scope": ""
+  },
   "memory": {
     "history_tokens": 8000,
     "trim_tool_tokens": 30000,

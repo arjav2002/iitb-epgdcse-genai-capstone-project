@@ -13,6 +13,10 @@ A run: `guard_input -> remember -> plan -> work -> critique -> policy -> guard_o
 
 A close (`{"close": true}`): `reflect`
 
+- `guard_input` blocks injection-like text, a request that is too long, and Llama Guard
+  findings (`models.guard`). If `guardrails.scope` is set, one model call blocks a request that
+  is out of scope. Then it removes secrets and masks the identifiers in `guardrails.mask`
+  (LangChain's PII detectors).
 - `work` is `fixed` (C0), `single` (C1), or `team` (C2: supervisor, specialists as tools, typed
   hand-off). Set it with `graph` in the JSON.
 - `fixed` (C0): the `answer` node calls the read tools in the input `case_tools`

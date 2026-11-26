@@ -283,14 +283,21 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
                 "messages": [HumanMessage(state["request"])],
             }
         findings = await guardrails.check(models.guard, state["request"])
+        if not findings and settings.guardrails.scope:
+            if not await guardrails.in_scope(
+                models.default, settings.guardrails.scope, state["request"]
+            ):
+                findings = ["out_of_scope"]
         if [f for f in findings if f != "secret"]:
             log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
             return {**fresh, "status": "blocked", "guardrail_findings": findings}
-        request = guardrails.scrub(state["request"])
+        request, masked = guardrails.mask(
+            guardrails.scrub(state["request"]), settings.guardrails.mask
+        )
         return {
             **fresh,
             "status": "running",
-            "guardrail_findings": findings,
+            "guardrail_findings": findings + masked,
             "request": request,
             "messages": [HumanMessage(request)],
         }

@@ -214,6 +214,26 @@ async def test_input_guardrail_blocks_injection_before_any_model_call(
     assert models.default.seen == []
 
 
+async def test_input_guardrail_masks_identifiers_before_the_models(settings, scripted, local_tools):
+    models = scripted(Plan=[PLAN], Result=[result()])
+    config = settings(graph="single", features={"critic": False})
+    async with open_graph(config, models, local_tools[0]) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Ask ana@example.com about it."))
+    assert outcome["state"]["request"] == "Ask [EMAIL] about it."
+    assert "masked:email" in outcome["state"]["guardrail_findings"]
+    assert not any("ana@example.com" in str(m.content) for c in models.default.received for m in c)
+
+
+async def test_input_guardrail_blocks_an_out_of_scope_request(settings, scripted, local_tools):
+    models = scripted(Scope=[{"in_scope": False, "reason": "A recipe."}])
+    config = settings(guardrails={"scope": "questions about CVEs"})
+    async with open_graph(config, models, local_tools[0]) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("How do I bake bread?"))
+    assert outcome["status"] == "blocked"
+    assert outcome["state"]["guardrail_findings"] == ["out_of_scope"]
+    assert models.default.seen == ["Scope"]
+
+
 async def test_policy_gate_blocks_and_cannot_be_argued_past(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result(citations=())])
     config = settings(

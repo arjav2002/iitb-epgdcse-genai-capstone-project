@@ -99,6 +99,20 @@ class Features(Strict):
     """Code rules that can block a result. With the gate off, the `act` node never writes."""
 
 
+class Guardrails(Strict):
+    """The input guardrails. `features.guardrails` turns all of them on or off."""
+
+    mask: list[Literal["email", "credit_card", "ip", "mac_address", "url"]] = [
+        "email",
+        "credit_card",
+    ]
+    """Identifiers to mask in the request before any model or trace sees it. The detectors are
+    LangChain's (`langchain.agents.middleware.pii`)."""
+    scope: str = ""
+    """The requests that are in scope, in words. A model call checks each request against it,
+    and blocks the request if it is out of scope. Empty: no scope check."""
+
+
 class Tracing(Strict):
     backend: Literal["none", "langsmith", "langfuse"] = "none"
     project: str = "capstone"
@@ -167,6 +181,7 @@ class Settings(Strict):
     """Where each model runs: a deployed provider with an API key, or a local server."""
     budget: Budget = Budget()
     features: Features = Features()
+    guardrails: Guardrails = Guardrails()
     memory: Memory = Memory()
     evidence: Evidence = Evidence()
     tracing: Tracing = Tracing()

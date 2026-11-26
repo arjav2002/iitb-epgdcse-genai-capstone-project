@@ -1,5 +1,5 @@
 {
-  "version": "cve-13",
+  "version": "cve-14",
   "graph": "team",
   "team": "capstone.modules.cve_intelligence.team:TEAM",
   "database": "postgresql://capstone@localhost:1465/capstone",
@@ -44,6 +44,13 @@
     "procedural_memory": true,
     "reflexion": true,
     "policy_gate": true
+  },
+  "guardrails": {
+    "mask": [
+      "email",
+      "credit_card"
+    ],
+    "scope": "questions about CVEs and other vulnerabilities, the affected assets, and their triage and remediation"
   },
   "memory": {
     "history_tokens": 8000,

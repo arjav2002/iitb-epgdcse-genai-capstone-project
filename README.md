@@ -147,8 +147,9 @@ A session is one thread. Every agent has the LangMem tools `manage_memory` and `
 for the session's own facts, `("session", thread_id, "semantic")`.
 
 
-- The `remember` node runs once for each thread. It copies the newest general facts (at most
-  `memory.seed_facts`) into the session.
+- The `remember` node (C1 and C2) runs once for each thread. It copies the newest general facts
+  (at most `memory.seed_facts`) into the session. C0 has no `remember` node, because its agent
+  reads no session facts.
 - Each agent sees at most `memory.facts_in_prompt` facts in its prompt. It can search for more.
 - The agents can add, change, and delete session facts. They cannot change the general facts.
 - After each run, LangMem's `create_memory_store_manager` changes or removes the session facts

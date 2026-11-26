@@ -1,7 +1,9 @@
 """C0: a fixed workflow with one model call. There is no planner, critic, or tool for the model.
 
-START -> guard_input -> remember -> answer -> policy -> guard_output -> review -> act -> episode
--> END
+START -> guard_input -> answer -> policy -> guard_output -> review -> act -> episode -> END
+
+C0 has no `remember` node: its agent has no memory tools and reads no session facts, so a
+copy of the general facts would have no reader.
 
 `answer` first calls the read tools of the input's `case_tools`, in code. Each result is one
 `### case:<tool>` block of JSON. Then one agent (the `fixed` prompt), with no tools and no
@@ -59,7 +61,6 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
 
     graph = StateGraph(State, input_schema=InputState)
     graph.add_node("guard_input", p.guard_input)
-    graph.add_node("remember", p.remember)
     graph.add_node("answer", answer)
     graph.add_node("policy", p.policy)
     graph.add_node("guard_output", p.guard_output, retry_policy=RETRY)
@@ -70,8 +71,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     graph.add_node("memory_review", p.memory_review)
 
     graph.add_conditional_edges(START, p.start)
-    graph.add_conditional_edges("guard_input", p.stop_or("remember"), ["remember", END])
-    graph.add_edge("remember", "answer")
+    graph.add_conditional_edges("guard_input", p.stop_or("answer"), ["answer", END])
     graph.add_edge("answer", "policy")
     graph.add_conditional_edges("policy", p.after_policy)
     graph.add_conditional_edges("guard_output", p.after_guard_output)

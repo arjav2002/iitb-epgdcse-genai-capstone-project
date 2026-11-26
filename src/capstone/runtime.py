@@ -96,13 +96,13 @@ class RunLog(AsyncCallbackHandler, GraphCallbackHandler):
                 status = "awaiting_review"
             else:
                 status = (outputs if isinstance(outputs, dict) else {}).get("status")
-            self.end(run_id, status or "unknown", None)
+            self.end(run_id, status, None)
 
     async def on_chain_error(self, error, *, run_id, parent_run_id=None, **kwargs):
         if parent_run_id is None and run_id in self.started:
             self.end(run_id, "interrupted", type(error).__name__)
 
-    def end(self, run_id: UUID, status: str, error: str | None) -> None:
+    def end(self, run_id: UUID, status: str | None, error: str | None) -> None:
         self.paused.discard(run_id)
         started, thread_id = self.started.pop(run_id)
         seconds = round(time.monotonic() - started, 3)
@@ -148,7 +148,7 @@ async def status(graph, thread_id: str) -> dict:
     elif snapshot.next:
         state = "interrupted"
     else:
-        state = values.get("status", "unknown")
+        state = values.get("status")
     return {"thread_id": thread_id, "status": state, "review": interrupts, "state": values}
 
 

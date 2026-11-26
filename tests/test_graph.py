@@ -431,15 +431,6 @@ async def test_a_crashed_run_logs_its_error(settings, scripted, local_tools):
     assert end["status"] == "interrupted" and end["error"] == "ValueError"
 
 
-async def test_citation_check_can_be_switched_off(settings, scripted, local_tools):
-    made_up = {"passage_id": "p9", "quote": "Not seen"}
-    models = scripted(Plan=[PLAN], Result=[result(citations=[made_up])])
-    config = settings(graph="single", features={"critic": False, "citation_check": False})
-    async with open_graph(config, models, local_tools[0]) as graph:
-        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
-    assert outcome["status"] == "done"
-
-
 REFLECT_ON = {"critic": False, "reflexion": True}
 FACT = {"subject": "KEV", "predicate": "is checked before", "object": "EPSS", "context": None}
 CORRECTED = {**FACT, "predicate": "is checked together with"}

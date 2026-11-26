@@ -58,7 +58,7 @@ run, and the quote is an exact part of the passage text (`capstone.citations`).
 - The `work` node collects passages from all tool results, including the results of each specialist.
 - The `policy` node blocks the result if a citation is invalid. No node asks the model again.
 - For a server with other field names, add them to `evidence.id_keys` and `evidence.text_keys`.
-- To switch the check off, set `features.citation_check` to `false`.
+- The check is part of the policy gate. `features.policy_gate` set to `false` switches it off.
 
 
 ## Config

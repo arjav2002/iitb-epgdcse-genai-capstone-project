@@ -1,5 +1,5 @@
 {
-  "version": "base-8",
+  "version": "base-9",
   "graph": "team",
   "team": "capstone.team:TEAM",
   "database": "postgresql://capstone@localhost:1465/capstone",
@@ -35,7 +35,6 @@
   },
   "features": {
     "critic": true,
-    "citation_check": true,
     "guardrails": true,
     "session_memory": true,
     "session_upkeep": true,

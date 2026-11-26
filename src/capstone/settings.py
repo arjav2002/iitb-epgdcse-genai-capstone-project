@@ -75,8 +75,6 @@ class Budget(Strict):
 
 class Features(Strict):
     critic: bool = True
-    citation_check: bool = True
-    """Each citation must name a passage that a tool returned in this run, with an exact quote."""
     guardrails: bool = True
     session_memory: bool = True
     """Semantic memory: every agent gets LangMem tools for the session memory of facts

@@ -389,11 +389,9 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         if not features.policy_gate:
             return {"violations": [], "policy_notes": []}
         verdict = await policies.evaluate(rules, dict(state), tools)
-        violations = verdict.violations
-        if features.citation_check:
-            violations += citations.check(
-                state["result"].get("citations", []), state.get("evidence", {})
-            )
+        violations = verdict.violations + citations.check(
+            state["result"].get("citations", []), state.get("evidence", {})
+        )
         if violations:
             log.warning("policy_block", thread_id=thread(), violations=violations)
         return {

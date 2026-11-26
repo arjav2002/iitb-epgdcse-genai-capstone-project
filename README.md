@@ -242,14 +242,18 @@ model runs. In `base.json` and `cve.json`, every model runs on OpenRouter, with
 - `inference.provider` is the provider for all models. `inference.models` maps a model ID to
   another provider.
 - A provider has `kind`, `base_url`, and `api_key_env`. `kind: "openrouter"` uses the OpenRouter
-  client. `kind: "openai"` is any OpenAI-compatible server. The `local` provider is an example
-  for Ollama on this machine (`http://localhost:11434/v1`, no key). For rerank, the local server
-  must have `/rerank` (for example vLLM or llama.cpp).
+  client. `kind: "openai"` is any OpenAI-compatible server. For rerank, the server must have
+  `/rerank` (for example vLLM or llama.cpp).
 - An MCP server reads the `inference` section of the file in `CAPSTONE_CONFIG`. Without it,
   the server uses OpenRouter.
 
-To run one model locally, add it to `inference.models`, for example
-`"models": {"bge-m3": "local"}`.
+To run one model locally, add a provider and map the model to it. For example, for Ollama on
+this machine:
+
+```json
+"providers": {"local": {"kind": "openai", "base_url": "http://localhost:11434/v1", "api_key_env": ""}},
+"models": {"bge-m3": "local"}
+```
 
 - `chat_model(name)`: agents, judge, and guard.
 - `embed(texts, model)` and `DeployedEmbeddings(model)`: embeddings (`/embeddings`).

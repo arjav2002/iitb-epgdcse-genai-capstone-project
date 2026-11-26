@@ -578,9 +578,11 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         written, created = [], set()
         for asked, args in decisions:
             kind = asked["name"].removeprefix("manage_general_")
-            key = await memory.write(runtime.store, kind, args, source) if args else None
-            written.append({"request": asked, "approved": args is not None, "key": key})
-            if args and args["action"] == "create":
+            written.append({"request": asked, "approved": args is not None})
+            if not args:
+                continue
+            await memory.write(runtime.store, kind, args, source)
+            if args["action"] == "create":
                 created.add(kind)
         if "episodic" in created:
             await memory.cap(runtime.store, "episodic", settings.memory.max_episodes, source)

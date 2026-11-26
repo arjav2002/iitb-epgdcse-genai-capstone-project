@@ -136,7 +136,7 @@ class State(InputState, total=False):
     memory_requests: list[dict]
     """The general-memory approval requests (LangChain `ActionRequest`s) that wait for review."""
     memory_written: list[dict]
-    """What the last memory review wrote: the request, the decision, and the key."""
+    """What the last memory review wrote: the request and the decision."""
     proposed_prompts: Annotated[dict[str, str], merge]
     """Agent -> a prompt change that the optimizer proposed. Prompts are code: a person reviews
     the change as a code change (`capstone prompts diff`)."""

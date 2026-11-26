@@ -71,8 +71,6 @@ class Budget(Strict):
     """Calls of each tool in one agent run."""
     revision_rounds: int = 2
     replans: int = 1
-    citation_retries: int = 1
-    """Extra answers that the `work` node may give after invalid citations."""
 
 
 class Features(Strict):

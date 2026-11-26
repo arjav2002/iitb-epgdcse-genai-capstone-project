@@ -31,8 +31,7 @@
     "model_calls": 10,
     "tool_calls": 6,
     "revision_rounds": 2,
-    "replans": 1,
-    "citation_retries": 1
+    "replans": 1
   },
   "features": {
     "critic": true,

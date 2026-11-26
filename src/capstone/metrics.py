@@ -47,9 +47,6 @@ TOOL_DENIED = Counter(
     registry=REGISTRY,
 )
 BLOCKS = Counter("capstone_blocks", "Blocked results", ["stage"], registry=REGISTRY)
-CITATIONS_INVALID = Counter(
-    "capstone_citations_invalid", "Answers sent back for invalid citations", registry=REGISTRY
-)
 REVIEWS = Counter("capstone_reviews", "Human review decisions", ["decision"], registry=REGISTRY)
 ACTIONS = Counter("capstone_actions", "Approved writes", ["tool"], registry=REGISTRY)
 AUTH_FAILURES = Counter("capstone_auth_failures", "Refused API requests", registry=REGISTRY)
@@ -84,8 +81,6 @@ def observe(event: str, f: dict[str, Any]) -> None:
         BLOCKS.labels("policy").inc()
     elif event == "action_blocked":
         BLOCKS.labels("action").inc()
-    elif event == "citation_invalid":
-        CITATIONS_INVALID.inc()
     elif event == "review":
         REVIEWS.labels(label(f.get("decision"))).inc()
     elif event == "action_done":

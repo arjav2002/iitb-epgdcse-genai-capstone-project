@@ -31,9 +31,8 @@ Prompts are code. The prompt optimizer only proposes changes, for a code review.
 - `memory_review` asks for approval with `interrupt()` and a LangChain human-in-the-loop
   request. Only approved or edited requests are written; old versions go to the archive.
 - `work` goes back to `plan` when a tool result contradicts the plan (bounded).
-- `work` and `answer` answer again when a citation names a passage that is not in the
-  evidence, or a quote that is not in the passage (bounded). The `policy` node checks the
-  citations again.
+- `policy` checks each citation: it must name a passage that is in the evidence, with a quote
+  that is in the passage. An invalid citation blocks the run.
 - `policy` runs the code rules (`policies`). They can call read tools. A violation blocks the
   run; a note goes to the reviewer with the action.
 - `critique` sends the result back to `work` while it has objections (bounded).
@@ -350,32 +349,14 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             if state.get("critique", {}).get("objections"):
                 content += section("Your earlier answer", state["result"])
                 content += section("Objections to answer", state["critique"]["objections"])
-            result, new, found = await checked(
-                worker, content, history(state), state.get("evidence", {})
-            )
-            return {"result": result, "evidence": found, "messages": new}
+            result, messages = await ask(worker, content, history(state))
+            return {
+                "result": result,
+                "evidence": citations.from_messages(messages, keys),
+                "messages": messages,
+            }
 
         return work
-
-    async def checked(worker, content: str, past: list, earlier: dict) -> tuple[dict, list, dict]:
-        """The worker's answer. While a citation is not in the evidence (`earlier` and what
-        this answer's tools returned), it answers again with feedback (bounded)."""
-        result, messages = await ask(worker, content, past)
-        new, evidence = list(messages), citations.from_messages(messages, keys)
-        for _ in range(budget.citation_retries if features.citation_check else 0):
-            if not (invalid := citations.check(result["citations"], {**earlier, **evidence})):
-                break
-            log.warning("citation_invalid", thread_id=thread(), violations=invalid)
-            feedback = citations.FEEDBACK.format(violations=", ".join(invalid))
-            retry = content + section("Your earlier answer", result) + section("Fix", feedback)
-            try:
-                result, messages = await ask(worker, retry, past)
-            except GraphError:  # keep the earlier answer; the policy node blocks its citations
-                log.warning("citation_retry_failed", thread_id=thread())
-                break
-            new += messages
-            evidence |= citations.from_messages(messages, keys)
-        return result, new, evidence
 
     def after_work(state: State) -> Literal["plan", "critique", "policy"]:
         if state["result"].get("plan_contradicted") and state["replans"] < budget.replans:
@@ -700,7 +681,6 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         actions=actions,
         history=history,
         recall=recall,
-        checked=checked,
         plan_node=plan_node,
         work_node=work_node,
         critique_node=critique_node,

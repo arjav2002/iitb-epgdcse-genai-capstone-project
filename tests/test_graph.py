@@ -112,24 +112,6 @@ async def test_a_failing_tool_gives_the_model_an_error_and_the_run_goes_on(setti
     assert replies and "ValueError: bad arguments" in replies[-1].content
 
 
-async def test_invalid_citation_gets_one_more_answer_with_feedback(settings, scripted, local_tools):
-    made_up = {"passage_id": "p9", "quote": "About topic"}
-    models = scripted(
-        Plan=[PLAN],
-        Result=[
-            {"call": "lookup", "args": {"query": "topic"}},
-            result(citations=[made_up]),
-            result(citations=[CITE]),
-        ],
-        Critique=[NO_OBJECTIONS],
-    )
-    config = settings(graph="single")
-    async with open_graph(config, models, local_tools[0]) as graph:
-        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
-    assert outcome["status"] == "done"
-    assert outcome["state"]["result"]["citations"] == [CITE]
-
-
 async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_tools):
     wrong_quote = {"passage_id": "p1", "quote": "Words the passage does not have"}
     made_up = {"passage_id": "p9", "quote": "About topic"}
@@ -137,7 +119,6 @@ async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_t
         Plan=[PLAN],
         Result=[
             {"call": "lookup", "args": {"query": "topic"}},
-            result(citations=[made_up]),
             result(citations=[wrong_quote, made_up]),
         ],
     )

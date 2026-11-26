@@ -56,8 +56,7 @@ A citation is `{passage_id, quote}`. It is valid only if a tool returned that pa
 run, and the quote is an exact part of the passage text (`capstone.citations`).
 
 - The `work` node collects passages from all tool results, including the results of each specialist.
-- After an invalid citation, `work` answers again with feedback (`budget.citation_retries` times).
-- The `policy` node checks again and blocks the result if a citation is still invalid.
+- The `policy` node blocks the result if a citation is invalid. No node asks the model again.
 - For a server with other field names, add them to `evidence.id_keys` and `evidence.text_keys`.
 - To switch the check off, set `features.citation_check` to `false`.
 
@@ -229,7 +228,7 @@ Set the level with `--log-level`.
 
 `GET /metrics` gives Prometheus metrics, with the same bearer token as the other routes.
 `capstone.metrics` counts them from the log events: tokens, cost, and seconds for each model,
-tool calls, blocks, invalid citations, reviews, actions, and runs. The labels never hold thread
+tool calls, blocks, reviews, actions, and runs. The labels never hold thread
 IDs or user text. Runs are counted from `run_end`. The `runtime.RunLog` callback writes it for
 each graph run, in the CLI and on the server.
 

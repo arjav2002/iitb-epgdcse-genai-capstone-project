@@ -103,9 +103,3 @@ def whole_lines(quote: str, lines: set[str]) -> bool:
             if end == len(quote):
                 return True
     return False
-
-
-FEEDBACK = """Some citations are not valid: {violations}.
-Use only passage IDs that your tools returned in this run, and copy an exact, short part of
-that passage into quote. Join several exact parts with "...". If no passage supports a claim,
-remove the claim or state the gap."""

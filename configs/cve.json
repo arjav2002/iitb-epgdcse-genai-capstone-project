@@ -1,5 +1,5 @@
 {
-  "version": "cve-15",
+  "version": "cve-16",
   "graph": "team",
   "team": "capstone.modules.cve_intelligence.team:TEAM",
   "database": "postgresql://capstone@localhost:1465/capstone",
@@ -31,8 +31,7 @@
     "model_calls": 10,
     "tool_calls": 6,
     "revision_rounds": 2,
-    "replans": 1,
-    "citation_retries": 1
+    "replans": 1
   },
   "features": {
     "critic": true,

@@ -76,12 +76,9 @@ def record(
 
 
 def caller_of(metadata: dict[str, Any] | None) -> str:
-    """The graph path of a call, for example `researcher|model`, from LangGraph metadata."""
+    """The agent of a call (LangChain's `lc_agent_name`), else the graph node."""
     metadata = metadata or {}
-    namespace = metadata.get("langgraph_checkpoint_ns") or ""
-    if namespace:
-        return "|".join(part.split(":")[0] for part in namespace.split("|"))
-    return metadata.get("langgraph_node") or ""
+    return metadata.get("lc_agent_name") or metadata.get("langgraph_node") or ""
 
 
 class UsageCallback(BaseCallbackHandler):

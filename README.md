@@ -255,8 +255,8 @@ To run one model locally, add it to `inference.models`, for example
 - `embed(texts, model)` and `DeployedEmbeddings(model)`: embeddings (`/embeddings`).
 - `rerank(query, documents, model)`: relevance scores from 0 to 1 (`/rerank`).
 
-Each call logs one `model_usage` event: `kind`, `model`, `provider`, `caller` (the graph path,
-for example `researcher|model`), `thread_id`, tokens, `cost`, and `seconds`. The provider is not
+Each call logs one `model_usage` event: `kind`, `model`, `provider`, `caller` (the agent name,
+for example `researcher`, else the graph node), `thread_id`, tokens, `cost`, and `seconds`. The provider is not
 in chat events. The MCP servers import the same module, so one log stream holds the token
 usage of all callers.
 

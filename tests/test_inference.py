@@ -81,9 +81,9 @@ def test_missing_key_fails_before_any_request(monkeypatch):
         inference.embed(["a"], "some/embed")
 
 
-def test_chat_usage_callback_logs_tokens_and_graph_path(events):
+def test_chat_usage_callback_logs_tokens_and_the_agent(events):
     callback = inference.UsageCallback("some/chat")
-    metadata = {"langgraph_checkpoint_ns": "researcher:1|model:2", "thread_id": "t1"}
+    metadata = {"lc_agent_name": "researcher", "langgraph_node": "model", "thread_id": "t1"}
     callback.on_chat_model_start({}, [[HumanMessage("hi")]], run_id="r1", metadata=metadata)
     message = AIMessage(
         "ok",
@@ -93,7 +93,7 @@ def test_chat_usage_callback_logs_tokens_and_graph_path(events):
     callback.on_llm_end(LLMResult(generations=[[ChatGeneration(message=message)]]), run_id="r1")
     (usage,) = [f for e, f in events if e == "model_usage"]
     assert usage["kind"] == "chat" and usage["model"] == "vendor/chat"
-    assert usage["caller"] == "researcher|model" and usage["thread_id"] == "t1"
+    assert usage["caller"] == "researcher" and usage["thread_id"] == "t1"
     assert (usage["input_tokens"], usage["output_tokens"], usage["total_tokens"]) == (11, 4, 15)
     json.dumps(usage)
 

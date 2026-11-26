@@ -1,11 +1,10 @@
 """Render a thread's transcript from its LangGraph checkpoints, verbatim.
 
-LangGraph keeps one checkpoint for each step of the engine graph, and one for each step of
-each agent subgraph (namespace `<node>:<task id>`, then `|1`, `|2`, ... for each further agent
-run in the same task). The transcript shows, in order, each engine step with its user input,
-its tool calls and results, its errors, its review requests and the reviewer's answers, and
-each agent run with every message that the model got and every reply, with its thinking and
-tool calls. The system prompt is not in the checkpoints, so it is not shown.
+LangGraph keeps the checkpoints of the graph and of each agent run (a subgraph with its own
+`checkpoint_ns`). The transcript goes through all of them in time order. It shows each new
+message once (the user input, the thinking, the replies, the tool calls and results), and the
+review requests, the reviewer's answers, and the errors. The system prompt is not in the
+checkpoints, so it is not shown.
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from langchain_core.messages import BaseMessage
 
 # ANSI styles for the headings. A block's style comes from the first words of its title.
 STYLES = {
-    "=====": "1;97;44",  # engine step: bold white on blue
+    "=====": "1;97;44",  # graph: bold white on blue
     "-----": "1;36",  # agent run: bold cyan
     "user": "1;32",
     "input to": "1;32",
@@ -33,12 +32,9 @@ STYLES = {
     "review request": "1;95",
     "reviewer answer": "1;95",
     "error": "1;97;41",
-    "agent error": "1;97;41",
-    "model error": "1;97;41",
 }
 HEADING = re.compile(r"^(=====|-----|---) (.*?)(?: (?:=====|-----|---))?$")
-RESUME = "__resume__"
-ERROR = "__error__"
+WRITES = {"__interrupt__": "review request", "__resume__": "reviewer answer", "__error__": "error"}
 
 
 def text(value: Any) -> str:
@@ -97,54 +93,31 @@ def render_message(message: BaseMessage, user: str = "user") -> Iterator[str]:
 async def render(graph, thread_id: str) -> list[str]:
     """The transcript of one thread, as text blocks, oldest first."""
     config = {"configurable": {"thread_id": thread_id}}
-    tuples = [t async for t in graph.checkpointer.alist(config)]
-    by_id = {t.config["configurable"]["checkpoint_id"]: t for t in tuples}
-    runs: dict[str, list] = {}
-    for t in tuples:
-        if ns := t.config["configurable"]["checkpoint_ns"]:
-            runs.setdefault(ns, []).append(t)
-    steps = [s async for s in graph.aget_state_history(config)][::-1]
-    out, shown = [], set()
-
-    def once(message: BaseMessage) -> bool:
-        # An agent gets the user's request as a new message, so a human message is matched by
-        # its text.
-        same = message.type == "human" or not message.id
-        key = json.dumps([message.type, message.content], default=str) if same else message.id
-        if key in shown:
-            return False
-        shown.add(key)
-        return True
-
-    for snapshot in steps:
-        own = by_id.get(snapshot.config["configurable"]["checkpoint_id"])
-        for task in snapshot.tasks:
-            out.append(f"\n===== {task.name} =====\n")
-            result = task.result if isinstance(task.result, dict) else {}
-            for message in result.get("messages") or []:
-                if isinstance(message, BaseMessage) and once(message):
-                    out.extend(render_message(message))
-            prefix = f"{task.name}:{task.id}"
-            agent_runs = sorted(
-                (ns for ns in runs if ns.split("|")[0] == prefix),
-                key=lambda ns: min(t.checkpoint["ts"] for t in runs[ns]),
-            )
-            for n, ns in enumerate(agent_runs, 1):
-                latest = max(runs[ns], key=lambda t: t.checkpoint["ts"])
-                out.append(f"\n----- {task.name}: agent run {n} ({ns}) -----\n")
-                for message in latest.checkpoint["channel_values"].get("messages", []):
-                    if once(message):
-                        out.extend(render_message(message, user=f"input to {task.name}"))
-                for _, channel, value in latest.pending_writes or []:
-                    if channel == ERROR:
-                        out.append(block("agent error", value))
-            for interrupt in task.interrupts:
-                out.append(block("review request", interrupt.value))
-            if task.error:
-                out.append(block(f"error in {task.name}", task.error))
-        for _, channel, value in (own.pending_writes if own else None) or []:
-            if channel == RESUME:
-                out.append(block("reviewer answer", value))
+    checkpoints = [t async for t in graph.checkpointer.alist(config)]
+    checkpoints.sort(key=lambda t: t.checkpoint["ts"])
+    out, shown, where = [], set(), None
+    for t in checkpoints:
+        ns = t.config["configurable"]["checkpoint_ns"]
+        for message in t.checkpoint["channel_values"].get("messages", []):
+            # An agent gets the request again as a new message, so match a human message by text.
+            human = message.type == "human" or not message.id
+            key = json.dumps(message.content, default=str) if human else message.id
+            if key in shown:
+                continue
+            shown.add(key)
+            if ns != where:
+                out.append(f"\n----- agent {ns} -----\n" if ns else "\n===== graph =====\n")
+                where = ns
+            out.extend(render_message(message, user="input to agent" if ns else "user"))
+        writes = [w for w in t.pending_writes or [] if w[1] in WRITES]
+        seen = set()
+        for _, channel, value in sorted(writes, key=lambda w: list(WRITES).index(w[1])):
+            # LangGraph saves a resume value both for the graph and for its task: show it once.
+            for item in value if isinstance(value, list) else [value]:
+                item = getattr(item, "value", item)
+                if (key := (channel, json.dumps(item, default=str))) not in seen:
+                    seen.add(key)
+                    out.append(block(WRITES[channel], item))
     status = await graph.aget_state(config)
     out.append(f"\n===== state: next={list(status.next)} =====\n")
     for key in ("status", "result", "violations", "policy_notes", "action_result"):

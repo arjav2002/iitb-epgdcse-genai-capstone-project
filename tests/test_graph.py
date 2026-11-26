@@ -898,8 +898,8 @@ async def test_transcript_shows_a_run_from_its_checkpoints(settings, scripted, l
         await runtime.run(graph, "t1", Command(resume={"decision": "reject", "reason": "not now"}))
         text = "\n".join(await console.render(graph, "t1"))
     for part in (
-        "===== guard_input =====\n\n--- user ---\nRecord the decision.",
-        "----- work: agent run 1",
+        "===== graph =====\n\n--- user ---\nRecord the decision.",
+        "----- agent work:",
         '--- tool call: lookup ---\n{\n  "query": "topic"\n}',
         "--- tool result: lookup ---\n",
         "--- tool call: Result ---",
@@ -909,3 +909,5 @@ async def test_transcript_shows_a_run_from_its_checkpoints(settings, scripted, l
     ):
         assert part in text, part
     assert text.count("--- user ---\nRecord the decision.") == 1
+    assert text.count("--- reviewer answer ---") == 1
+    assert text.index("--- review request ---") < text.index("--- reviewer answer ---")

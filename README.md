@@ -256,7 +256,7 @@ this machine:
 ```
 
 - `chat_model(name)`: agents, judge, and guard.
-- `embed(texts, model)` and `DeployedEmbeddings(model)`: embeddings (`/embeddings`).
+- `embed(texts, model)`: embeddings (`/embeddings`).
 - `rerank(query, documents, model)`: relevance scores from 0 to 1 (`/rerank`).
 
 Each call logs one `model_usage` event: `kind`, `model`, `provider`, `thread_id`,

@@ -18,7 +18,6 @@ from uuid import UUID
 
 import httpx
 from langchain_core.callbacks import BaseCallbackHandler
-from langchain_core.embeddings import Embeddings
 from langchain_core.outputs import LLMResult
 
 from capstone.logs import get_logger
@@ -228,22 +227,3 @@ def rerank(
     for result in data.get("results", []):
         scores[result["index"]] = float(result["relevance_score"])
     return scores
-
-
-class DeployedEmbeddings(Embeddings):
-    """The LangChain `Embeddings` interface over `embed`."""
-
-    def __init__(
-        self,
-        model: str,
-        *,
-        timeout: float = 60,
-        config: Inference | None = None,
-    ):
-        self.model, self.timeout, self.config = model, timeout, config
-
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return embed(texts, self.model, timeout=self.timeout, config=self.config)
-
-    def embed_query(self, text: str) -> list[float]:
-        return self.embed_documents([text])[0]

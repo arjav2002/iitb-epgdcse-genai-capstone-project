@@ -6,6 +6,7 @@ the CLI and on the LangGraph server (`capstone.server`)."""
 import json
 import time
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -47,7 +48,7 @@ def store_index(
     """The store's vector index. `embeddings` replaces the model (for tests)."""
     if index is None:
         return None
-    embed = embeddings or inference.DeployedEmbeddings(index.embedding, config=config)
+    embed = embeddings or partial(inference.embed, model=index.embedding, config=config)
     return {"dims": index.dims, "embed": embed, "fields": index.fields}
 
 

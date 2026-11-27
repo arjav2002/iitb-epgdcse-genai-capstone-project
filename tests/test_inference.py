@@ -62,11 +62,6 @@ def test_rerank_returns_scores_in_document_order(openrouter, events):
     assert usage["kind"] == "rerank" and usage["search_units"] == 1
 
 
-def test_deployed_embeddings_is_a_langchain_embeddings(openrouter):
-    embeddings = inference.DeployedEmbeddings("some/embed")
-    assert embeddings.embed_query("x") == [0.0, 1.0]
-
-
 def test_missing_key_fails_before_any_request(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):

@@ -6,6 +6,7 @@ The server's store index (`langgraph.json` -> `store.index`) embeds with `embed_
 model of `memory.index` in the JSON settings. Keep `dims` the same in both files.
 """
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 
@@ -30,5 +31,5 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
     settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.json"))
     if settings.memory.index is None:
         raise RuntimeError("memory.index is not set, but langgraph.json has a store index")
-    model = inference.DeployedEmbeddings(settings.memory.index.embedding, config=settings.inference)
-    return await model.aembed_documents(texts)
+    model = settings.memory.index.embedding
+    return await asyncio.to_thread(inference.embed, texts, model, config=settings.inference)

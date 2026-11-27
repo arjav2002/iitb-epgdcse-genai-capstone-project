@@ -4,7 +4,9 @@ Before a call, the hook checks the agent's permission. Write tools are never giv
 agent; only the `act` node calls them, after approval. The one exception is the LangMem
 session memory tools: they write only to the session's own namespace in our store. After a
 call, the hook removes secrets, and logs the call. A tool that fails gives the model an error
-result, and the run goes on. Call budgets use the built-in limit middleware."""
+result, and the run goes on. A call that is the same as an earlier call of the run (same tool,
+same arguments) does not run again: the model gets an error result that tells it to answer.
+Call budgets use the built-in limit middleware."""
 
 import json
 import time
@@ -16,7 +18,7 @@ from langchain.agents.middleware import (
     ModelCallLimitMiddleware,
     ToolCallLimitMiddleware,
 )
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.errors import GraphBubbleUp
@@ -69,6 +71,27 @@ async def load_tools(settings: Settings) -> list[BaseTool]:
     return await MultiServerMCPClient(settings.servers).get_tools()
 
 
+def repeated(call: dict, messages: list) -> bool:
+    """True if an earlier tool call in `messages` has the same tool and arguments."""
+    key = (call["name"], json.dumps(call["args"], sort_keys=True, default=str))
+    return any(
+        (c["name"], json.dumps(c["args"], sort_keys=True, default=str)) == key
+        for m in messages
+        if isinstance(m, AIMessage)
+        for c in m.tool_calls
+        if c.get("id") != call.get("id")
+    )
+
+
+def refusal(call: dict, error: str) -> ToolMessage:
+    return ToolMessage(
+        json.dumps({"data": None, "error": error}),
+        tool_call_id=call["id"],
+        name=call["name"],
+        status="error",
+    )
+
+
 class ToolHooks(AgentMiddleware):
     def __init__(self, agent: str, allowed: set[str]):
         super().__init__()
@@ -79,11 +102,15 @@ class ToolHooks(AgentMiddleware):
         writes = tool is not None and is_write(tool) and not is_session_memory(tool)
         if tool is not None and (call["name"] not in self.allowed or writes):
             log.warning("tool_denied", agent=self.agent, tool=call["name"])
-            return ToolMessage(
-                json.dumps({"data": None, "error": "tool_not_permitted_for_agent"}),
-                tool_call_id=call["id"],
-                name=call["name"],
-                status="error",
+            return refusal(call, "tool_not_permitted_for_agent")
+        state = getattr(request, "state", None)
+        state = state if isinstance(state, dict) else {}
+        if repeated(call, state.get("messages", [])):
+            log.warning("tool_repeated", agent=self.agent, tool=call["name"])
+            return refusal(
+                call,
+                "repeated_call: this call with these arguments was already made in this run."
+                " Do not make it again. Use the results you have, and give your answer now.",
             )
         started = time.monotonic()
         try:
@@ -94,12 +121,7 @@ class ToolHooks(AgentMiddleware):
             log.warning(
                 "tool_failed", agent=self.agent, tool=call["name"], error=type(error).__name__
             )
-            return ToolMessage(
-                json.dumps({"data": None, "error": f"{type(error).__name__}: {error}"}),
-                tool_call_id=call["id"],
-                name=call["name"],
-                status="error",
-            )
+            return refusal(call, f"{type(error).__name__}: {error}")
         if isinstance(result, ToolMessage) and isinstance(result.content, str):
             result.content = guardrails.scrub(result.content)
         log.info(

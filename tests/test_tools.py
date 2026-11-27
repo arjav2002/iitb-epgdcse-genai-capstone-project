@@ -85,6 +85,31 @@ async def test_tool_budget_stops_extra_calls(settings, scripted):
     assert calls == ["a"]
 
 
+async def test_a_repeated_call_does_not_run_again(settings, scripted):
+    calls = []
+
+    def lookup(query: str) -> str:
+        """Find passages."""
+        calls.append(query)
+        return "p1"
+
+    tools = [StructuredTool.from_function(lookup, metadata={"readOnlyHint": True})]
+    models = scripted(
+        Plan=[PLAN],
+        Result=[
+            {"call": "lookup", "args": {"query": "a"}},
+            {"call": "lookup", "args": {"query": "a"}},
+            {"call": "lookup", "args": {"query": "b"}},
+            result(),
+        ],
+        Critique=[NO_OBJECTIONS],
+    )
+    async with open_graph(settings(graph="single"), models, tools) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+    assert outcome["status"] == "done"
+    assert calls == ["a", "b"]
+
+
 def test_mcp_hints_decide_which_tools_need_approval():
     def hinted(**hints):
         return StructuredTool.from_function(lambda q: q, name="t", description="d", metadata=hints)

@@ -21,6 +21,7 @@ from pydantic import Field
 from capstone import team
 from capstone.graph import Models
 from capstone.settings import Settings, load_settings
+from capstone.skills import Skill
 
 ROOT = Path(__file__).resolve().parents[1]
 TEAM = dataclasses.replace(
@@ -31,6 +32,8 @@ TEAM = dataclasses.replace(
     },
 )
 """The neutral team, with the example `lookup` tool for the researcher."""
+SKILLED = dataclasses.replace(TEAM, skills={"research": Skill("Find passages.", ("lookup",))})
+"""The same team, whose `single` agent loads `lookup` with the `research` skill."""
 
 
 class ScriptedModel(BaseChatModel):
@@ -48,6 +51,8 @@ class ScriptedModel(BaseChatModel):
     seen: list[str] = Field(default_factory=list)
     received: list[list] = Field(default_factory=list)
     """The messages of each call, in the same order as `seen`."""
+    offered: list[list[str]] = Field(default_factory=list)
+    """The tools bound for each call, in the same order as `seen`."""
 
     @property
     def _llm_type(self) -> str:
@@ -69,6 +74,7 @@ class ScriptedModel(BaseChatModel):
             raise AssertionError(f"no script for tools {self.bound}")
         self.seen.append(output)
         self.received.append(list(messages))
+        self.offered.append(list(self.bound))
         reply = self.script[output].pop(0)
         if isinstance(reply, Exception):
             raise reply

@@ -18,7 +18,9 @@ from capstone.tools import agent_tools
 
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
     p = parts(settings, models, tools)
-    worker = p.agent("single", agent_tools(tools, p.crew.tools()), Result, p.actions)
+    worker = p.agent(
+        "single", agent_tools(tools, p.crew.tools()), Result, p.actions, skills=p.crew.skills
+    )
 
     graph = StateGraph(State, input_schema=InputState)
     graph.add_node("guard_input", p.guard_input)

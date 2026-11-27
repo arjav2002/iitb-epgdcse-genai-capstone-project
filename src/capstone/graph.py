@@ -80,9 +80,13 @@ from capstone.schemas import (
     State,
 )
 from capstone.settings import Settings
-from capstone.tools import OutputRetries, middleware, session_memory_tools
+from capstone.skills import Skill, Skills, catalogue, loader
+from capstone.tools import OutputRetries, TokenBudget, middleware, session_memory_tools
 
 ACTIONS = ("actions",)
+MEMORY_SKILL = Skill(
+    "Save or search facts of this session, for later turns.", ("manage_memory", "search_memory")
+)
 RETRY = RetryPolicy(max_attempts=3)
 log = get_logger("capstone.graph")
 
@@ -216,12 +220,21 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         suffix: str = "",
         memory_tools=True,
         fix_output=True,
+        skills: dict[str, Skill] | None = None,
     ):
         """A LangChain agent with the graph's prompt `name`. With `memory_tools`, it also gets
         the LangMem tools of the session memory (when that feature is on). With `fix_output`,
         an answer that does not fit `output` goes back to the model with the error, at most
-        `budget.output_retries` times."""
-        agent_tools_ = [*agent_tools_, *(remembering if memory_tools else [])]
+        `budget.output_retries` times. With `skills`, the agent loads its tools by skill."""
+        memory = remembering if memory_tools else []
+        agent_tools_ = [*agent_tools_, *memory]
+        gate = []
+        if skills:
+            if memory:
+                skills = skills | {"session_memory": MEMORY_SKILL}
+            agent_tools_.append(loader(skills))
+            suffix = catalogue(skills) + suffix
+            gate = [Skills(skills)]
         return create_agent(
             models.default,
             agent_tools_,
@@ -229,7 +242,9 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             response_format=ToolStrategy(output, handle_errors=fix_output),
             middleware=[
                 Recall(name, defaults[name], suffix),
+                *gate,
                 OutputRetries(output.__name__, budget.output_retries),
+                TokenBudget(budget.run_tokens),
                 *middleware(settings, name, agent_tools_),
             ],
             name=name,

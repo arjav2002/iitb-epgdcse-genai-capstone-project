@@ -2,12 +2,12 @@ import json
 from types import SimpleNamespace
 
 from conftest import NO_OBJECTIONS, PLAN, result
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 
 from capstone import runtime
 from capstone.runtime import open_graph
-from capstone.tools import ToolHooks, agent_tools, is_write, load_tools
+from capstone.tools import TokenBudget, ToolHooks, agent_tools, is_write, load_tools
 
 
 async def test_mcp_tools_load_from_config_with_read_and_write_marks(settings, example_server):
@@ -119,3 +119,15 @@ def test_mcp_hints_decide_which_tools_need_approval():
     assert is_write(hinted(readOnlyHint=False, destructiveHint=False, idempotentHint=False))
     assert is_write(hinted(readOnlyHint=False, idempotentHint=True))
     assert is_write(hinted())
+
+
+def test_the_token_budget_stops_the_run_before_a_call_that_goes_over_the_limit():
+    def reply(total):
+        usage = {"input_tokens": total - 10, "output_tokens": 10, "total_tokens": total}
+        return AIMessage(content="", usage_metadata=usage)
+
+    budget = TokenBudget(limit=10000)
+    assert budget.before_model({"messages": [HumanMessage(content="q")]}, None) is None
+    assert budget.before_model({"messages": [HumanMessage(content="q"), reply(3000)]}, None) is None
+    over = {"messages": [HumanMessage(content="q"), reply(3000), reply(4000)]}
+    assert budget.before_model(over, None) == {"jump_to": "end"}

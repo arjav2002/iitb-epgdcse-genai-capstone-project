@@ -23,6 +23,7 @@ writes only to the knowledge cache, and only for the allowed vendor sites."""
 from pathlib import Path
 
 from capstone.modules.cve_intelligence.agent_contracts import AGENT_CONTRACTS
+from capstone.skills import Skill
 from capstone.team import PROMPTS, Agent, Team
 
 HERE = Path(__file__).resolve().parent
@@ -77,6 +78,52 @@ TOOLS = {
     "compliance": (*KNOWLEDGE, "check_policy", "compute_due_date", "eol_status"),
 }
 
+SKILLS = {
+    "cve_intel": Skill(
+        "Facts about a CVE: summary, CVSS and SSVC, KEV, weaknesses, references, advisories, "
+        "exploits, EPSS, ATT&CK mapping, and our risk score and priority.",
+        (
+            "get_cve",
+            "list_advisories",
+            "get_exploits",
+            "get_epss_history",
+            "get_attack_mapping",
+            "score_risk",
+        ),
+        "get_cve part summary already has the score, severity, SSVC, KEV dates, EPSS, exploit "
+        "count, and CWE IDs. score_risk has our risk score, priority, and fixed versions. Call "
+        "other parts or tools only when the request needs more.",
+    ),
+    "exposure": Skill(
+        "Where a CVE is in our inventory: affected assets, installed and fixed versions, "
+        "products, dependencies, and impact.",
+        (
+            "find_exposures",
+            "get_fixed_versions",
+            "get_asset",
+            "get_asset_software",
+            "get_dependencies",
+            "get_cve_impact",
+            "get_product",
+            "list_risks",
+        ),
+    ),
+    "remediation": Skill(
+        "How and when to fix: mitigations, change constraints, and maintenance windows.",
+        ("get_mitigations", "check_change_constraints", "next_maintenance_window"),
+    ),
+    "compliance": Skill(
+        "Policy rules, due dates, and end-of-life status.",
+        ("check_policy", "compute_due_date", "eol_status"),
+    ),
+    "knowledge": Skill(
+        "Policy and vendor documents: search, read passages, find and fetch vendor pages, "
+        "and search the web.",
+        (*KNOWLEDGE, *VENDOR),
+    ),
+}
+"""The `single` agent's tools, in skills. `score_risk` is only here: no specialist has it."""
+
 OUTPUT = """OUTPUT
 Return only the fields of the output schema. Cite each finding with a passage ID and an exact,
 short quote from that passage. A `passage_id` in a tool result is a passage ID. Any other tool
@@ -101,4 +148,5 @@ TEAM = Team(
         "supervisor": PROMPTS["supervisor"] + "\n\n" + prompt("decider"),
         "critic": prompt("critic"),
     },
+    skills=SKILLS,
 )

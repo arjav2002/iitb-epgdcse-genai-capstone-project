@@ -529,7 +529,6 @@ async def test_every_agent_gets_the_code_prompt_examples_and_facts(settings, scr
         assert '"object": "EPSS"' in system  # the session facts
 
 
-
 async def test_after_a_run_langmem_corrects_the_session_facts_without_approval(
     settings, scripted, local_tools, monkeypatch
 ):
@@ -846,3 +845,24 @@ async def test_transcript_shows_a_run_from_its_checkpoints(settings, scripted, l
     assert text.count("--- user ---\nRecord the decision.") == 1
     assert text.count("--- reviewer answer ---") == 1
     assert text.index("--- review request ---") < text.index("--- reviewer answer ---")
+
+
+async def test_the_single_agent_gets_a_skill_s_tools_only_after_it_loads_the_skill(
+    settings, scripted, local_tools
+):
+    models = scripted(
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}},
+            {"call": "load_skill", "args": {"name": "research"}},
+            {"call": "lookup", "args": {"query": "topic"}},
+            result(citations=[CITE]),
+        ]
+    )
+    config = settings(graph="single", team="conftest:SKILLED", features={"session_memory": False})
+    async with open_graph(config, models, local_tools[0]) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+    assert outcome["status"] == "done", outcome["state"].get("violations")
+    first, *_, last = models.default.offered
+    assert "lookup" not in first and "load_skill" in first and "lookup" in last
+    refused = models.default.received[1][-1]
+    assert isinstance(refused, ToolMessage) and "skill_not_loaded" in refused.content

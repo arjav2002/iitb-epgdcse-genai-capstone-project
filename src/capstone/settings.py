@@ -71,6 +71,9 @@ class Budget(Strict):
     """Calls of each tool in one agent run."""
     output_retries: int = 3
     """Answers that do not fit the output schema before the agent run stops."""
+    run_tokens: int = 10000
+    """Model tokens (input and output) in one agent run. A call that would go over it does not
+    run, and the agent run stops."""
     revision_rounds: int = 2
     replans: int = 1
 

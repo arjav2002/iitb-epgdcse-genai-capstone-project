@@ -68,7 +68,11 @@ ARTIFACT = "capstone_evidence"
 def from_messages(messages: list[BaseMessage], keys: Evidence = DEFAULT) -> dict[str, str]:
     """The passages in the tool results of one agent run, including its specialists' runs."""
     found: dict[str, str] = {}
+    parts = {}
     for message in messages:
+        for call in getattr(message, "tool_calls", None) or []:
+            if isinstance(call.get("args"), dict) and call["args"].get("part"):
+                parts[call.get("id")] = call["args"]["part"]
         if isinstance(message, ToolMessage):
             artifact = message.artifact
             if isinstance(artifact, dict) and isinstance(artifact.get(ARTIFACT), dict):
@@ -77,7 +81,8 @@ def from_messages(messages: list[BaseMessage], keys: Evidence = DEFAULT) -> dict
                 seen = passages(artifact, keys)
                 reply = text(message.content)
                 if message.name and reply.lstrip()[:1] in "{[":
-                    add(found, message.name, reply)
+                    part = parts.get(message.tool_call_id)
+                    add(found, f"{message.name}:{part}" if part else message.name, reply)
             for pid, body in (passages(message.content, keys) | seen).items():
                 add(found, pid, body)
     return found

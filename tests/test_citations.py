@@ -96,3 +96,12 @@ def test_citations_sent_as_json_text_are_opened():
     sent = json.dumps([{"passage_id": "get_cve", "quote": "q"}])
     report = Report.model_validate({"findings": ["x"], "citations": sent, "gaps": []})
     assert report.citations[0].passage_id == "get_cve"
+
+
+def test_a_json_reply_to_a_call_with_a_part_is_the_passage_of_the_tool_and_part():
+    call = {"name": "get_cve", "args": {"cve_id": "C", "part": "scores"}, "id": "c1"}
+    messages = [
+        AIMessage(content="", tool_calls=[call]),
+        ToolMessage(content='{"base_score": 10.0}', name="get_cve", tool_call_id="c1"),
+    ]
+    assert citations.from_messages(messages) == {"get_cve:scores": '{"base_score": 10.0}'}

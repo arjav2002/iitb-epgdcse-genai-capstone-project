@@ -5,7 +5,8 @@ agent; only the `act` node calls them, after approval. The one exception is the 
 session memory tools: they write only to the session's own namespace in our store. After a
 call, the hook removes secrets, and logs the call. A tool that fails gives the model an error
 result, and the run goes on. A call that is the same as an earlier call of the run (same tool,
-same arguments) does not run again: the model gets the earlier result again. Context editing
+same arguments) does not run again: the model gets the earlier result again, unless that was an
+error. Context editing
 clears old results only in what the model sees, so the state still has them. Call budgets use
 the built-in limit middleware."""
 
@@ -21,6 +22,7 @@ from langchain.agents.middleware import (
     hook_config,
 )
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.errors import GraphBubbleUp
@@ -79,7 +81,8 @@ def key(call: dict) -> tuple[str, str]:
 
 def earlier(call: dict, messages: list) -> ToolMessage | bool | None:
     """The result of an earlier call in `messages` with the same tool and arguments. True if
-    that call has no result yet (the same call twice in one turn). None if there is no such call."""
+    that call has no result yet (the same call twice in one turn). None if there is no such call,
+    or if its result is an error: a refused or failed call can run again."""
     ids = {
         c["id"]
         for m in messages
@@ -90,7 +93,9 @@ def earlier(call: dict, messages: list) -> ToolMessage | bool | None:
     if not ids:
         return None
     found = [m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id in ids]
-    return found[-1] if found else True
+    if not found:
+        return True
+    return None if found[-1].status == "error" else found[-1]
 
 
 def refusal(call: dict, error: str) -> ToolMessage:
@@ -164,6 +169,31 @@ class OutputRetries(AgentMiddleware):
         ]
         if len(failed) >= self.limit:
             log.warning("output_retries_spent", output=self.output, failures=len(failed))
+            return {"jump_to": "end"}
+        return None
+
+
+class TokenBudget(AgentMiddleware):
+    """Stops the agent run before a model call that would take it over `limit` tokens. The
+    spent tokens are the usage of the run's model replies. The next input is the last reply's
+    input and output, and an estimate of the messages after it."""
+
+    def __init__(self, limit: int):
+        super().__init__()
+        self.limit = limit
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime):
+        messages = state["messages"]
+        used = [(i, m.usage_metadata) for i, m in enumerate(messages) if isinstance(m, AIMessage)]
+        used = [(i, u) for i, u in used if u]
+        if not used:
+            return None
+        spent = sum(u["total_tokens"] for _, u in used)
+        last, usage = used[-1]
+        upcoming = usage["total_tokens"] + count_tokens_approximately(messages[last + 1 :])
+        if spent + upcoming > self.limit:
+            log.warning("token_budget_spent", spent=spent, next_input=upcoming, limit=self.limit)
             return {"jump_to": "end"}
         return None
 

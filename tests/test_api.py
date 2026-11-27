@@ -52,9 +52,8 @@ async def test_list_freeze_and_forget_memory(client):
 
 
 def test_metrics_count_log_events_and_need_no_secret_labels(client):
-    from capstone import inference, logs, metrics
+    from capstone import inference, logs
 
-    metrics.enable()
     inference.record("chat", "m1", input_tokens=10, output_tokens=4, cost=0.5)
     logs.get_logger("t").warning("guardrail_block", thread_id="t1", stage="input", findings=["x"])
     logs.get_logger("t").info("run_end", thread_id="t1", status="done", error=None, seconds=1.5)

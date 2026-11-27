@@ -13,7 +13,7 @@ from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.tools import BaseTool
 from langgraph.callbacks import GraphCallbackHandler, GraphInterruptEvent
 
-from capstone import inference, memory, metrics, tracing
+from capstone import inference, memory, tracing
 from capstone.graph import Models, build
 from capstone.logs import get_logger
 from capstone.settings import Index, Inference, Settings
@@ -73,7 +73,7 @@ def jsonable(value: Any) -> Any:
 
 
 class RunLog(AsyncCallbackHandler, GraphCallbackHandler):
-    """Logs `run_start` and `run_end` for each graph run, in the CLI and on the LangGraph
+    """Logs `run_end` for each graph run, in the CLI and on the LangGraph
     server. `capstone.metrics` counts the runs from `run_end`."""
 
     def __init__(self):
@@ -88,7 +88,6 @@ class RunLog(AsyncCallbackHandler, GraphCallbackHandler):
         if parent_run_id is None:
             thread_id = (kwargs.get("metadata") or {}).get("thread_id")
             self.started[run_id] = (time.monotonic(), thread_id)
-            log.info("run_start", thread_id=thread_id)
 
     async def on_chain_end(self, outputs, *, run_id, parent_run_id=None, **kwargs):
         if parent_run_id is None and run_id in self.started:
@@ -177,7 +176,6 @@ async def open_graph(
 ):
     """The compiled graph with the Postgres checkpointer and store, outside the LangGraph
     server: for the CLI and the tests."""
-    metrics.enable()
     index = store_index(settings.memory.index, embeddings, settings.inference)
     async with persistence(settings.database, index) as (saver, store):
         tools = await load_tools(settings) if tools is None else tools

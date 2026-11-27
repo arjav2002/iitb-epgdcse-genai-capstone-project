@@ -54,32 +54,22 @@ def test_plain_text_passes():
     assert guardrails.rule_findings("What is the refund policy for late orders?") == []
 
 
-def test_logger_scrubs_fields_and_sink_is_replaceable():
-    seen = []
-    logs.set_sink(lambda level, name, event, fields: seen.append((level, name, event, fields)))
-    try:
-        logs.get_logger("capstone.test").info(
-            "tool_call", args={"token": "sk-abcdefghijklmnopqrstuv"}, n=1
-        )
-    finally:
-        logs.set_sink(logs.stdlib_sink)
-    assert seen == [
-        (logging.INFO, "capstone.test", "tool_call", {"args": {"token": "[REDACTED]"}, "n": 1})
-    ]
+def test_logger_scrubs_fields(events):
+    logs.get_logger("capstone.test").info(
+        "tool_call", args={"token": "sk-abcdefghijklmnopqrstuv"}, n=1
+    )
+    assert events == [("tool_call", {"args": {"token": "[REDACTED]"}, "n": 1})]
 
 
-def test_a_failing_sink_does_not_stop_the_caller():
+def test_a_failing_log_event_does_not_stop_the_caller(monkeypatch):
     def broken(*_):
-        raise RuntimeError("sink down")
+        raise RuntimeError("metrics down")
 
-    logs.set_sink(broken)
-    try:
-        logs.get_logger("capstone.test").error("x")
-    finally:
-        logs.set_sink(logs.stdlib_sink)
+    monkeypatch.setattr(logs.metrics, "observe", broken)
+    logs.get_logger("capstone.test").error("x")
 
 
-def test_default_sink_writes_json(caplog):
+def test_log_events_are_json(caplog):
     with caplog.at_level(logging.INFO, logger="capstone.test"):
         logs.get_logger("capstone.test").info("hello", n=2)
     assert '"event": "hello"' in caplog.text and '"n": 2' in caplog.text

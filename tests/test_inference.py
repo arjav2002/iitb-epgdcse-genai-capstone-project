@@ -7,15 +7,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
-from capstone import inference, logs
-
-
-@pytest.fixture
-def events():
-    seen = []
-    logs.set_sink(lambda level, name, event, fields: seen.append((event, fields)))
-    yield seen
-    logs.set_sink(logs.stdlib_sink)
+from capstone import inference
 
 
 @pytest.fixture

@@ -1,6 +1,7 @@
 import asyncio
 import dataclasses
 import json
+import logging
 import os
 import sys
 import uuid
@@ -185,3 +186,28 @@ def example_server():
 def requires_citations(state: dict, tools: dict) -> list[str]:
     """A policy rule for the tests: an answer must cite evidence."""
     return [] if state.get("result", {}).get("citations") else ["answer_has_no_citations"]
+
+
+class Events(logging.Handler):
+    """Collects the engine's log events as (event, fields)."""
+
+    def __init__(self):
+        super().__init__(logging.DEBUG)
+        self.seen = []
+
+    def emit(self, record):
+        fields = json.loads(record.getMessage())
+        for key in ("at", "level", "logger"):
+            fields.pop(key)
+        self.seen.append((fields.pop("event"), fields))
+
+
+@pytest.fixture
+def events():
+    logger, handler = logging.getLogger("capstone"), Events()
+    level = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.DEBUG)
+    yield handler.seen
+    logger.removeHandler(handler)
+    logger.setLevel(level)

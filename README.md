@@ -223,7 +223,7 @@ to approve them, with the LangChain human-in-the-loop format.
 ## Logs
 
 All code logs through `capstone.logs.get_logger(name)`. Each event is one JSON line on stderr,
-with secrets removed. To send events somewhere else, call `capstone.logs.set_sink(...)`.
+with secrets removed. `capstone.metrics` counts the events.
 Set the level with `--log-level`.
 
 `GET /metrics` gives Prometheus metrics, with the same bearer token as the other routes.

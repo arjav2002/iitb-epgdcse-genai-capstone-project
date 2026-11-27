@@ -1,14 +1,12 @@
 """Prometheus metrics, counted from the log events.
 
 Each metric comes from an event that the engine already logs, so the logs and the metrics
-always agree. `enable()` connects this module to the logger. `GET /metrics` shows the values.
+always agree. `capstone.logs` gives each event to `observe`. `GET /metrics` shows the values.
 Labels are only names from the config (models, agents, tools), never thread IDs or user text."""
 
 from typing import Any
 
 from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest
-
-from capstone import logs
 
 REGISTRY = CollectorRegistry()
 SECONDS = (0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300)
@@ -90,11 +88,6 @@ def observe(event: str, f: dict[str, Any]) -> None:
             RUN_SECONDS.labels(status).observe(f["seconds"])
     elif event == "auth_failed":
         AUTH_FAILURES.inc()
-
-
-def enable() -> None:
-    """Count log events as metrics. Safe to call more than once."""
-    logs.listen(observe)
 
 
 def render() -> bytes:

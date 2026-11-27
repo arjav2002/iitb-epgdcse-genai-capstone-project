@@ -1,21 +1,17 @@
 """One logger interface for the whole engine.
 
 Callers write structured events: `log.info("tool_call", tool="lookup", seconds=0.2)`.
-Every value is scrubbed of secrets before it leaves the process. The default sink writes one
-JSON line per event through stdlib `logging`. To send events somewhere else, give
-`set_sink()` a function `(level, logger_name, event, fields) -> None`. `listen()` adds a
-function that also gets each event; `capstone.metrics` uses it."""
+Every value is scrubbed of secrets before it leaves the process. Each event is one JSON line
+through stdlib `logging`, and `capstone.metrics` counts it."""
 
 import json
 import logging
 import sys
-from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from capstone import metrics
 from capstone.guardrails import scrub
-
-Sink = Callable[[int, str, str, dict[str, Any]], None]
 
 
 class Logger(Protocol):
@@ -37,7 +33,7 @@ def clean(value: Any) -> Any:
     return scrub(str(value))
 
 
-def stdlib_sink(level: int, name: str, event: str, fields: dict[str, Any]) -> None:
+def write(level: int, name: str, event: str, fields: dict[str, Any]) -> None:
     logger = logging.getLogger(name)
     if logger.isEnabledFor(level):
         record = {
@@ -50,21 +46,6 @@ def stdlib_sink(level: int, name: str, event: str, fields: dict[str, Any]) -> No
         logger.log(level, json.dumps(record, default=str, ensure_ascii=False))
 
 
-_sink: Sink = stdlib_sink
-_listeners: list[Callable[[str, dict[str, Any]], None]] = []
-
-
-def set_sink(sink: Sink) -> None:
-    global _sink
-    _sink = sink
-
-
-def listen(listener: Callable[[str, dict[str, Any]], None]) -> None:
-    """Also give each event to `listener(event, fields)`, for example to count it as a metric."""
-    if listener not in _listeners:
-        _listeners.append(listener)
-
-
 class EventLogger:
     def __init__(self, name: str):
         self.name = name
@@ -72,11 +53,10 @@ class EventLogger:
     def _emit(self, level: int, event: str, fields: dict[str, Any]) -> None:
         try:
             fields = clean(fields)
-            _sink(level, self.name, event, fields)
-            for listener in _listeners:
-                listener(event, fields)
+            write(level, self.name, event, fields)
+            metrics.observe(event, fields)
         except Exception:  # noqa: BLE001 - a log failure must never stop a run
-            logging.getLogger(__name__).exception("log sink failed")
+            logging.getLogger(__name__).exception("log event failed")
 
     def debug(self, event: str, **fields: Any) -> None:
         self._emit(logging.DEBUG, event, fields)

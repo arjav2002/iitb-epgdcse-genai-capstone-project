@@ -27,7 +27,6 @@ Name = Annotated[str, Field(min_length=1, max_length=100)]
 
 
 app = FastAPI(title="capstone")
-metrics.enable()
 
 
 @app.get("/metrics")

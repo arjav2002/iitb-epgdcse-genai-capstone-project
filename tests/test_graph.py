@@ -375,31 +375,23 @@ async def test_resume_after_a_crash_continues_from_the_checkpoint(settings, scri
     assert models.default.seen.count("Plan") == 1
 
 
-async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local_tools):
-    from capstone import logs
-
-    events = []
-    logs.set_sink(lambda level, name, event, fields: events.append((event, fields)))
-    try:
-        models = scripted(
-            Plan=[PLAN],
-            Result=[
-                {"call": "lookup", "args": {"query": "sk-abcdefghijklmnopqrstuv"}},
-                result(action=ACTION),
-            ],
-            Critique=[NO_OBJECTIONS],
+async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local_tools, events):
+    models = scripted(
+        Plan=[PLAN],
+        Result=[
+            {"call": "lookup", "args": {"query": "sk-abcdefghijklmnopqrstuv"}},
+            result(action=ACTION),
+        ],
+        Critique=[NO_OBJECTIONS],
+    )
+    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+        sha = (await awaiting_review(graph))["payload_sha256"]
+        await runtime.run(
+            graph, "t1", Command(resume={"decision": "approve", "payload_sha256": sha})
         )
-        async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
-            sha = (await awaiting_review(graph))["payload_sha256"]
-            await runtime.run(
-                graph, "t1", Command(resume={"decision": "approve", "payload_sha256": sha})
-            )
-    finally:
-        logs.set_sink(logs.stdlib_sink)
     names = [e for e, _ in events]
     for expected in (
         "graph_open",
-        "run_start",
         "plan",
         "tool_call",
         "critique",
@@ -415,18 +407,11 @@ async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local
     assert ends == [("t1", "awaiting_review"), ("t1", "done")]  # one for each graph run
 
 
-async def test_a_crashed_run_logs_its_error(settings, scripted, local_tools):
-    from capstone import logs
-
-    events = []
-    logs.set_sink(lambda level, name, event, fields: events.append((event, fields)))
+async def test_a_crashed_run_logs_its_error(settings, scripted, local_tools, events):
     models = scripted(Plan=[ValueError("model down")])
-    try:
-        async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
-            with pytest.raises(ValueError):
-                await runtime.run(graph, "t1", runtime.request("Question"))
-    finally:
-        logs.set_sink(logs.stdlib_sink)
+    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+        with pytest.raises(ValueError):
+            await runtime.run(graph, "t1", runtime.request("Question"))
     [end] = [f for e, f in events if e == "run_end"]
     assert end["status"] == "interrupted" and end["error"] == "ValueError"
 

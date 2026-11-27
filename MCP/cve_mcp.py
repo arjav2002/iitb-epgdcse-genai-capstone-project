@@ -81,6 +81,86 @@ def normalize_cve(cve_id: str) -> str:
 
 # --- read tools ---
 
+PAGE_CHARS = int(os.getenv("MCP_PAGE_CHARS", "8000"))
+PAGE_NOTE = (f"Lists are paged: pass offset and limit (max 200). A page also stops at about {PAGE_CHARS} characters. "
+             "The reply has count (all rows) and next_offset (null on the last page); call again with offset=next_offset for more. "
+             "Raw sections show one layer: each nested structure is a see_section pointer to call next. Null fields are left out, and a field with the same value in every row of the page is given once in same_for_all.")
+
+
+def chars(v: Any) -> int:
+    return len(json.dumps(v, default=jdefault, ensure_ascii=False))
+
+
+def compact(v: Any) -> Any:
+    if isinstance(v, dict):
+        return {k: compact(x) for k, x in v.items() if x is not None}
+    if isinstance(v, list):
+        return [compact(x) for x in v]
+    return v
+
+
+def leaf(v: Any) -> bool:
+    items = v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()
+    return not any(isinstance(x, (dict, list)) for x in items)
+
+
+def pointer(v: Any, path: str) -> dict:
+    return {"see_section": path, **({"rows": len(v)} if isinstance(v, list) else {}), "chars": chars(v)}
+
+
+def split(v: Any, path: Optional[str]) -> Any:
+    """Show one layer of v: scalars and leaf values inline, each nested structure as a pointer to its section path."""
+    if path is None or leaf(v):
+        return v
+    if isinstance(v, dict):
+        return {k: x if not isinstance(x, (dict, list)) or leaf(x) else pointer(x, f"{path}.{k}") for k, x in v.items()}
+    return [x if not isinstance(x, (dict, list)) or leaf(x) else split(x, f"{path}.{n}") for n, x in enumerate(v)]
+
+
+def page(name: str, rows: list, offset: int = 0, limit: int = 50, path: Optional[str] = None) -> dict:
+    offset, limit = max(0, int(offset)), max(1, min(int(limit), 200))
+    items, used = [], 0
+    for i, row in enumerate(rows[offset:offset + limit]):
+        row = split(compact(row), f"{path}.{offset + i}" if path else None)
+        size = chars(row)
+        if items and used + size > PAGE_CHARS:
+            break
+        items.append(row)
+        used += size
+    end = offset + len(items)
+    same = {}
+    if len(items) > 1 and all(isinstance(r, dict) for r in items):
+        for k, v in items[0].items():
+            if not isinstance(v, (dict, list)) and all(k in r and r[k] == v for r in items[1:]):
+                same[k] = v
+        items = [{k: x for k, x in r.items() if k not in same} for r in items]
+    return {name: items, **({"same_for_all": same} if same else {}), "count": len(rows), "offset": offset,
+            "next_offset": end if end < len(rows) else None}
+
+
+def at_path(doc: Any, path: str) -> Any:
+    for key in path.split("."):
+        if isinstance(doc, list) and key.isdigit() and int(key) < len(doc):
+            doc = doc[int(key)]
+        elif isinstance(doc, dict) and key in doc:
+            doc = doc[key]
+        else:
+            raise KeyError(path)
+    return doc
+
+
+def sections(doc: Any, prefix: str = "", depth: int = 0) -> dict:
+    out = {}
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            path = f"{prefix}{k}"
+            size = len(json.dumps(v, default=str))
+            out[path] = {"chars": size, **({"rows": len(v)} if isinstance(v, list) else {})}
+            if isinstance(v, dict) and size > 4000 and depth < 2:
+                out.update(sections(v, path + ".", depth + 1))
+    return out
+
+
 CvePart = Literal["summary", "scores", "weaknesses", "kev", "references", "raw_nvd", "raw_cve5"]
 
 
@@ -90,10 +170,11 @@ CvePart = Literal["summary", "scores", "weaknesses", "kev", "references", "raw_n
           "weaknesses: the CWEs with their descriptions. "
           "kev: the full CISA KEV entry (required action, vendor, product, notes). "
           "references: every reference URL with its tags. "
-          "raw_nvd / raw_cve5: the full raw NVD or CVE v5 record (large; use only when no other part or tool has the data, for example CPE configurations or ADP notes). "
+          "raw_nvd / raw_cve5: the raw NVD or CVE v5 record, one section per call. Without section: the list of sections with their sizes (a table of contents, not a search index). With section (a dotted path from the index, for example configurations, descriptions, containers.cna.credits, containers.adp): that section only. "
+          "Use raw parts only when no other part or tool has the data, for example the NVD configuration tree (AND/OR, running-on platforms), non-English descriptions, credits, or ADP notes. "
           "For exploits use get_exploits, for EPSS history get_epss_history, for fixed versions get_fixed_versions.  "
-          "Notes: No row = CVE not in the database (NOT_FOUND).  [cve-mcp | read]")
-def get_cve(cve_id: str, part: CvePart) -> str:
+          f"{PAGE_NOTE} Notes: No row = CVE not in the database (NOT_FOUND).  [cve-mcp | read]")
+def get_cve(cve_id: str, part: CvePart, section: Optional[str] = None, offset: int = 0, limit: int = 50) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -115,9 +196,17 @@ def get_cve(cve_id: str, part: CvePart) -> str:
                     data = {"in_kev": True, **kev}
             elif part == "references":
                 rows = fetch_all(cur, "SELECT url, name, source, tags FROM vuln.cve_reference WHERE cve_id=%s ORDER BY url", (cve_id,))
-                data = {"references": rows, "count": len(rows)}
+                data = page("references", rows, offset, limit)
             elif part in ("raw_nvd", "raw_cve5"):
-                data = {part: fetch_one(cur, f"SELECT {part} FROM vuln.cve WHERE cve_id=%s", (cve_id,))[part]}
+                doc = fetch_one(cur, f"SELECT {part} FROM vuln.cve WHERE cve_id=%s", (cve_id,))[part] or {}
+                if not section:
+                    data = {"sections": sections(doc)}
+                else:
+                    try:
+                        value = at_path(doc, section)
+                    except KeyError:
+                        return err("BAD_ARGUMENT", f"Unknown section: {section}", {"sections": list(sections(doc))})
+                    data = {"section": section, **(page("rows", value, offset, limit, path=section) if isinstance(value, list) else {"value": split(compact(value), section)})}
             else:
                 return err("BAD_ARGUMENT", f"Unknown part: {part}")
             return ok({"cve_id": cve_id, "part": part, **data})
@@ -152,8 +241,8 @@ def get_cve_timeline(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(annotations=READ, description="Security advisories (OSV, GitHub, Red Hat, ...) for a CVE. Without advisory_id: the list of advisories (ID, source, summary, severity, dates). With advisory_id: that one advisory with its affected packages and version ranges.  [cve-mcp | read]")
-def list_advisories(cve_id: str, advisory_id: Optional[str] = None, limit: int = 50) -> str:
+@mcp.tool(annotations=READ, description="Security advisories (OSV, GitHub, Red Hat, ...) for a CVE. Without advisory_id: the list of advisories (ID, source, summary, severity, dates). With advisory_id: that one advisory with its affected packages and version ranges. " + PAGE_NOTE + "  [cve-mcp | read]")
+def list_advisories(cve_id: str, advisory_id: Optional[str] = None, offset: int = 0, limit: int = 50) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -163,11 +252,10 @@ def list_advisories(cve_id: str, advisory_id: Optional[str] = None, limit: int =
                 FROM vuln.advisory a
                 JOIN vuln.advisory_alias aa ON aa.advisory_id = a.advisory_id
                 WHERE aa.alias = %s AND (%s::text IS NULL OR a.advisory_id = %s)
-                ORDER BY a.published_at DESC NULLS LAST
-                LIMIT %s
-            """, (cve_id, advisory_id, advisory_id, int(limit)))
+                ORDER BY a.published_at DESC NULLS LAST, a.advisory_id
+            """, (cve_id, advisory_id, advisory_id))
             if advisory_id is None:
-                return ok({"cve_id": cve_id, "advisories": advisories, "count": len(advisories)})
+                return ok({"cve_id": cve_id, **page("advisories", advisories, offset, limit)})
             if not advisories:
                 return err("NOT_FOUND", f"Advisory {advisory_id} not found for {cve_id}")
             ids = [a["advisory_id"] for a in advisories]
@@ -198,8 +286,8 @@ def list_advisories(cve_id: str, advisory_id: Optional[str] = None, limit: int =
 FixSource = Literal["inventory", "advisory", "cve5", "nvd_cpe"]
 
 
-@mcp.tool(annotations=READ, description="Fixed versions of a CVE from one source. inventory: the matched findings in this inventory, with the fix for each asset (use this first). advisory: OSV/GitHub/Red Hat version ranges. cve5: CVE v5 vendor data. nvd_cpe: NVD CPE ranges (can be hundreds of rows; pass product).  Notes: `count` is the number of rows before `limit`.  [cve-mcp | read]")
-def get_fixed_versions(cve_id: str, source: FixSource, product: Optional[str] = None, limit: int = 50) -> str:
+@mcp.tool(annotations=READ, description="Fixed versions of a CVE from one source. inventory: the matched findings in this inventory, with the fix for each asset (use this first). advisory: OSV/GitHub/Red Hat version ranges. cve5: CVE v5 vendor data. nvd_cpe: NVD CPE ranges (can be hundreds of rows; pass product). " + PAGE_NOTE + "  [cve-mcp | read]")
+def get_fixed_versions(cve_id: str, source: FixSource, product: Optional[str] = None, offset: int = 0, limit: int = 50) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -210,6 +298,7 @@ def get_fixed_versions(cve_id: str, source: FixSource, product: Optional[str] = 
                        version_end_incl, version_end_excl, criteria
                 FROM vuln.cve_cpe_match
                 WHERE cve_id=%s AND vulnerable=true
+                ORDER BY vendor, product, criteria
             """, (cve_id,))
                 for r in cpe_rows:
                     if product and (product.lower() not in (r.get("product") or "").lower()):
@@ -241,7 +330,7 @@ def get_fixed_versions(cve_id: str, source: FixSource, product: Optional[str] = 
                 findings = fetch_all(cur, "SELECT finding_id, asset_id, install_id, component_id, matched_version, evidence, status FROM app.exposure_finding WHERE cve_id=%s", (cve_id,))
                 for f in findings:
                     sources.append({"source": "inventory_finding", **f})
-            return ok({"cve_id": cve_id, "source": source, "fixed_versions": sources[: int(limit)], "count": len(sources)})
+            return ok({"cve_id": cve_id, "source": source, **page("fixed_versions", sources, offset, limit)})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
@@ -335,8 +424,8 @@ def search_cves(text: Optional[str] = None, cwe: Optional[str] = None, in_kev: O
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(annotations=READ, description="MITRE ATT&CK techniques for a CVE, of one mapping: direct (CTID mapping) or via_cwe_capec (CWE -> CAPEC -> ATT&CK; weaker, often many rows). Each row has a confidence label.  Notes: For CVE-2024-23897 returns only the weak T1027 link via CAPEC-267, matching the agent report.  [cve-mcp | read]")
-def get_attack_mapping(cve_id: str, mapping: Literal["direct", "via_cwe_capec"]) -> str:
+@mcp.tool(annotations=READ, description="MITRE ATT&CK techniques for a CVE, of one mapping: direct (CTID mapping) or via_cwe_capec (CWE -> CAPEC -> ATT&CK; weaker, often many rows). Each row has a confidence label. " + PAGE_NOTE + "  Notes: For CVE-2024-23897 returns only the weak T1027 link via CAPEC-267, matching the agent report.  [cve-mcp | read]")
+def get_attack_mapping(cve_id: str, mapping: Literal["direct", "via_cwe_capec"], offset: int = 0, limit: int = 50) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -361,8 +450,9 @@ def get_attack_mapping(cve_id: str, mapping: Literal["direct", "via_cwe_capec"])
                     LEFT JOIN mitre.capec_attack ca ON ca.capec_id = cc.capec_id
                     LEFT JOIN mitre.attack_technique t ON t.technique_id = ca.technique_id
                     WHERE w.cve_id=%s
+                    ORDER BY w.cwe_id, cc.capec_id, ca.technique_id
                 """, (cve_id,))
-            return ok({"cve_id": cve_id, "mapping": mapping, "techniques": direct if mapping == "direct" else indirect})
+            return ok({"cve_id": cve_id, "mapping": mapping, **page("techniques", direct if mapping == "direct" else indirect, offset, limit)})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
@@ -421,32 +511,36 @@ def get_attack_technique(technique_id: str) -> str:
 MitigationKind = Literal["kev", "vendor", "cwe", "capec", "attack"]
 
 
-@mcp.tool(annotations=READ, description="Defensive guidance for a CVE, of one kind. kev: the CISA KEV required action and due date. vendor: the vendor/CNA remediation text. cwe: the mitigations of its CWEs. capec: the mitigations of the related CAPEC patterns (long). attack: the ATT&CK mitigations on its attack chain.  [cve-mcp | read]")
-def get_mitigations(cve_id: str, kind: MitigationKind) -> str:
+@mcp.tool(annotations=READ, description="Defensive guidance for a CVE, of one kind. kev: the CISA KEV required action and due date. vendor: the vendor/CNA remediation text. cwe: the mitigations of its CWEs. capec: the related CAPEC patterns (ID, name, number of mitigations); call get_capec(capec_id) for the mitigation text of one pattern. attack: the ATT&CK mitigations on its attack chain. " + PAGE_NOTE + "  [cve-mcp | read]")
+def get_mitigations(cve_id: str, kind: MitigationKind, offset: int = 0, limit: int = 50) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
             if kind == "kev":
                 data = fetch_one(cur, "SELECT required_action, due_date, notes FROM vuln.kev WHERE cve_id=%s", (cve_id,))
             elif kind == "vendor":
-                data = fetch_all(cur, "SELECT remediation_id, kind, source, content, lang FROM vuln.cve_remediation WHERE cve_id=%s", (cve_id,))
+                data = fetch_all(cur, "SELECT remediation_id, kind, source, content, lang FROM vuln.cve_remediation WHERE cve_id=%s ORDER BY remediation_id", (cve_id,))
             elif kind == "attack":
-                data = fetch_all(cur, "SELECT DISTINCT cwe_id, cwe_name, capec_id, capec_name, technique_id, technique_name, mitigation_id, mitigation_name FROM mitre.v_cve_attack_chain WHERE cve_id=%s", (cve_id,))
+                data = fetch_all(cur, "SELECT DISTINCT cwe_id, cwe_name, capec_id, capec_name, technique_id, technique_name, mitigation_id, mitigation_name FROM mitre.v_cve_attack_chain WHERE cve_id=%s ORDER BY 1, 3, 5, 7", (cve_id,))
             elif kind == "cwe":
                 data = fetch_all(cur, """
                     SELECT DISTINCT cw.cwe_id, cw.name, cw.potential_mitigations
                     FROM vuln.cve_weakness w JOIN mitre.cwe cw ON cw.cwe_id=w.cwe_id WHERE w.cve_id=%s
+                    ORDER BY cw.cwe_id
                 """, (cve_id,))
             elif kind == "capec":
                 data = fetch_all(cur, """
-                    SELECT DISTINCT cp.capec_id, cp.name, cp.mitigations
+                    SELECT DISTINCT cp.capec_id, cp.name, COALESCE(jsonb_array_length(to_jsonb(cp.mitigations)), 0) AS mitigation_count
                     FROM vuln.cve_weakness w
                     JOIN mitre.capec_cwe cc ON cc.cwe_id=w.cwe_id
                     JOIN mitre.capec cp ON cp.capec_id=cc.capec_id
                     WHERE w.cve_id=%s
+                    ORDER BY cp.capec_id
                 """, (cve_id,))
             else:
                 return err("BAD_ARGUMENT", f"Unknown kind: {kind}")
+            if isinstance(data, list):
+                return ok({"cve_id": cve_id, "kind": kind, **page("mitigations", data, offset, limit)})
             return ok({"cve_id": cve_id, "kind": kind, "mitigations": data})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())

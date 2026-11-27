@@ -244,6 +244,9 @@ model runs. In `base.json` and `cve.json`, every model runs on OpenRouter, with
 - A provider has `kind`, `base_url`, and `api_key_env`. `kind: "openrouter"` uses the OpenRouter
   client. `kind: "openai"` is any OpenAI-compatible server. For rerank, the server must have
   `/rerank` (for example vLLM or llama.cpp).
+- `inference.params` maps a chat model ID to its request parameters, for example the sampling
+  values from its model card. `temperature` and `top_p` replace the defaults. The other keys go
+  to the server unchanged (for example `top_k` and `min_p` for llama.cpp).
 - An MCP server reads the `inference` section of the file in `CAPSTONE_CONFIG`. Without it,
   the server uses OpenRouter.
 

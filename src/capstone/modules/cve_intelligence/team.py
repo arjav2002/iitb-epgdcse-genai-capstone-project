@@ -80,8 +80,8 @@ TOOLS = {
 
 SKILLS = {
     "cve_intel": Skill(
-        "Facts about a CVE: summary, CVSS and SSVC, KEV, weaknesses, references, advisories, "
-        "exploits, EPSS, ATT&CK mapping, and our risk score and priority.",
+        "Facts about a CVE, from its summary to its full detail, and our risk score and "
+        "priority for it.",
         (
             "get_cve",
             "list_advisories",
@@ -90,6 +90,11 @@ SKILLS = {
             "get_attack_mapping",
             "score_risk",
         ),
+        "Start with `get_cve` (part summary) and `score_risk`, in one step. Together they are the "
+        "key facts of a CVE: the summary has the headline facts, and `score_risk` has our risk "
+        "score, priority, affected assets, and installed and fixed versions. Most requests need "
+        "nothing more. Call the other tools and parts only when the request names a detail that "
+        "those two do not have.",
     ),
     "exposure": Skill(
         "Where a CVE is in our inventory: affected assets, installed and fixed versions, "
@@ -123,10 +128,14 @@ SKILLS = {
 
 OUTPUT = """OUTPUT
 Return only the fields of the output schema. Cite each finding with a passage ID and an exact,
-short quote from that passage. A `passage_id` in a tool result is a passage ID. Any other tool
-result is the passage of its tool name: cite `get_cve` with a quote copied from its JSON, for
+short quote from that passage. Each `passage_id` in your tool results is a passage ID: one at
+the top of a result, or one inside it. Cite `get_cve` with a quote copied from its JSON, for
 example `"base_score": 10.0`. If the schema has gaps, put missing evidence there. Do not invent
 citations."""
+
+
+US = """"Us" is our estate: the assets in our inventory, and our risk, priority, and rules for
+them."""
 
 
 def prompt(name: str) -> str:
@@ -142,6 +151,7 @@ TEAM = Team(
     },
     prompts={
         **PROMPTS,
+        "single": PROMPTS["single"] + "\n\n" + US,
         "supervisor": PROMPTS["supervisor"] + "\n\n" + prompt("decider"),
         "critic": prompt("critic"),
     },

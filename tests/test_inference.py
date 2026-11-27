@@ -155,6 +155,19 @@ def test_a_local_chat_model_uses_the_openai_client():
     assert model.openai_api_base == "http://localhost:11434/v1" and model.request_timeout == 5
 
 
+def test_a_model_gets_the_request_params_of_its_model_card():
+    from capstone.settings import Inference
+
+    params = {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0}
+    models = {**LOCAL["models"], "local/plain": "local"}
+    config = Inference.model_validate({**LOCAL, "models": models, "params": {"local/chat": params}})
+    model = inference.chat_model("local/chat", config=config)
+    assert model.temperature == 0.6 and model.top_p == 0.95
+    assert model.extra_body == {"top_k": 20, "min_p": 0}  # not in the OpenAI API
+    other = inference.chat_model("local/plain", config=config)
+    assert other.temperature == 0 and other.extra_body is None
+
+
 def test_an_unknown_provider_fails_validation():
     from pydantic import ValidationError
 

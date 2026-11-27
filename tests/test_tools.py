@@ -60,6 +60,19 @@ async def test_post_tool_hook_scrubs_secrets():
     assert out.content == "ran [REDACTED]"
 
 
+async def test_post_tool_hook_puts_the_passage_id_on_top_of_a_json_reply():
+    request = SimpleNamespace(
+        tool_call={"name": "get_cve", "id": "c1", "args": {"part": "kev"}},
+        tool=tool("get_cve", True),
+    )
+
+    async def handler(_):
+        return ToolMessage('{"in_kev": true}', tool_call_id="c1", name="get_cve")
+
+    out = await ToolHooks("single", {"get_cve"}).awrap_tool_call(request, handler)
+    assert out.content == 'passage_id: get_cve:kev\n{"in_kev": true}'
+
+
 async def test_tool_budget_stops_extra_calls(settings, scripted):
     calls = []
 
@@ -131,3 +144,28 @@ def test_the_token_budget_stops_the_run_before_a_call_that_goes_over_the_limit()
     assert budget.before_model({"messages": [HumanMessage(content="q"), reply(3000)]}, None) is None
     over = {"messages": [HumanMessage(content="q"), reply(3000), reply(4000)]}
     assert budget.before_model(over, None) == {"jump_to": "end"}
+
+
+async def test_the_last_call_that_fits_the_token_budget_can_only_give_the_answer():
+    from types import SimpleNamespace
+
+    def reply(total):
+        usage = {"input_tokens": total - 10, "output_tokens": 10, "total_tokens": total}
+        return AIMessage(content="", usage_metadata=usage)
+
+    def request(*messages):
+        def override(**changes):
+            return SimpleNamespace(**{**vars(req), **changes})
+
+        req = SimpleNamespace(messages=list(messages), tools=["get_cve"], override=override)
+        return req
+
+    async def handler(request):
+        return request.tools
+
+    budget = TokenBudget(limit=10000)
+    assert await budget.awrap_model_call(request(HumanMessage(content="q")), handler) == ["get_cve"]
+    roomy = request(HumanMessage(content="q"), reply(2000))
+    assert await budget.awrap_model_call(roomy, handler) == ["get_cve"]
+    last = request(HumanMessage(content="q"), reply(2000), reply(3000))
+    assert await budget.awrap_model_call(last, handler) == []

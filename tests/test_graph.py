@@ -153,17 +153,38 @@ async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_t
         Plan=[PLAN],
         Result=[
             {"call": "lookup", "args": {"query": "topic"}},
-            result(citations=[wrong_quote, made_up]),
+            *[result(citations=[wrong_quote, made_up])] * 3,
         ],
     )
     config = settings(graph="single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "blocked"
+    assert models.default.seen.count("Result") == 4
     assert outcome["state"]["violations"] == [
         "citation_quote_not_in_passage:p1",
         "citation_unknown_passage:p9",
     ]
+
+
+async def test_a_wrong_quote_goes_back_to_the_model_as_an_error(settings, scripted, local_tools):
+    wrong_quote = {"passage_id": "p1", "quote": "Words the passage does not have"}
+    models = scripted(
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}},
+            result(citations=[wrong_quote]),
+            result(citations=[CITE]),
+        ],
+    )
+    config = settings(graph="single", features={"critic": False})
+    async with open_graph(config, models, local_tools[0]) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+    assert outcome["status"] == "done" and outcome["state"]["violations"] == []
+    error = models.default.received[-1][-1]
+    assert error.content.startswith(
+        "Error: these citations are not in this run's tool results: "
+        "p1: 'Words the passage does not have'. The passage IDs are lookup, p1."
+    )
 
 
 async def test_replans_when_a_tool_result_contradicts_the_plan(settings, scripted, local_tools):
@@ -360,6 +381,8 @@ async def test_a_later_run_on_the_thread_sees_the_approved_write(
     answers = [m for s, m in zip(models.default.seen, models.default.received) if s == "Result"]
     seen_by_second_answer = tool_replies(answers[1], "record")
     assert len(seen_by_second_answer) == (1 if history_tokens else 0)
+    asked = [m.content for m in answers[1] if m.type == "human"]
+    assert asked.count("Now confirm the saved decision.") == 1
 
 
 async def test_a_blocked_request_is_not_kept_in_the_history(settings, scripted, local_tools):

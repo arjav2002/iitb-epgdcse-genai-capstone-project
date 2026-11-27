@@ -51,6 +51,9 @@ class Inference(Strict):
     providers: dict[str, Provider] = {"openrouter": OPENROUTER}
     models: dict[str, str] = {}
     """Model ID -> provider, for the models that run somewhere else."""
+    params: dict[str, dict[str, Any]] = {}
+    """Model ID -> request parameters that the model needs, for example the sampling that its
+    model card recommends (`temperature`, `top_p`, `top_k`, `min_p`)."""
 
     @model_validator(mode="after")
     def providers_exist(self):

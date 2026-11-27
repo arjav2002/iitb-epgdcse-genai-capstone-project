@@ -128,7 +128,13 @@ def chat_model(
     from langchain.chat_models import init_chat_model
 
     _, provider, key = endpoint(name, config)
-    common = {"max_tokens": max_tokens, "temperature": temperature, "max_retries": max_retries}
+    params = dict(config.params.get(name, {})) if config else {}
+    common = {
+        "max_tokens": max_tokens,
+        "temperature": params.pop("temperature", temperature),
+        "max_retries": max_retries,
+        **({"top_p": params.pop("top_p")} if "top_p" in params else {}),
+    }
     if provider.kind == "openrouter":
         return init_chat_model(
             name,
@@ -137,6 +143,7 @@ def chat_model(
             base_url=provider.base_url,
             timeout=timeout * 1000,  # langchain-openrouter takes milliseconds
             callbacks=[UsageCallback(name)],
+            model_kwargs=params,
             **common,
         )
     return init_chat_model(
@@ -146,6 +153,7 @@ def chat_model(
         base_url=provider.base_url,
         timeout=timeout,
         callbacks=[UsageCallback(name)],
+        extra_body=params or None,  # fields that are not in the OpenAI API, for example top_k
         **common,
     )
 

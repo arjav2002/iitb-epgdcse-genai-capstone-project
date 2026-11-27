@@ -10,8 +10,12 @@ must then be exact text of the same passage, in any order.
 The passage field names are in the settings (`evidence.id_keys`, `evidence.text_keys`).
 
 A JSON tool reply is also a passage, and its ID is the tool name, as `### case:<tool>` is in C0.
+With a `part` argument, the ID is `<tool>:<part>`. The agent's tool hook puts the ID on the
+first line of the reply (`passage_id: get_cve:summary`), so the model sees what it must cite.
 All replies of one tool join into that passage. So a model can cite a structured fact, for
-example `get_cve` with the quote `"base_score": 10.0`."""
+example `get_cve` with the quote `"base_score": 10.0`. Quote marks do not count, because a model
+must escape them to put a JSON quote into its JSON tool call: `base_score: 10.0` is the same
+quote."""
 
 import json
 import re
@@ -64,27 +68,54 @@ def passages(value: Any, keys: Evidence = DEFAULT) -> dict[str, str]:
 ARTIFACT = "capstone_evidence"
 """A specialist's tool artifact holds `{ARTIFACT: {passage_id: text}}` for its tools' passages."""
 
+LABEL = "passage_id: "
+"""The first line of a JSON tool reply, so that the model sees the ID that it must cite."""
+
+
+def passage_name(name: str, args: Any) -> str:
+    part = args.get("part") if isinstance(args, dict) else None
+    return f"{name}:{part}" if part else name
+
+
+def labelled(pid: str, content: Any) -> Any:
+    """The tool reply `content` with its passage ID as the first line."""
+    if isinstance(content, str):
+        return f"{LABEL}{pid}\n{content}"
+    return [{"type": "text", "text": f"{LABEL}{pid}"}, *content]
+
+
+def unlabelled(content: Any) -> tuple[str | None, Any]:
+    """The passage ID of a labelled tool reply, and the reply without its label."""
+    if isinstance(content, str) and content.startswith(LABEL):
+        head, _, body = content.partition("\n")
+        return head[len(LABEL) :], body
+    if isinstance(content, list) and content:
+        first = content[0]
+        head = first.get("text", "") if isinstance(first, dict) else first
+        if isinstance(head, str) and head.startswith(LABEL) and "\n" not in head:
+            return head[len(LABEL) :], content[1:]
+    return None, content
+
 
 def from_messages(messages: list[BaseMessage], keys: Evidence = DEFAULT) -> dict[str, str]:
     """The passages in the tool results of one agent run, including its specialists' runs."""
     found: dict[str, str] = {}
-    parts = {}
+    names = {}
     for message in messages:
         for call in getattr(message, "tool_calls", None) or []:
-            if isinstance(call.get("args"), dict) and call["args"].get("part"):
-                parts[call.get("id")] = call["args"]["part"]
+            names[call.get("id")] = passage_name(call.get("name", ""), call.get("args"))
         if isinstance(message, ToolMessage):
+            pid, content = unlabelled(message.content)
             artifact = message.artifact
             if isinstance(artifact, dict) and isinstance(artifact.get(ARTIFACT), dict):
                 seen = artifact[ARTIFACT]
             else:
                 seen = passages(artifact, keys)
-                reply = text(message.content)
+                reply = text(content)
                 if message.name and reply.lstrip()[:1] in "{[":
-                    part = parts.get(message.tool_call_id)
-                    add(found, f"{message.name}:{part}" if part else message.name, reply)
-            for pid, body in (passages(message.content, keys) | seen).items():
-                add(found, pid, body)
+                    add(found, pid or names.get(message.tool_call_id, message.name), reply)
+            for found_id, body in (passages(content, keys) | seen).items():
+                add(found, found_id, body)
     return found
 
 
@@ -114,12 +145,16 @@ def check(citations: list[dict], evidence: dict[str, str]) -> list[str]:
 def quoted(quote: str, text: str) -> bool:
     """True when each part of `quote` between ellipses is exact text of `text`, or whole lines
     of `text` in any order. A run of whitespace is one space, so a quote can join lines with a
-    space."""
-    lines = {SPACE.sub(" ", line).strip() for line in text.splitlines()} - {""}
-    text = SPACE.sub(" ", text)
-    parts = [SPACE.sub(" ", part).strip() for part in ELLIPSIS.split(quote)]
+    space. Quote marks are not compared."""
+    lines = {plain(line) for line in text.splitlines()} - {""}
+    text = plain(text)
+    parts = [plain(part) for part in ELLIPSIS.split(quote)]
     parts = [part for part in parts if part]
     return bool(parts) and all(part in text or whole_lines(part, lines) for part in parts)
+
+
+def plain(text: str) -> str:
+    return SPACE.sub(" ", text.replace('"', "")).strip()
 
 
 def whole_lines(quote: str, lines: set[str]) -> bool:

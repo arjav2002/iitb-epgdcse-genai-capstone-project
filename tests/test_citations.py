@@ -83,6 +83,14 @@ def test_a_quote_can_join_lines_with_a_space():
     assert citations.check(bad, evidence) == ["citation_quote_not_in_passage:p1"]
 
 
+def test_a_quote_of_json_can_leave_out_the_quote_marks():
+    evidence = {"score_risk": '{"risk_score": 90.0, "priority": "P1", "factors": {}}'}
+    good = ['"risk_score": 90.0', "risk_score: 90.0, priority: P1", "P1"]
+    assert citations.check([{"passage_id": "score_risk", "quote": q} for q in good], evidence) == []
+    bad = [{"passage_id": "score_risk", "quote": "risk_score: 90.0 priority: P1"}]
+    assert citations.check(bad, evidence) == ["citation_quote_not_in_passage:score_risk"]
+
+
 def test_a_quote_can_be_whole_lines_of_the_passage_in_any_order():
     evidence = {"p1": "status: open\nname: web 01\nfixed: 9.0.31"}
     good = ["fixed: 9.0.31 status: open", "name: web 01 fixed: 9.0.31"]
@@ -105,3 +113,13 @@ def test_a_json_reply_to_a_call_with_a_part_is_the_passage_of_the_tool_and_part(
         ToolMessage(content='{"base_score": 10.0}', name="get_cve", tool_call_id="c1"),
     ]
     assert citations.from_messages(messages) == {"get_cve:scores": '{"base_score": 10.0}'}
+
+
+def test_a_labelled_reply_is_the_passage_of_its_label_and_keeps_its_text():
+    blocks = [{"type": "text", "text": '{"risk_score": 90.0}'}]
+    labelled = citations.labelled("score_risk", blocks)
+    assert labelled[0] == {"type": "text", "text": "passage_id: score_risk"}
+    assert citations.unlabelled(labelled) == ("score_risk", blocks)
+    assert citations.unlabelled(citations.labelled("get_cve", "{}")) == ("get_cve", "{}")
+    messages = [ToolMessage(content=labelled, name="score_risk", tool_call_id="c1")]
+    assert citations.from_messages(messages) == {"score_risk": '{"risk_score": 90.0}'}

@@ -18,6 +18,7 @@ from langchain.agents.middleware import (
     ClearToolUsesEdit,
     ContextEditingMiddleware,
     ModelCallLimitMiddleware,
+    ModelResponse,
     ToolCallLimitMiddleware,
     hook_config,
 )
@@ -27,9 +28,9 @@ from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langgraph.errors import GraphBubbleUp
 
-from capstone import guardrails
+from capstone import citations, guardrails
 from capstone.logs import get_logger
-from capstone.settings import Settings
+from capstone.settings import Evidence, Settings
 
 log = get_logger("capstone.tools")
 
@@ -139,6 +140,10 @@ class ToolHooks(AgentMiddleware):
             return refusal(call, f"{type(error).__name__}: {error}")
         if isinstance(result, ToolMessage) and isinstance(result.content, str):
             result.content = guardrails.scrub(result.content)
+        if isinstance(result, ToolMessage) and result.status != "error":
+            if citations.text(result.content).lstrip()[:1] in ("{", "["):
+                pid = citations.passage_name(call["name"], call["args"])
+                result.content = citations.labelled(pid, result.content)
         log.info(
             "tool_call",
             agent=self.agent,
@@ -154,11 +159,12 @@ class OutputRetries(AgentMiddleware):
     """Stops the agent run after `limit` answers that do not fit the output schema `output`.
     LangChain gives each such answer back to the model as an `Error:` result of that tool. A reply
     in plain text has no citations, so it is a failure too: the model gets it back as an error, and
-    answers again."""
+    answers again. With `keys`, an answer with a citation that is not in this run's tool results
+    is a failure in the same way. The last allowed answer goes on, and the policy blocks it."""
 
-    def __init__(self, output: str, limit: int):
+    def __init__(self, output: str, limit: int, keys: Evidence | None = None):
         super().__init__()
-        self.output, self.limit = output, limit
+        self.output, self.limit, self.keys = output, limit, keys
 
     def failures(self, messages) -> int:
         start = max(
@@ -198,6 +204,28 @@ class OutputRetries(AgentMiddleware):
         )
         return {"messages": [again], "jump_to": "model"}
 
+    async def awrap_model_call(self, request, handler):
+        response = await handler(request)
+        found = getattr(response.structured_response, "citations", None)
+        if self.keys is None or not found:
+            return response
+        evidence = citations.from_messages(request.messages, self.keys)
+        wrong = [c for c in found if citations.check([c.model_dump()], evidence)]
+        if not wrong or self.failures(request.messages) + 1 >= self.limit:
+            return response
+        violations = citations.check([c.model_dump() for c in wrong], evidence)
+        log.warning("citation_retry", output=self.output, violations=violations)
+        output, reply = response.result[0], response.result[-1]
+        listed = "; ".join(f"{c.passage_id}: {c.quote!r}" for c in wrong)
+        error = ToolMessage(
+            f"Error: these citations are not in this run's tool results: {listed}. The passage "
+            f"IDs are {', '.join(evidence)}. Copy each quote exactly from its passage, then call "
+            f"{self.output} again.",
+            tool_call_id=reply.tool_call_id,
+            name=reply.name,
+        )
+        return ModelResponse(result=[output, error], structured_response=None)
+
 
 RETRY = "capstone_output_retry"
 """Marks the message that asks the model to answer again with the output tool."""
@@ -208,28 +236,41 @@ def retry(message) -> bool:
 
 
 class TokenBudget(AgentMiddleware):
-    """Stops the agent run before a model call that would take it over `limit` tokens. The
-    spent tokens are the usage of the run's model replies. The next input is the last reply's
-    input and output, and an estimate of the messages after it."""
+    """Keeps the agent run within `limit` tokens. The spent tokens are the usage of the run's
+    model replies. The next input is the last reply's input and output, and an estimate of the
+    messages after it. When the budget has room for only the answer and `reserve` more calls
+    to fix it, the model gets no tools but the output tool, so it answers from the results it
+    has. Before a call that would go over the limit, the run stops."""
 
-    def __init__(self, limit: int):
+    def __init__(self, limit: int, reserve: int = 1):
         super().__init__()
-        self.limit = limit
+        self.limit, self.reserve = limit, reserve
 
-    @hook_config(can_jump_to=["end"])
-    def before_model(self, state, runtime):
-        messages = state["messages"]
+    @staticmethod
+    def cost(messages) -> tuple[int, int]:
+        """The tokens spent so far, and the size of the next model input."""
         used = [(i, m.usage_metadata) for i, m in enumerate(messages) if isinstance(m, AIMessage)]
         used = [(i, u) for i, u in used if u]
         if not used:
-            return None
-        spent = sum(u["total_tokens"] for _, u in used)
+            return 0, 0
         last, usage = used[-1]
         upcoming = usage["total_tokens"] + count_tokens_approximately(messages[last + 1 :])
+        return sum(u["total_tokens"] for _, u in used), upcoming
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime):
+        spent, upcoming = self.cost(state["messages"])
         if spent + upcoming > self.limit:
             log.warning("token_budget_spent", spent=spent, next_input=upcoming, limit=self.limit)
             return {"jump_to": "end"}
         return None
+
+    async def awrap_model_call(self, request, handler):
+        spent, upcoming = self.cost(request.messages)
+        if spent and spent + (2 + self.reserve) * upcoming > self.limit:
+            log.info("token_budget_last_call", spent=spent, next_input=upcoming, limit=self.limit)
+            request = request.override(tools=[])
+        return await handler(request)
 
 
 def agent_tools(tools: list[BaseTool], names: list[str]) -> list[BaseTool]:

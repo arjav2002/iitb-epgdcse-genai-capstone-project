@@ -198,12 +198,26 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
     indexed = settings.memory.index is not None
 
     def history(state: State) -> list[AnyMessage]:
+        """The earlier messages of the thread. The request of this turn is not in it: each
+        agent gets the request in its task."""
         if settings.memory.history_tokens <= 0:
             return []
+        key = "summarized_messages" if settings.memory.summarize else "messages"
+        messages = list(state.get(key, []))
+        turn = next(
+            (
+                i
+                for i in reversed(range(len(messages)))
+                if isinstance(messages[i], HumanMessage) and messages[i].content == state["request"]
+            ),
+            None,
+        )
+        if turn is not None:
+            del messages[turn]
         if settings.memory.summarize:
-            return list(state.get("summarized_messages", []))
+            return messages
         return trim_messages(
-            state.get("messages", []),
+            messages,
             max_tokens=settings.memory.history_tokens,
             strategy="last",
             token_counter=count_tokens_approximately,
@@ -243,7 +257,11 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             middleware=[
                 Recall(name, defaults[name], suffix),
                 *gate,
-                OutputRetries(output.__name__, budget.output_retries),
+                OutputRetries(
+                    output.__name__,
+                    budget.output_retries,
+                    keys if fix_output and features.policy_gate else None,
+                ),
                 TokenBudget(budget.run_tokens),
                 *middleware(settings, name, agent_tools_),
             ],

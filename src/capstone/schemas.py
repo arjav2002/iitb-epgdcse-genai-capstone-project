@@ -63,6 +63,8 @@ class Action(Strict):
 
 
 class Result(Strict):
+    """The final answer to the request, with its citations."""
+
     answer: Text
     citations: Citations
     contradiction: str = ""

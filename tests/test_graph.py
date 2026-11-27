@@ -108,7 +108,9 @@ async def test_a_failing_tool_gives_the_model_an_error_and_the_run_goes_on(setti
     async with open_graph(config, models, [tool]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
-    replies = [m for m in models.default.received[-2] if isinstance(m, ToolMessage)]
+    seen = zip(models.default.seen, models.default.received)
+    [*_, answer] = [r for s, r in seen if s == "Result"]
+    replies = [m for m in answer if isinstance(m, ToolMessage)]
     assert replies and "ValueError: bad arguments" in replies[-1].content
 
 
@@ -139,7 +141,7 @@ async def test_replans_when_a_tool_result_contradicts_the_plan(settings, scripte
         Result=[contradicted, contradicted],
         Critique=[NO_OBJECTIONS],
     )
-    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+    async with open_graph(settings(), models, local_tools[0]) as graph:  # C2: C1 has no planner
         updates = [
             u
             async for u in graph.astream(
@@ -164,7 +166,7 @@ async def test_replans_when_a_tool_result_contradicts_the_plan(settings, scripte
 async def test_critic_loop_is_bounded(settings, scripted, local_tools):
     objection = {"objections": ["The claim has no support."]}
     models = scripted(Plan=[PLAN], Result=[result()] * 3, Critique=[objection] * 3)
-    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+    async with open_graph(settings(), models, local_tools[0]) as graph:  # C2: C1 has no critic
         updates = [
             u
             async for u in graph.astream(
@@ -323,9 +325,9 @@ async def test_a_later_run_on_the_thread_sees_the_approved_write(
     assert second["state"]["replans"] == 0 and second["state"]["payload_sha256"] == ""
     replies = tool_replies(second["state"]["messages"], "record")
     assert len(replies) == 1 and "Decision one" in replies[0].content
-    plan_inputs = [m for s, m in zip(models.default.seen, models.default.received) if s == "Plan"]
-    seen_by_second_plan = tool_replies(plan_inputs[1], "record")
-    assert len(seen_by_second_plan) == (1 if history_tokens else 0)
+    answers = [m for s, m in zip(models.default.seen, models.default.received) if s == "Result"]
+    seen_by_second_answer = tool_replies(answers[1], "record")
+    assert len(seen_by_second_answer) == (1 if history_tokens else 0)
 
 
 async def test_a_blocked_request_is_not_kept_in_the_history(settings, scripted, local_tools):
@@ -372,7 +374,7 @@ async def test_resume_after_a_crash_continues_from_the_checkpoint(settings, scri
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", None)
     assert outcome["status"] == "done"
-    assert models.default.seen.count("Plan") == 1
+    assert "Plan" not in models.default.seen and models.default.script["Result"] == []
 
 
 async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local_tools, events):
@@ -390,11 +392,10 @@ async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local
             graph, "t1", Command(resume={"decision": "approve", "payload_sha256": sha})
         )
     names = [e for e, _ in events]
+    assert "plan" not in names and "critique" not in names  # C1 is one agent
     for expected in (
         "graph_open",
-        "plan",
         "tool_call",
-        "critique",
         "review",
         "action_done",
         "run_end",
@@ -402,13 +403,13 @@ async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local
         assert expected in names, expected
     tool_call = next(f for e, f in events if e == "tool_call")
     assert tool_call["args"] == {"query": "[REDACTED]"}
-    assert all(f.get("thread_id") == "t1" for e, f in events if e in ("plan", "review"))
+    assert all(f.get("thread_id") == "t1" for e, f in events if e == "review")
     ends = [(f["thread_id"], f["status"]) for e, f in events if e == "run_end"]
     assert ends == [("t1", "awaiting_review"), ("t1", "done")]  # one for each graph run
 
 
 async def test_a_crashed_run_logs_its_error(settings, scripted, local_tools, events):
-    models = scripted(Plan=[ValueError("model down")])
+    models = scripted(Result=[ValueError("model down")])
     async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
         with pytest.raises(ValueError):
             await runtime.run(graph, "t1", runtime.request("Question"))
@@ -502,7 +503,7 @@ async def test_session_memory_off_gives_no_memory_tools(settings, scripted, loca
 
 async def test_every_agent_gets_the_code_prompt_examples_and_facts(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()], Critique=[NO_OBJECTIONS])
-    config = settings(graph="single", features={"episodic_memory": True})
+    config = settings(features={"episodic_memory": True})
     async with open_graph(config, models, local_tools[0]) as graph:
         await general(graph.store, "episodic", EPISODE)
         await general(graph.store, "episodic", {**EPISODE, "observation": "Unrelated."})
@@ -511,14 +512,12 @@ async def test_every_agent_gets_the_code_prompt_examples_and_facts(settings, scr
     from capstone import team
 
     defaults = team.load(config.team).agent_prompts(config.graph)
-    for output, agent in (("Plan", "planner"), ("Result", "single"), ("Critique", "critic")):
+    for output, agent in (("Plan", "planner"), ("Result", "supervisor"), ("Critique", "critic")):
         [system] = system_prompts(models.default, output)
         assert system.startswith(defaults[agent].split("\n")[0])
         assert "wrong owner" in system and "Unrelated." not in system  # a matching example
         assert '"object": "EPSS"' in system  # the session facts
-    [plan] = system_prompts(models.default, "Plan")
-    assert plan.count("Agents:") == 1 and "- single: the only agent" in plan
-    assert not any(f"- {name}:" in plan for name in team.load(config.team).agents)
+
 
 
 async def test_after_a_run_langmem_corrects_the_session_facts_without_approval(
@@ -580,7 +579,7 @@ async def test_closing_a_session_asks_for_approval_and_writes_only_what_is_appro
         Result=[result(), result(action=ACTION), result()],
         Episode=[EPISODE, EPISODE],
     )
-    config = settings(graph="single", features={**REFLECT_ON, "episodic_memory": True})
+    config = settings(features={**REFLECT_ON, "episodic_memory": True})  # C2: many prompts
     async with open_graph(config, models, tools) as graph:
         general_id = await general(graph.store)
         first = await runtime.run(graph, "t1", runtime.request("Question"))
@@ -717,9 +716,7 @@ async def test_a_failed_reflection_keeps_the_session_for_a_retry(settings, scrip
         ValueError("model down"),
         {"reasoning": "Nothing to change.", "which": []},
     ]
-    async with open_graph(
-        settings(graph="single", features=REFLECT_ON), models, local_tools[0]
-    ) as graph:
+    async with open_graph(settings(features=REFLECT_ON), models, local_tools[0]) as graph:
         await runtime.run(graph, "t1", runtime.request("Question"))
         failed = await runtime.run(graph, "t1", runtime.CLOSE)
         again = await runtime.run(graph, "t1", runtime.CLOSE)
@@ -737,7 +734,7 @@ async def test_a_failed_close_makes_no_request_so_a_retry_has_no_duplicates(
         ValueError("model down"),
         {"reasoning": "Nothing to change.", "which": []},
     ]
-    config = settings(graph="single", features=REFLECT_ON)
+    config = settings(features=REFLECT_ON)
     async with open_graph(config, models, local_tools[0]) as graph:
         await runtime.run(graph, "t1", runtime.request("Question"))
         failed = await runtime.run(graph, "t1", runtime.CLOSE)
@@ -754,7 +751,7 @@ async def test_eval_settings_keep_no_episode_but_use_general_ones(settings, scri
         await runtime.run(graph, "t1", runtime.request("Question"))
         saved = await memory.snapshot(graph.store, memory.session_namespace("t1", "episodic"))
     assert saved == {} and "Episode" not in models.default.seen  # reflexion is off
-    assert "A Question." in system_prompts(models.default, "Plan")[0]
+    assert "A Question." in system_prompts(models.default, "Result")[0]
 
 
 async def test_a_guardrail_block_leaves_no_episode(settings, scripted, local_tools):

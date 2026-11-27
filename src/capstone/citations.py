@@ -22,6 +22,12 @@ ELLIPSIS = re.compile(r"\.{3,}|…")
 SPACE = re.compile(r"\s+")
 
 
+def add(found: dict[str, str], pid: str, body: str) -> None:
+    """A tool can return a long passage in pages: each page adds its text to the passage."""
+    if body not in found.get(pid, ""):
+        found[pid] = f"{found[pid]}\n{body}" if pid in found else body
+
+
 def passages(value: Any, keys: Evidence = DEFAULT) -> dict[str, str]:
     """Every `{id, text}` passage inside a tool result. JSON in strings is opened too."""
     found: dict[str, str] = {}
@@ -43,7 +49,7 @@ def passages(value: Any, keys: Evidence = DEFAULT) -> dict[str, str]:
             pid = next((item[k] for k in keys.id_keys if isinstance(item.get(k), str | int)), None)
             body = next((item[k] for k in keys.text_keys if isinstance(item.get(k), str)), None)
             if pid is not None and body is not None:
-                found[str(pid)] = body
+                add(found, str(pid), body)
             for part in item.values():
                 walk(part)
 
@@ -60,12 +66,13 @@ def from_messages(messages: list[BaseMessage], keys: Evidence = DEFAULT) -> dict
     found: dict[str, str] = {}
     for message in messages:
         if isinstance(message, ToolMessage):
-            found |= passages(message.content, keys)
             artifact = message.artifact
             if isinstance(artifact, dict) and isinstance(artifact.get(ARTIFACT), dict):
-                found |= artifact[ARTIFACT]
+                seen = artifact[ARTIFACT]
             else:
-                found |= passages(artifact, keys)
+                seen = passages(artifact, keys)
+            for pid, body in (passages(message.content, keys) | seen).items():
+                add(found, pid, body)
     return found
 
 

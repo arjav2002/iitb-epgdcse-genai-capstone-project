@@ -33,6 +33,8 @@ from psycopg.rows import dict_row
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from mcp_util import page, text_page, tidy
+
 # --- config ---
 DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = int(os.getenv("DB_PORT", "1465"))
@@ -243,35 +245,30 @@ def _vec(v):
 
 # --- tools ---
 
-@mcp.tool(annotations=READ, description="Hybrid search (keyword + vector, Reciprocal Rank Fusion) over app.knowledge_chunk. Candidates are reranked by a deployed rerank model and cut off by relevance, then full passage text is returned with citation IDs, so no separate passage lookup is needed.  [rag-mcp | read]")
-def search_knowledge(query: str, source_type: Optional[str] = None, limit: int = 5) -> str:
+@mcp.tool(annotations=READ, description="Hybrid search (keyword + vector, Reciprocal Rank Fusion) over app.knowledge_chunk, reranked by a deployed rerank model and cut off by relevance. Gives the best `limit` passages (default 2), each with its citation ID, relevance, and the first 250 characters; call get_passage(passage_id) for the full text.  [rag-mcp | read]")
+def search_knowledge(query: str, source_type: Optional[str] = None, limit: int = 2) -> str:
     try:
         q = (query or "").strip()
         if not q:
             return err("INVALID_INPUT", "query is required")
-        k = max(1, min(int(limit), 50))
         with model_lock:
-            results = rag.search(q, k=k, source_type=source_type)
-        return ok({
-            "query": q,
-            "source_type": source_type,
-            "limit": k,
-            "mode": "hybrid_rrf_rerank" if rag.RERANK_MODEL else "hybrid_rrf",
-            "results": results,
-            "count": len(results),
-        })
+            results = rag.search(q, k=max(1, min(int(limit), 10)), source_type=source_type)
+        rows = []
+        for r in results:
+            text = tidy(r.get("content"))
+            rows.append({"passage_id": r.get("passage_id"), "heading": r.get("heading"), "relevance": r.get("relevance"),
+                         "content": text_page(text, 0, 250)[0], "chars": len(text)})
+        return ok({"results": rows})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(annotations=READ, description="Full text of one cited passage. Accepts a passage ID (source_type:source_id:chunk_index) as returned by search_knowledge, or a numeric chunk_id.  [rag-mcp | read]")
-def get_passage(passage_id: str) -> str:
+@mcp.tool(annotations=READ, description="Text of one cited passage, 800 characters per call (offset for more). Accepts a passage ID (source_type:source_id:chunk_index) as returned by search_knowledge, or a numeric chunk_id.  [rag-mcp | read]")
+def get_passage(passage_id: str, offset: int = 0) -> str:
     pid = str(passage_id or "").strip()
     if not pid:
         return err("INVALID_INPUT", "passage_id is required")
-    sql = """SELECT chunk_id, source_type, source_id, chunk_index, content,
-                    embedding_model, metadata, updated_at
-             FROM app.knowledge_chunk"""
+    sql = "SELECT source_type, source_id, chunk_index, content FROM app.knowledge_chunk"
     try:
         with get_conn() as conn, conn.cursor() as cur:
             if pid.isdigit():
@@ -287,9 +284,8 @@ def get_passage(passage_id: str) -> str:
                                 (source_type, source_id, index))
             if not row:
                 return err("NOT_FOUND", f"Passage not found: {passage_id}")
-            row = dict(row)
-            row["passage_id"] = f'{row["source_type"]}:{row["source_id"]}:{row["chunk_index"]}'
-            return ok(row)
+            text, more = text_page(tidy(row["content"]), offset)
+            return ok({"passage_id": f'{row["source_type"]}:{row["source_id"]}:{row["chunk_index"]}', "content": text, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
@@ -327,13 +323,16 @@ def fetch_reference(cve_id: str, url: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(annotations=READ, description="The CVE's own links that point at vendor sites or are tagged vendor advisory / patch / mitigation.  [rag-mcp | read]")
-def list_fetchable_references(cve_id: str) -> str:
+@mcp.tool(annotations=READ, description="The CVE's own links that point at vendor sites or are tagged vendor advisory / patch / mitigation, vendor advisories first; 4 per call (offset for more). vendor_site_of names up to 3 technologies whose vendor site the link is on.  [rag-mcp | read]")
+def list_fetchable_references(cve_id: str, offset: int = 0) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
             rows = fetch_all(cur, SQL_LIST_FETCHABLE_REFERENCES, {"cve_id": cve_id})
-            return ok({"cve_id": cve_id, "references": rows, "count": len(rows)})
+            rows = [{"url": r["url"], "tags": [x for x in (r["tags"] or []) if x != "x_transferred"],
+                     "vendor_site_of": (r["vendor_site_of"] or [])[:3], "already_cached": r["already_cached"]} for r in rows]
+            items, more = page(rows, offset, 4)
+            return ok({"references": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 

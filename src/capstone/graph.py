@@ -8,8 +8,8 @@ the models, the MCP servers, the budgets, and the feature switches.
 
 All graphs start and end with the same code nodes: START -> guard_input -> remember
 -> ... -> policy -> guard_output -> review -> act -> episode -> END. Each graph file declares
-its whole graph, with its model nodes between `remember` and `policy`. C1 and C2 put
-plan -> work -> critique there.
+its whole graph, with its model nodes between `remember` and `policy`. C1 puts one `work`
+node there. C2 puts plan -> work -> critique there.
 
 A close (input `{"close": true}`): START -> reflect [-> memory_review] -> END
 

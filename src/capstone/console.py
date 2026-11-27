@@ -10,30 +10,11 @@ checkpoints, so it is not shown.
 from __future__ import annotations
 
 import json
-import os
-import re
-import sys
 from collections.abc import Iterator
 from typing import Any
 
 from langchain_core.messages import BaseMessage
 
-# ANSI styles for the headings. A block's style comes from the first words of its title.
-STYLES = {
-    "=====": "1;97;44",  # graph: bold white on blue
-    "-----": "1;36",  # agent run: bold cyan
-    "user": "1;32",
-    "input to": "1;32",
-    "thinking": "2;35",
-    "ai": "1;96",
-    "tool call": "1;33",
-    "invalid tool call": "1;31",
-    "tool result": "34",
-    "review request": "1;95",
-    "reviewer answer": "1;95",
-    "error": "1;97;41",
-}
-HEADING = re.compile(r"^(=====|-----|---) (.*?)(?: (?:=====|-----|---))?$")
 WRITES = {"__interrupt__": "review request", "__resume__": "reviewer answer", "__error__": "error"}
 
 
@@ -119,36 +100,3 @@ async def render(graph, thread_id: str) -> list[str]:
         if status.values.get(key) not in (None, "", [], {}):
             out.append(block(key, status.values[key]))
     return out
-
-
-def style(line: str) -> str | None:
-    if not (match := HEADING.match(line)):
-        return None
-    marker, title = match.groups()
-    if marker != "---":
-        return STYLES[marker]
-    if title.startswith("tool result") and title.endswith("(error)"):
-        return STYLES["error"]
-    key = max((k for k in STYLES if title.startswith(k)), key=len, default=None)
-    return STYLES.get(key)
-
-
-def colour(text: str) -> str:
-    """The transcript with its headings in colour."""
-    return "\n".join(
-        f"\x1b[{code}m{line}\x1b[0m" if (code := style(line)) else line for line in text.split("\n")
-    )
-
-
-def use_colour(stream=sys.stdout) -> bool:
-    """Colour only on a terminal, and never when NO_COLOR is set (https://no-color.org)."""
-    if os.environ.get("NO_COLOR") or not stream.isatty():
-        return False
-    if os.name == "nt":  # turn on ANSI escape codes in a Windows console
-        import ctypes
-
-        kernel = ctypes.windll.kernel32
-        handle, mode = kernel.GetStdHandle(-11), ctypes.c_uint32()
-        if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
-            kernel.SetConsoleMode(handle, mode.value | 0x0004)
-    return True

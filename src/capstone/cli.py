@@ -80,7 +80,7 @@ async def status(args) -> int:
 async def transcript(args) -> int:
     async with open_graph(settings_of(args), tools=[]) as graph:
         text = "\n".join(await console.render(graph, args.thread))
-    print(console.colour(text) if console.use_colour() else text)
+    print(text)
     return 0
 
 

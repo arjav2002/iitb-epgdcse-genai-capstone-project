@@ -152,8 +152,8 @@ def get_cve_timeline(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(annotations=READ, description="Security advisories (OSV, GitHub, Red Hat, ...) for a CVE with affected packages and version ranges.  [cve-mcp | read]")
-def list_advisories(cve_id: str, limit: int = 200) -> str:
+@mcp.tool(annotations=READ, description="Security advisories (OSV, GitHub, Red Hat, ...) for a CVE. Without advisory_id: the list of advisories (ID, source, summary, severity, dates). With advisory_id: that one advisory with its affected packages and version ranges.  [cve-mcp | read]")
+def list_advisories(cve_id: str, advisory_id: Optional[str] = None, limit: int = 50) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -162,10 +162,14 @@ def list_advisories(cve_id: str, limit: int = 200) -> str:
                        a.github_reviewed, a.published_at, a.modified_at, a.withdrawn_at
                 FROM vuln.advisory a
                 JOIN vuln.advisory_alias aa ON aa.advisory_id = a.advisory_id
-                WHERE aa.alias = %s
+                WHERE aa.alias = %s AND (%s::text IS NULL OR a.advisory_id = %s)
                 ORDER BY a.published_at DESC NULLS LAST
                 LIMIT %s
-            """, (cve_id, int(limit)))
+            """, (cve_id, advisory_id, advisory_id, int(limit)))
+            if advisory_id is None:
+                return ok({"cve_id": cve_id, "advisories": advisories, "count": len(advisories)})
+            if not advisories:
+                return err("NOT_FOUND", f"Advisory {advisory_id} not found for {cve_id}")
             ids = [a["advisory_id"] for a in advisories]
             affected = []
             ranges = []
@@ -191,34 +195,37 @@ def list_advisories(cve_id: str, limit: int = 200) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(annotations=READ, description="Fixed versions from every source (NVD CPE ranges, CVE v5 vendor data, OSV/GitHub/Red Hat advisories, matched findings).  Notes: The fix for a given asset is the \"Inventory finding\" row (from the match).  [cve-mcp | read]")
-def get_fixed_versions(cve_id: str, product: Optional[str] = None) -> str:
+FixSource = Literal["inventory", "advisory", "cve5", "nvd_cpe"]
+
+
+@mcp.tool(annotations=READ, description="Fixed versions of a CVE from one source. inventory: the matched findings in this inventory, with the fix for each asset (use this first). advisory: OSV/GitHub/Red Hat version ranges. cve5: CVE v5 vendor data. nvd_cpe: NVD CPE ranges (can be hundreds of rows; pass product).  Notes: `count` is the number of rows before `limit`.  [cve-mcp | read]")
+def get_fixed_versions(cve_id: str, source: FixSource, product: Optional[str] = None, limit: int = 50) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
             sources = []
-            # NVD CPE ranges
-            cpe_rows = fetch_all(cur, """
+            if source == "nvd_cpe":
+                cpe_rows = fetch_all(cur, """
                 SELECT 'nvd_cpe' AS source, vendor, product, version, version_start_incl, version_start_excl,
                        version_end_incl, version_end_excl, criteria
                 FROM vuln.cve_cpe_match
                 WHERE cve_id=%s AND vulnerable=true
             """, (cve_id,))
-            for r in cpe_rows:
-                if product and (product.lower() not in (r.get("product") or "").lower()):
-                    continue
-                fixed = r.get("version_end_excl") or (("<= " + r["version_end_incl"]) if r.get("version_end_incl") else None)
-                sources.append({**r, "fixed": fixed})
-            # CVE v5 affected
-            affected = fetch_all(cur, "SELECT source, vendor, product, package_name, versions FROM vuln.cve_affected WHERE cve_id=%s", (cve_id,))
-            for a in affected:
-                if product and (product.lower() not in ((a.get("product") or "") + " " + (a.get("package_name") or "")).lower()):
-                    continue
-                for v in (a.get("versions") or []):
-                    if isinstance(v, dict) and (v.get("lessThan") or v.get("lessThanOrEqual")):
-                        sources.append({"source": f"cve5_{a.get('source')}", "vendor": a.get("vendor"), "product": a.get("product") or a.get("package_name"), "fixed": v.get("lessThan") or v.get("lessThanOrEqual"), "version_entry": v})
-            # Advisories
-            adv = fetch_all(cur, """
+                for r in cpe_rows:
+                    if product and (product.lower() not in (r.get("product") or "").lower()):
+                        continue
+                    fixed = r.get("version_end_excl") or (("<= " + r["version_end_incl"]) if r.get("version_end_incl") else None)
+                    sources.append({**r, "fixed": fixed})
+            if source == "cve5":
+                affected = fetch_all(cur, "SELECT source, vendor, product, package_name, versions FROM vuln.cve_affected WHERE cve_id=%s", (cve_id,))
+                for a in affected:
+                    if product and (product.lower() not in ((a.get("product") or "") + " " + (a.get("package_name") or "")).lower()):
+                        continue
+                    for v in (a.get("versions") or []):
+                        if isinstance(v, dict) and (v.get("lessThan") or v.get("lessThanOrEqual")):
+                            sources.append({"source": f"cve5_{a.get('source')}", "vendor": a.get("vendor"), "product": a.get("product") or a.get("package_name"), "fixed": v.get("lessThan") or v.get("lessThanOrEqual"), "version_entry": v})
+            if source == "advisory":
+                adv = fetch_all(cur, """
                 SELECT ad.source AS advisory_source, ad.advisory_id, aa2.ecosystem, aa2.package_name, ar.fixed, ar.last_affected, ar.introduced, ar.range_type
                 FROM vuln.advisory_alias al
                 JOIN vuln.advisory ad ON ad.advisory_id = al.advisory_id
@@ -226,15 +233,15 @@ def get_fixed_versions(cve_id: str, product: Optional[str] = None) -> str:
                 JOIN vuln.advisory_range ar ON ar.affected_id = aa2.affected_id
                 WHERE al.alias=%s AND ar.fixed IS NOT NULL
             """, (cve_id,))
-            for r in adv:
-                if product and (product.lower() not in (r.get("package_name") or "").lower()):
-                    continue
-                sources.append({"source": f"advisory_{r.get('advisory_source')}", **r})
-            # Matched findings
-            findings = fetch_all(cur, "SELECT finding_id, asset_id, install_id, component_id, matched_version, evidence, status FROM app.exposure_finding WHERE cve_id=%s", (cve_id,))
-            for f in findings:
-                sources.append({"source": "inventory_finding", **f})
-            return ok({"cve_id": cve_id, "fixed_versions": sources, "count": len(sources)})
+                for r in adv:
+                    if product and (product.lower() not in (r.get("package_name") or "").lower()):
+                        continue
+                    sources.append({"source": f"advisory_{r.get('advisory_source')}", **r})
+            if source == "inventory":
+                findings = fetch_all(cur, "SELECT finding_id, asset_id, install_id, component_id, matched_version, evidence, status FROM app.exposure_finding WHERE cve_id=%s", (cve_id,))
+                for f in findings:
+                    sources.append({"source": "inventory_finding", **f})
+            return ok({"cve_id": cve_id, "source": source, "fixed_versions": sources[: int(limit)], "count": len(sources)})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
@@ -328,20 +335,21 @@ def search_cves(text: Optional[str] = None, cwe: Optional[str] = None, in_kev: O
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(annotations=READ, description="MITRE ATT&CK techniques for a CVE: direct (CTID), via CWE -> CAPEC, and via CAPEC parents, each with a confidence label.  Notes: For CVE-2024-23897 returns only the weak T1027 link via CAPEC-267, matching the agent report.  [cve-mcp | read]")
-def get_attack_mapping(cve_id: str, include_indirect: bool = True) -> str:
+@mcp.tool(annotations=READ, description="MITRE ATT&CK techniques for a CVE, of one mapping: direct (CTID mapping) or via_cwe_capec (CWE -> CAPEC -> ATT&CK; weaker, often many rows). Each row has a confidence label.  Notes: For CVE-2024-23897 returns only the weak T1027 link via CAPEC-267, matching the agent report.  [cve-mcp | read]")
+def get_attack_mapping(cve_id: str, mapping: Literal["direct", "via_cwe_capec"]) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            direct = fetch_all(cur, """
+            direct, indirect = [], []
+            if mapping == "direct":
+                direct = fetch_all(cur, """
                 SELECT cam.cve_id, cam.technique_id, cam.mapping_type, cam.capability_group, cam.comments,
                        t.name AS technique_name, 'direct_ctid' AS confidence
                 FROM mitre.cve_attack_map cam
                 LEFT JOIN mitre.attack_technique t ON t.technique_id = cam.technique_id
                 WHERE cam.cve_id=%s
             """, (cve_id,))
-            indirect = []
-            if include_indirect:
+            if mapping == "via_cwe_capec":
                 indirect = fetch_all(cur, """
                     SELECT w.cve_id, w.cwe_id, cw.name AS cwe_name, cc.capec_id, cp.name AS capec_name,
                            ca.technique_id, t.name AS technique_name,
@@ -354,7 +362,7 @@ def get_attack_mapping(cve_id: str, include_indirect: bool = True) -> str:
                     LEFT JOIN mitre.attack_technique t ON t.technique_id = ca.technique_id
                     WHERE w.cve_id=%s
                 """, (cve_id,))
-            return ok({"cve_id": cve_id, "direct": direct, "indirect": indirect})
+            return ok({"cve_id": cve_id, "mapping": mapping, "techniques": direct if mapping == "direct" else indirect})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
@@ -410,34 +418,36 @@ def get_attack_technique(technique_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(annotations=READ, description="All defensive guidance for a CVE in one list: KEV required action, vendor/CNA remediation, CWE, CAPEC and ATT&CK mitigations.  [cve-mcp | read]")
-def get_mitigations(cve_id: str) -> str:
+MitigationKind = Literal["kev", "vendor", "cwe", "capec", "attack"]
+
+
+@mcp.tool(annotations=READ, description="Defensive guidance for a CVE, of one kind. kev: the CISA KEV required action and due date. vendor: the vendor/CNA remediation text. cwe: the mitigations of its CWEs. capec: the mitigations of the related CAPEC patterns (long). attack: the ATT&CK mitigations on its attack chain.  [cve-mcp | read]")
+def get_mitigations(cve_id: str, kind: MitigationKind) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            kev = fetch_one(cur, "SELECT required_action, due_date, notes FROM vuln.kev WHERE cve_id=%s", (cve_id,))
-            remediation = fetch_all(cur, "SELECT remediation_id, kind, source, content, lang FROM vuln.cve_remediation WHERE cve_id=%s", (cve_id,))
-            chain = fetch_all(cur, "SELECT DISTINCT cwe_id, cwe_name, capec_id, capec_name, technique_id, technique_name, mitigation_id, mitigation_name FROM mitre.v_cve_attack_chain WHERE cve_id=%s", (cve_id,))
-            # CWE/CAPEC textual mitigations
-            cwe_mit = fetch_all(cur, """
-                SELECT DISTINCT cw.cwe_id, cw.name, cw.potential_mitigations
-                FROM vuln.cve_weakness w JOIN mitre.cwe cw ON cw.cwe_id=w.cwe_id WHERE w.cve_id=%s
-            """, (cve_id,))
-            capec_mit = fetch_all(cur, """
-                SELECT DISTINCT cp.capec_id, cp.name, cp.mitigations
-                FROM vuln.cve_weakness w
-                JOIN mitre.capec_cwe cc ON cc.cwe_id=w.cwe_id
-                JOIN mitre.capec cp ON cp.capec_id=cc.capec_id
-                WHERE w.cve_id=%s
-            """, (cve_id,))
-            return ok({
-                "cve_id": cve_id,
-                "kev_required_action": kev,
-                "vendor_cna_remediation": remediation,
-                "cwe_mitigations": cwe_mit,
-                "capec_mitigations": capec_mit,
-                "attack_chain_mitigations": chain,
-            })
+            if kind == "kev":
+                data = fetch_one(cur, "SELECT required_action, due_date, notes FROM vuln.kev WHERE cve_id=%s", (cve_id,))
+            elif kind == "vendor":
+                data = fetch_all(cur, "SELECT remediation_id, kind, source, content, lang FROM vuln.cve_remediation WHERE cve_id=%s", (cve_id,))
+            elif kind == "attack":
+                data = fetch_all(cur, "SELECT DISTINCT cwe_id, cwe_name, capec_id, capec_name, technique_id, technique_name, mitigation_id, mitigation_name FROM mitre.v_cve_attack_chain WHERE cve_id=%s", (cve_id,))
+            elif kind == "cwe":
+                data = fetch_all(cur, """
+                    SELECT DISTINCT cw.cwe_id, cw.name, cw.potential_mitigations
+                    FROM vuln.cve_weakness w JOIN mitre.cwe cw ON cw.cwe_id=w.cwe_id WHERE w.cve_id=%s
+                """, (cve_id,))
+            elif kind == "capec":
+                data = fetch_all(cur, """
+                    SELECT DISTINCT cp.capec_id, cp.name, cp.mitigations
+                    FROM vuln.cve_weakness w
+                    JOIN mitre.capec_cwe cc ON cc.cwe_id=w.cwe_id
+                    JOIN mitre.capec cp ON cp.capec_id=cc.capec_id
+                    WHERE w.cve_id=%s
+                """, (cve_id,))
+            else:
+                return err("BAD_ARGUMENT", f"Unknown kind: {kind}")
+            return ok({"cve_id": cve_id, "kind": kind, "mitigations": data})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 

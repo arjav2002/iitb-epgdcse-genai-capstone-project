@@ -5,8 +5,9 @@ agent; only the `act` node calls them, after approval. The one exception is the 
 session memory tools: they write only to the session's own namespace in our store. After a
 call, the hook removes secrets, and logs the call. A tool that fails gives the model an error
 result, and the run goes on. A call that is the same as an earlier call of the run (same tool,
-same arguments) does not run again: the model gets an error result that tells it to answer.
-Call budgets use the built-in limit middleware."""
+same arguments) does not run again: the model gets the earlier result again. Context editing
+clears old results only in what the model sees, so the state still has them. Call budgets use
+the built-in limit middleware."""
 
 import json
 import time
@@ -71,16 +72,24 @@ async def load_tools(settings: Settings) -> list[BaseTool]:
     return await MultiServerMCPClient(settings.servers).get_tools()
 
 
-def repeated(call: dict, messages: list) -> bool:
-    """True if an earlier tool call in `messages` has the same tool and arguments."""
-    key = (call["name"], json.dumps(call["args"], sort_keys=True, default=str))
-    return any(
-        (c["name"], json.dumps(c["args"], sort_keys=True, default=str)) == key
+def key(call: dict) -> tuple[str, str]:
+    return call["name"], json.dumps(call["args"], sort_keys=True, default=str)
+
+
+def earlier(call: dict, messages: list) -> ToolMessage | bool | None:
+    """The result of an earlier call in `messages` with the same tool and arguments. True if
+    that call has no result yet (the same call twice in one turn). None if there is no such call."""
+    ids = {
+        c["id"]
         for m in messages
         if isinstance(m, AIMessage)
         for c in m.tool_calls
-        if c.get("id") != call.get("id")
-    )
+        if c.get("id") != call.get("id") and key(c) == key(call)
+    }
+    if not ids:
+        return None
+    found = [m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id in ids]
+    return found[-1] if found else True
 
 
 def refusal(call: dict, error: str) -> ToolMessage:
@@ -105,12 +114,12 @@ class ToolHooks(AgentMiddleware):
             return refusal(call, "tool_not_permitted_for_agent")
         state = getattr(request, "state", None)
         state = state if isinstance(state, dict) else {}
-        if repeated(call, state.get("messages", [])):
+        if (before := earlier(call, state.get("messages", []))) is not None:
             log.warning("tool_repeated", agent=self.agent, tool=call["name"])
-            return refusal(
-                call,
-                "repeated_call: this call with these arguments was already made in this run."
-                " Do not make it again. Use the results you have, and give your answer now.",
+            if before is True:
+                return refusal(call, "repeated_call: the same call is already in this turn.")
+            return before.model_copy(
+                update={"id": None, "tool_call_id": call["id"], "response_metadata": {}}
             )
         started = time.monotonic()
         try:

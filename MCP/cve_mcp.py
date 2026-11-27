@@ -81,28 +81,46 @@ def normalize_cve(cve_id: str) -> str:
 
 # --- read tools ---
 
-@mcp.tool(annotations=READ, description="Everything known about one CVE: description, dates, all CVSS scores, CWEs, KEV, EPSS, SSVC, exploits, references.  Notes: No row = CVE not in the database (NOT_FOUND).  [cve-mcp | read]")
-def get_cve(cve_id: str) -> str:
-    """Return full CVE record with scores, weaknesses, KEV, EPSS, SSVC, exploits, references."""
+CvePart = Literal["summary", "scores", "weaknesses", "kev", "references", "raw_nvd", "raw_cve5"]
+
+
+@mcp.tool(annotations=READ, description="One kind of data about one CVE; `part` chooses which. "
+          "summary: title, description, dates, main CVSS score and vector, SSVC, KEV flag and dates, ransomware use, latest EPSS, public exploit count, CWE IDs. "
+          "scores: every CVSS score (all versions and sources) and every SSVC decision. "
+          "weaknesses: the CWEs with their descriptions. "
+          "kev: the full CISA KEV entry (required action, vendor, product, notes). "
+          "references: every reference URL with its tags. "
+          "raw_nvd / raw_cve5: the full raw NVD or CVE v5 record (large; use only when no other part or tool has the data, for example CPE configurations or ADP notes). "
+          "For exploits use get_exploits, for EPSS history get_epss_history, for fixed versions get_fixed_versions.  "
+          "Notes: No row = CVE not in the database (NOT_FOUND).  [cve-mcp | read]")
+def get_cve(cve_id: str, part: CvePart) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            cve = fetch_one(cur, "SELECT * FROM vuln.cve WHERE cve_id=%s", (cve_id,))
+            cve = fetch_one(cur, "SELECT cve_id, assigner, state, nvd_status, title, description, date_reserved, published_at, last_modified_at FROM vuln.cve WHERE cve_id=%s", (cve_id,))
             if not cve:
                 return err("NOT_FOUND", f"CVE not found: {cve_id}")
-            cvss = fetch_all(cur, "SELECT cvss_version, source, score_type, vector, base_score, severity, exploitability_score, impact_score, attack_vector, attack_complexity, attack_requirements, privileges_required, user_interaction, scope, confidentiality_impact, integrity_impact, availability_impact, exploit_maturity FROM vuln.cve_cvss WHERE cve_id=%s ORDER BY CASE cvss_version WHEN '4.0' THEN 1 WHEN '3.1' THEN 2 WHEN '3.0' THEN 3 ELSE 4 END, (score_type='Primary') DESC", (cve_id,))
-            weaknesses = fetch_all(cur, "SELECT cwe_label, cwe_id, source, weakness_type, description FROM vuln.cve_weakness WHERE cve_id=%s", (cve_id,))
-            kev = fetch_one(cur, "SELECT * FROM vuln.kev WHERE cve_id=%s", (cve_id,))
-            epss = fetch_one(cur, "SELECT cve_id, score_date, epss, percentile, model_version FROM vuln.epss_latest WHERE cve_id=%s", (cve_id,))
-            ssvc = fetch_all(cur, "SELECT source, exploitation, automatable, technical_impact, ssvc_version, assessed_at FROM vuln.cve_ssvc WHERE cve_id=%s", (cve_id,))
-            exploits = fetch_all(cur, "SELECT source, exploit_id, title, url, exploit_type, platform, verified, published FROM vuln.exploit_ref WHERE cve_id=%s ORDER BY published DESC NULLS LAST", (cve_id,))
-            refs = fetch_all(cur, "SELECT url, name, source, tags FROM vuln.cve_reference WHERE cve_id=%s ORDER BY url", (cve_id,))
-            enriched = fetch_one(cur, "SELECT * FROM vuln.v_cve_enriched WHERE cve_id=%s", (cve_id,))
-            return ok({
-                "cve": cve, "cvss": cvss, "weaknesses": weaknesses, "kev": kev,
-                "epss": epss, "ssvc": ssvc, "exploits": exploits, "references": refs,
-                "enriched": enriched,
-            })
+            if part == "summary":
+                data = {**cve, **(fetch_one(cur, "SELECT * FROM vuln.v_cve_enriched WHERE cve_id=%s", (cve_id,)) or {})}
+            elif part == "scores":
+                data = {
+                    "cvss": fetch_all(cur, "SELECT cvss_version, source, score_type, vector, base_score, severity, exploitability_score, impact_score, attack_vector, attack_complexity, attack_requirements, privileges_required, user_interaction, scope, confidentiality_impact, integrity_impact, availability_impact, exploit_maturity FROM vuln.cve_cvss WHERE cve_id=%s ORDER BY CASE cvss_version WHEN '4.0' THEN 1 WHEN '3.1' THEN 2 WHEN '3.0' THEN 3 ELSE 4 END, (score_type='Primary') DESC", (cve_id,)),
+                    "ssvc": fetch_all(cur, "SELECT source, exploitation, automatable, technical_impact, ssvc_version, assessed_at FROM vuln.cve_ssvc WHERE cve_id=%s", (cve_id,)),
+                }
+            elif part == "weaknesses":
+                data = {"weaknesses": fetch_all(cur, "SELECT cwe_label, cwe_id, source, weakness_type, description FROM vuln.cve_weakness WHERE cve_id=%s", (cve_id,))}
+            elif part == "kev":
+                data = {"in_kev": False}
+                if kev := fetch_one(cur, "SELECT * FROM vuln.kev WHERE cve_id=%s", (cve_id,)):
+                    data = {"in_kev": True, **kev}
+            elif part == "references":
+                rows = fetch_all(cur, "SELECT url, name, source, tags FROM vuln.cve_reference WHERE cve_id=%s ORDER BY url", (cve_id,))
+                data = {"references": rows, "count": len(rows)}
+            elif part in ("raw_nvd", "raw_cve5"):
+                data = {part: fetch_one(cur, f"SELECT {part} FROM vuln.cve WHERE cve_id=%s", (cve_id,))[part]}
+            else:
+                return err("BAD_ARGUMENT", f"Unknown part: {part}")
+            return ok({"cve_id": cve_id, "part": part, **data})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 

@@ -85,7 +85,7 @@ async def test_tool_budget_stops_extra_calls(settings, scripted):
     assert calls == ["a"]
 
 
-async def test_a_repeated_call_does_not_run_again(settings, scripted):
+async def test_a_repeated_call_gets_the_earlier_result_and_does_not_run_again(settings, scripted):
     calls = []
 
     def lookup(query: str) -> str:

@@ -227,9 +227,9 @@ with secrets removed. `capstone.metrics` counts the events.
 Set the level with `--log-level`.
 
 `GET /metrics` gives Prometheus metrics, with the same bearer token as the other routes.
-`capstone.metrics` counts them from the log events: tokens, cost, and seconds for each model,
-tool calls, blocks, reviews, actions, and runs. The labels never hold thread
-IDs or user text. Runs are counted from `run_end`. The `runtime.RunLog` callback writes it for
+`capstone.metrics` counts them from the log events: the cost of each model, tool calls, blocks,
+reviews, and the run seconds by status. The labels never hold thread IDs or user text. Runs are
+counted from `run_end`. The `runtime.RunLog` callback writes it for
 each graph run, in the CLI and on the server.
 
 

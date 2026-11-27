@@ -59,7 +59,7 @@ def test_metrics_count_log_events_and_need_no_secret_labels(client):
     logs.get_logger("t").info("run_end", thread_id="t1", status="done", error=None, seconds=1.5)
     http, _ = client
     body = http.get("/metrics").text
-    assert 'capstone_model_tokens_total{direction="input",kind="chat",model="m1"}' in body
+    assert 'capstone_model_cost_usd_total{kind="chat",model="m1"}' in body
     assert 'capstone_blocks_total{stage="guardrail_input"}' in body
-    assert 'capstone_runs_total{status="done"}' in body
+    assert 'capstone_run_seconds_count{status="done"}' in body
     assert "t1" not in body

@@ -630,7 +630,6 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         update = await write(state, runtime)
         action = state["result"]["action"]
         if update["status"] == "blocked":
-            log.warning("action_blocked", thread_id=thread(), violations=update["violations"])
             reply, failed = {"error": update["violations"]}, True
         else:
             log.info("action_done", thread_id=thread(), tool=action["tool"])

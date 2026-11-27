@@ -81,7 +81,7 @@ def normalize_cve(cve_id: str) -> str:
 
 # --- read tools ---
 
-PAGE_CHARS = int(os.getenv("MCP_PAGE_CHARS", "8000"))
+PAGE_CHARS = int(os.getenv("MCP_PAGE_CHARS", "1000"))
 PAGE_NOTE = (f"Lists are paged: pass offset and limit (max 200). A page also stops at about {PAGE_CHARS} characters. "
              "The reply has count (all rows) and next_offset (null on the last page); call again with offset=next_offset for more. "
              "Raw sections show one layer: each nested structure is a see_section pointer to call next. Null fields are left out, and a field with the same value in every row of the page is given once in same_for_all.")

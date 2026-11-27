@@ -516,7 +516,9 @@ async def test_every_agent_gets_the_code_prompt_examples_and_facts(settings, scr
         assert system.startswith(defaults[agent].split("\n")[0])
         assert "wrong owner" in system and "Unrelated." not in system  # a matching example
         assert '"object": "EPSS"' in system  # the session facts
-    assert system_prompts(models.default, "Plan")[0].count("Agents:") == 1
+    [plan] = system_prompts(models.default, "Plan")
+    assert plan.count("Agents:") == 1 and "- single: the only agent" in plan
+    assert not any(f"- {name}:" in plan for name in team.load(config.team).agents)
 
 
 async def test_after_a_run_langmem_corrects_the_session_facts_without_approval(

@@ -3,7 +3,8 @@
 START -> guard_input -> remember [-> summarize] -> plan -> work -> critique -> policy ->
 guard_output -> review -> act -> episode -> END
 
-- `plan`: the planner (no tools) writes the plan.
+- `plan`: the planner (no tools) writes the plan. It sees one agent, `single`, and its tool
+  names, not the team roster: C1 has no specialists.
 - `work`: the agent (the `single` prompt) calls the read tools, and answers with citations.
   It goes back to `plan` when a tool result contradicts the plan (bounded).
 - `critique`: the critic (no tools) sends the answer back to `work` while it has objections
@@ -21,10 +22,11 @@ from capstone.tools import agent_tools
 
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
     p = parts(settings, models, tools)
-    planner = p.agent(
-        "planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}", memory_tools=False
-    )
-    worker = p.agent("single", agent_tools(tools, p.crew.tools()), Result, p.actions)
+    work_tools = agent_tools(tools, p.crew.tools())
+    names = ", ".join(t.name for t in work_tools)
+    agents = f"\n\nAgents:\n- single: the only agent. Its tools: {names}"
+    planner = p.agent("planner", [], Plan, agents + p.actions, memory_tools=False)
+    worker = p.agent("single", work_tools, Result, p.actions)
     critic = p.agent("critic", [], Critique)
 
     graph = StateGraph(State, input_schema=InputState)

@@ -21,7 +21,7 @@ from langchain.agents.middleware import (
     ToolCallLimitMiddleware,
     hook_config,
 )
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -152,25 +152,59 @@ class ToolHooks(AgentMiddleware):
 
 class OutputRetries(AgentMiddleware):
     """Stops the agent run after `limit` answers that do not fit the output schema `output`.
-    LangChain gives each such answer back to the model as an `Error:` result of that tool."""
+    LangChain gives each such answer back to the model as an `Error:` result of that tool. A reply
+    in plain text has no citations, so it is a failure too: the model gets it back as an error, and
+    answers again."""
 
     def __init__(self, output: str, limit: int):
         super().__init__()
         self.output, self.limit = output, limit
 
+    def failures(self, messages) -> int:
+        start = max(
+            (i for i, m in enumerate(messages) if isinstance(m, HumanMessage) and not retry(m)),
+            default=0,
+        )
+        return sum(
+            (
+                isinstance(m, ToolMessage)
+                and m.name == self.output
+                and str(m.content).startswith("Error:")
+            )
+            or (isinstance(m, AIMessage) and not m.tool_calls)
+            for m in messages[start:]
+        )
+
+    def spent(self, messages) -> bool:
+        failed = self.failures(messages)
+        if failed >= self.limit:
+            log.warning("output_retries_spent", output=self.output, failures=failed)
+        return failed >= self.limit
+
     @hook_config(can_jump_to=["end"])
     def before_model(self, state, runtime):
-        failed = [
-            m
-            for m in state["messages"]
-            if isinstance(m, ToolMessage)
-            and m.name == self.output
-            and str(m.content).startswith("Error:")
-        ]
-        if len(failed) >= self.limit:
-            log.warning("output_retries_spent", output=self.output, failures=len(failed))
+        return {"jump_to": "end"} if self.spent(state["messages"]) else None
+
+    @hook_config(can_jump_to=["model", "end"])
+    def after_model(self, state, runtime):
+        last = state["messages"][-1]
+        if not isinstance(last, AIMessage) or last.tool_calls:
+            return None
+        if self.spent(state["messages"]):
             return {"jump_to": "end"}
-        return None
+        again = HumanMessage(
+            f"Error: a plain-text reply has no citations. Call {self.output} with your answer.",
+            additional_kwargs={RETRY: True},
+        )
+        return {"messages": [again], "jump_to": "model"}
+
+
+RETRY = "capstone_output_retry"
+"""Marks the message that asks the model to answer again with the output tool."""
+
+
+def retry(message) -> bool:
+    return bool(message.additional_kwargs.get(RETRY))
 
 
 class TokenBudget(AgentMiddleware):

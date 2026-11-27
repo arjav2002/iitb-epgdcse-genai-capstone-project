@@ -38,8 +38,9 @@ class SkillState(AgentState):
 def catalogue(skills: Mapping[str, Skill]) -> str:
     lines = "\n".join(f"- {name}: {s.description}" for name, s in skills.items())
     return (
-        "\n\n## Skills\nYour tools are in skills. Call load_skill for each skill that you need "
-        "before you call its tools; you can load several skills at once.\n" + lines
+        "\n\n## Skills\nYour tools are in skills. Call load_skill for a skill before you call "
+        "its tools. Do not load all skills at once. Load only the skills that are directly "
+        "relevant to the current step.\n" + lines
     )
 
 

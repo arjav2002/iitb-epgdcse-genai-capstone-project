@@ -41,7 +41,8 @@ class ScriptedModel(BaseChatModel):
 
     `script[output]` is a queue of replies for the agents with that output. A reply is either
     the output's arguments, `{"call": tool, "args": {...}}` for a tool call,
-    `{"calls": [(tool, args), ...]}` for several tool calls, or an exception.
+    `{"calls": [(tool, args), ...]}` for several tool calls, `{"text": ...}` for a reply in plain
+    text, or an exception.
 
     LangMem binds tools too: its store manager binds `PatchDoc`, the schema (for example
     `Triple`), and `RemoveDoc`; its prompt optimizer binds `Classify` and `GeneralResponse`."""
@@ -78,6 +79,8 @@ class ScriptedModel(BaseChatModel):
         reply = self.script[output].pop(0)
         if isinstance(reply, Exception):
             raise reply
+        if "text" in reply:
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(reply["text"]))])
         if "calls" in reply:
             pairs = reply["calls"]
         else:

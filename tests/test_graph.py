@@ -115,6 +115,28 @@ async def test_a_failing_tool_gives_the_model_an_error_and_the_run_goes_on(setti
     assert replies and "ValueError: bad arguments" in replies[-1].content
 
 
+async def test_a_plain_text_reply_goes_back_to_the_model_until_it_calls_the_output_tool(
+    settings, scripted
+):
+    models = scripted(Result=[{"text": "The answer, with no citations."}, result()])
+    config = settings(graph="single", features={"session_memory": False})
+    async with open_graph(config, models, []) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+    assert outcome["status"] == "done"
+    assert models.default.seen.count("Result") == 2
+    asked = models.default.received[-1][-1]
+    assert "Call Result with your answer" in asked.content
+
+
+async def test_plain_text_replies_count_as_failed_answers(settings, scripted):
+    models = scripted(Result=[{"text": "No citations."}, result(answer=""), {"text": "Again."}])
+    config = settings(graph="single", features={"session_memory": False})
+    async with open_graph(config, models, []) as graph:
+        with pytest.raises(RuntimeError, match="no_typed_answer"):
+            await runtime.run(graph, "t1", runtime.request("Question"))
+    assert models.default.seen.count("Result") == 3
+
+
 async def test_the_agent_stops_after_three_answers_that_do_not_fit(settings, scripted):
     models = scripted(Result=[result(answer="")] * 5)
     config = settings(graph="single", features={"session_memory": False})

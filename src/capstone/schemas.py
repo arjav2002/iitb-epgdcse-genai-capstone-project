@@ -1,10 +1,11 @@
 """Typed state and the typed outputs of the model calls."""
 
+import json
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue
 
 Text = Annotated[str, Field(min_length=1, max_length=4000)]
 
@@ -32,7 +33,17 @@ class Citation(Strict):
     quote: Annotated[str, Field(min_length=1, max_length=1000)]
 
 
-Citations = Annotated[list[Citation], Field(max_length=50)]
+def opened(value: Any) -> Any:
+    """Some models send a list as its JSON text. Open it, so the list is checked as usual."""
+    if isinstance(value, str) and value.strip()[:1] == "[":
+        try:
+            return json.loads(value)
+        except ValueError:
+            pass
+    return value
+
+
+Citations = Annotated[list[Citation], Field(max_length=50), BeforeValidator(opened)]
 
 
 class Report(Strict):

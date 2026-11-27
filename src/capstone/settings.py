@@ -69,6 +69,8 @@ class Budget(Strict):
     """Model calls in one agent run."""
     tool_calls: int = 6
     """Calls of each tool in one agent run."""
+    output_retries: int = 3
+    """Answers that do not fit the output schema before the agent run stops."""
     revision_rounds: int = 2
     replans: int = 1
 

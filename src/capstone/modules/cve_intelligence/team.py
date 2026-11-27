@@ -78,9 +78,11 @@ TOOLS = {
 }
 
 OUTPUT = """OUTPUT
-Return only the fields of the output schema. Cite each finding with the passage ID that a tool
-returned and an exact, short quote from that passage. If the schema has gaps, put missing
-evidence there. Do not invent citations."""
+Return only the fields of the output schema. Cite each finding with a passage ID and an exact,
+short quote from that passage. A `passage_id` in a tool result is a passage ID. Any other tool
+result is the passage of its tool name: cite `get_cve` with a quote copied from its JSON, for
+example `"base_score": 10.0`. If the schema has gaps, put missing evidence there. Do not invent
+citations."""
 
 
 def prompt(name: str) -> str:

@@ -3,6 +3,7 @@ import json
 from langchain_core.messages import AIMessage, ToolMessage
 
 from capstone import citations
+from capstone.schemas import Report
 from capstone.settings import Evidence
 
 
@@ -20,6 +21,19 @@ def test_messages_give_passages_from_content_and_artifact():
         ToolMessage("report", tool_call_id="2", artifact={citations.ARTIFACT: {"p2": "Two"}}),
     ]
     assert citations.from_messages(messages) == {"p1": "One", "p2": "Two"}
+
+
+def test_a_json_tool_reply_is_the_passage_of_its_tool_name():
+    page = '{"ok": true, "data": {"base_score": 10.0}}'
+    messages = [
+        ToolMessage(page, tool_call_id="1", name="get_cve"),
+        ToolMessage([{"type": "text", "text": '{"epss": 0.9}'}], tool_call_id="2", name="get_cve"),
+        ToolMessage('{"a": 1}', tool_call_id="3", name="team", artifact={citations.ARTIFACT: {}}),
+    ]
+    evidence = citations.from_messages(messages)
+    assert set(evidence) == {"get_cve"}
+    for quote in ('"base_score": 10.0', '"epss": 0.9'):
+        assert citations.check([{"passage_id": "get_cve", "quote": quote}], evidence) == []
 
 
 def test_check_needs_a_known_passage_and_an_exact_quote():
@@ -76,3 +90,9 @@ def test_a_quote_can_be_whole_lines_of_the_passage_in_any_order():
     bad = ["fixed: 9.0.31 status: closed", "fixed: 9.0.31 web 01", "name: web fixed: 9.0.31"]
     for quote in bad:
         assert citations.check([{"passage_id": "p1", "quote": quote}], evidence)
+
+
+def test_citations_sent_as_json_text_are_opened():
+    sent = json.dumps([{"passage_id": "get_cve", "quote": "q"}])
+    report = Report.model_validate({"findings": ["x"], "citations": sent, "gaps": []})
+    assert report.citations[0].passage_id == "get_cve"

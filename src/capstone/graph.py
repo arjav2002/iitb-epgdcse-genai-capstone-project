@@ -80,7 +80,7 @@ from capstone.schemas import (
     State,
 )
 from capstone.settings import Settings
-from capstone.tools import middleware, session_memory_tools
+from capstone.tools import OutputRetries, middleware, session_memory_tools
 
 ACTIONS = ("actions",)
 RETRY = RetryPolicy(max_attempts=3)
@@ -219,7 +219,8 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
     ):
         """A LangChain agent with the graph's prompt `name`. With `memory_tools`, it also gets
         the LangMem tools of the session memory (when that feature is on). With `fix_output`,
-        an answer that does not fit `output` goes back to the model with the error."""
+        an answer that does not fit `output` goes back to the model with the error, at most
+        `budget.output_retries` times."""
         agent_tools_ = [*agent_tools_, *(remembering if memory_tools else [])]
         return create_agent(
             models.default,
@@ -228,6 +229,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             response_format=ToolStrategy(output, handle_errors=fix_output),
             middleware=[
                 Recall(name, defaults[name], suffix),
+                OutputRetries(output.__name__, budget.output_retries),
                 *middleware(settings, name, agent_tools_),
             ],
             name=name,

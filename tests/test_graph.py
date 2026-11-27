@@ -25,7 +25,8 @@ async def test_team_answers_with_typed_handoff_and_reAct_specialist(
         outcome = await runtime.run(graph, "t1", runtime.request("What does the evidence say?"))
     assert outcome["status"] == "done"
     assert outcome["state"]["result"]["citations"] == [CITE]
-    assert outcome["state"]["evidence"] == {"p1": "About topic"}  # from the specialist's tools
+    evidence = outcome["state"]["evidence"]  # from the specialist's tools
+    assert evidence["p1"] == "About topic" and set(evidence) == {"p1", "lookup"}
     assert outcome["state"]["plan"] == PLAN
     assert models.default.seen == ["Plan", "Result", "Report", "Report", "Result", "Critique"]
 
@@ -112,6 +113,15 @@ async def test_a_failing_tool_gives_the_model_an_error_and_the_run_goes_on(setti
     [*_, answer] = [r for s, r in seen if s == "Result"]
     replies = [m for m in answer if isinstance(m, ToolMessage)]
     assert replies and "ValueError: bad arguments" in replies[-1].content
+
+
+async def test_the_agent_stops_after_three_answers_that_do_not_fit(settings, scripted):
+    models = scripted(Result=[result(answer="")] * 5)
+    config = settings(graph="single", features={"session_memory": False})
+    async with open_graph(config, models, []) as graph:
+        with pytest.raises(RuntimeError, match="no_typed_answer"):
+            await runtime.run(graph, "t1", runtime.request("Question"))
+    assert models.default.seen.count("Result") == 3
 
 
 async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_tools):

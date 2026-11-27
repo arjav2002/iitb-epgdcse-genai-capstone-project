@@ -7,7 +7,11 @@ that it did not see, or put words into a passage that it did see.
 Models often shorten a quote with an ellipsis (`...` or `…`). Each part between the ellipses
 must then be exact text of the same passage, in any order.
 
-The passage field names are in the settings (`evidence.id_keys`, `evidence.text_keys`)."""
+The passage field names are in the settings (`evidence.id_keys`, `evidence.text_keys`).
+
+A JSON tool reply is also a passage, and its ID is the tool name, as `### case:<tool>` is in C0.
+All replies of one tool join into that passage. So a model can cite a structured fact, for
+example `get_cve` with the quote `"base_score": 10.0`."""
 
 import json
 import re
@@ -71,9 +75,23 @@ def from_messages(messages: list[BaseMessage], keys: Evidence = DEFAULT) -> dict
                 seen = artifact[ARTIFACT]
             else:
                 seen = passages(artifact, keys)
+                reply = text(message.content)
+                if message.name and reply.lstrip()[:1] in "{[":
+                    add(found, message.name, reply)
             for pid, body in (passages(message.content, keys) | seen).items():
                 add(found, pid, body)
     return found
+
+
+def text(content: Any) -> str:
+    """The text of a tool reply: a string, or the text of its content blocks."""
+    if isinstance(content, str):
+        return content
+    return "\n".join(
+        b if isinstance(b, str) else str(b.get("text", ""))
+        for b in content or []
+        if isinstance(b, str) or isinstance(b, dict)
+    )
 
 
 def check(citations: list[dict], evidence: dict[str, str]) -> list[str]:

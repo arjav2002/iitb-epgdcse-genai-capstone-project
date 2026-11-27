@@ -18,6 +18,7 @@ from langchain.agents.middleware import (
     ContextEditingMiddleware,
     ModelCallLimitMiddleware,
     ToolCallLimitMiddleware,
+    hook_config,
 )
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool
@@ -142,6 +143,29 @@ class ToolHooks(AgentMiddleware):
             args=call["args"],
         )
         return result
+
+
+class OutputRetries(AgentMiddleware):
+    """Stops the agent run after `limit` answers that do not fit the output schema `output`.
+    LangChain gives each such answer back to the model as an `Error:` result of that tool."""
+
+    def __init__(self, output: str, limit: int):
+        super().__init__()
+        self.output, self.limit = output, limit
+
+    @hook_config(can_jump_to=["end"])
+    def before_model(self, state, runtime):
+        failed = [
+            m
+            for m in state["messages"]
+            if isinstance(m, ToolMessage)
+            and m.name == self.output
+            and str(m.content).startswith("Error:")
+        ]
+        if len(failed) >= self.limit:
+            log.warning("output_retries_spent", output=self.output, failures=len(failed))
+            return {"jump_to": "end"}
+        return None
 
 
 def agent_tools(tools: list[BaseTool], names: list[str]) -> list[BaseTool]:

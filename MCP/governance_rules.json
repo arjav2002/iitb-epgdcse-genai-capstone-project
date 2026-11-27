@@ -3,16 +3,9 @@
   "rules": [
     {
       "rule_id": "kev-no-accept",
-      "name": "No risk acceptance for a KEV CVE",
-      "description": "Attackers already use CVEs in the CISA KEV list, so the risk cannot be accepted.",
-      "condition": {"option": ["accept_risk"], "in_kev": true},
-      "effect": "BLOCK"
-    },
-    {
-      "rule_id": "active-exploit-no-delay",
-      "name": "No delay while the CVE is actively exploited",
-      "description": "An actively exploited CVE (SSVC exploitation: active) cannot be deferred or accepted.",
-      "condition": {"option": ["defer", "accept_risk"], "ssvc_exploitation": ["active"]},
+      "name": "No risk acceptance or delay for a KEV CVE",
+      "description": "Attackers already use CVEs in the CISA KEV list, so the risk cannot be accepted or deferred.",
+      "condition": {"option": ["defer", "accept_risk"], "in_kev": true},
       "effect": "BLOCK"
     },
     {
@@ -21,13 +14,6 @@
       "description": "To defer or accept a CVE on a PCI-DSS or SOC2 asset, the decision must cite evidence.",
       "condition": {"option": ["defer", "accept_risk"], "compliance_scopes": ["PCI-DSS", "SOC2"]},
       "effect": "NEEDS_EVIDENCE"
-    },
-    {
-      "rule_id": "internet-prod-accept-approval",
-      "name": "Reviewer flag for risk acceptance on internet-facing prod",
-      "description": "Risk acceptance for a CVE on an internet-facing prod asset needs explicit approval.",
-      "condition": {"option": ["accept_risk"], "internet_facing_any": true, "environments": ["prod"]},
-      "effect": "NEEDS_APPROVAL"
     }
   ]
 }

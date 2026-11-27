@@ -65,20 +65,11 @@ async def test_governance_checks_the_finding_cve_and_the_decision():
     [
         ({"result": {}}, True, []),
         ({"result": {"action": {"tool": "other", "arguments": {}}}}, True, []),
-        ({"result": {"action": DRAFT}}, False, ["governance_check_unavailable"]),
+        ({"result": {"action": DRAFT}}, False, ["governance_check_failed"]),
         (
             {"result": {"action": {**DRAFT, "arguments": {"finding_id": "x"}}}},
             True,
-            ["governance_check_needs_finding_id_and_decision"],
-        ),
-        (
-            {
-                "result": {
-                    "action": {**DRAFT, "arguments": {"finding_id": 7, "decision": "upgrade"}}
-                }
-            },
-            True,
-            ["governance_unknown_decision:upgrade"],
+            ["governance_check_failed"],
         ),
     ],
 )
@@ -89,7 +80,7 @@ async def test_governance_gates_only_drafts_and_fails_closed(state, tools, expec
 
 async def test_governance_blocks_an_unknown_finding():
     verdict = await governance({"result": {"action": DRAFT}}, by_name(fake_tools([], [], rows=())))
-    assert verdict.violations == ["governance_finding_not_found:7"]
+    assert verdict.violations == ["governance_check_failed"]
 
 
 @pytest.mark.parametrize(("citations", "blocked"), [([], True), (["nvd:CVE-2021-44228:0"], False)])

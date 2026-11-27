@@ -40,8 +40,8 @@ as `rule(state, tools)`. A rule can be async, and `tools` has only the read tool
   `create_assessment_draft` action, it finds the CVE of the finding and calls `check_policy`
   with the decision. `BLOCK` blocks the run. `NEEDS_EVIDENCE` blocks the run if the answer
   cites no evidence. `NEEDS_APPROVAL` is a note. If the check cannot run, the run is blocked.
-- The decision must be `patch`, `mitigate`, `defer`, or `accept_risk`. The tool schema has the
-  same list, so the agents see it.
+- The decision must be `patch`, `mitigate`, `defer`, or `accept_risk`. The MCP tool schema
+  enforces this list, so the agents see it.
 - The rules are in `MCP/governance_rules.json`. Load them into `app.governance_rule` with a
   database user that can write: `DB_USER=... DB_PASS=... python MCP/seed_governance_rules.py`.
   The seed is safe to repeat. A rule that is removed from the file becomes inactive.

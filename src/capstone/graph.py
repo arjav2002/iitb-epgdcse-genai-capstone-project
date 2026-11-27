@@ -133,10 +133,6 @@ class Models:
     guard: BaseChatModel | None = None
 
 
-class GraphError(RuntimeError):
-    pass
-
-
 def payload_hash(action: dict) -> str:
     canonical = json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode()).hexdigest()
@@ -148,7 +144,7 @@ async def ask(agent, content: str, history: list[AnyMessage] = ()) -> tuple[dict
     sent = [*history, HumanMessage(content)]
     out = await agent.ainvoke({"messages": sent})
     if out.get("structured_response") is None:
-        raise GraphError("no_typed_answer")
+        raise RuntimeError("no_typed_answer")
     return out["structured_response"].model_dump(), out["messages"][len(sent) :]
 
 

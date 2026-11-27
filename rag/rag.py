@@ -66,12 +66,8 @@ def connect():
     return psycopg.connect(os.getenv("RAG_DSN", ""))          # "" = use the PG* environment variables
 
 
-_embedder = None
-def embedder():
-    global _embedder
-    if _embedder is None:
-        _embedder = inference.DeployedEmbeddings(MODEL)
-    return _embedder
+def embed_query(text: str) -> list[float]:
+    return inference.embed([text], MODEL)[0]
 
 
 def reranker():
@@ -90,7 +86,7 @@ def check_dimensions(conn):
         WHERE attrelid = 'app.knowledge_chunk'::regclass AND attname = 'embedding'""").fetchone()
     if row is None:
         sys.exit("app.knowledge_chunk has no embedding column: install pgvector and run setup / schema_rag.sql.")
-    model_dims = len(embedder().embed_query("dimension check"))
+    model_dims = len(embed_query("dimension check"))
     if row[0] != model_dims:
         sys.exit(f"Embedding column has {row[0]} dimensions but {MODEL} produces {model_dims}. "
                  f"In psql run:  \\set dims {model_dims}  then  \\i rag/schema_rag.sql")
@@ -161,7 +157,7 @@ def ingest(folder: str, prune: bool = False):
                 print(f"skip   {rel} (no text)")
                 continue
             chunks = split(text, looks_like_markdown(path, text))
-            vectors = embedder().embed_documents([c for c, _ in chunks])
+            vectors = inference.embed([c for c, _ in chunks], MODEL)
             with conn.transaction():
                 for i, ((content, heading), vector) in enumerate(zip(chunks, vectors)):
                     conn.execute(UPSERT, dict(
@@ -221,7 +217,7 @@ def search(query: str, k: int = 5, source_type: str = None, conn=None):
     own = conn is None
     conn = conn or connect()
     try:
-        cur = conn.execute(SEARCH, dict(query=query, embedding=to_vector(embedder().embed_query(query)),
+        cur = conn.execute(SEARCH, dict(query=query, embedding=to_vector(embed_query(query)),
                                         source_type=source_type, per_type=PER_TYPE))
         cols = [c.name for c in cur.description]
         rows = [dict(zip(cols, row)) for row in cur.fetchall()]

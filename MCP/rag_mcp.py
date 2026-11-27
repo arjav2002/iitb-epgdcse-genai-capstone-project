@@ -160,7 +160,7 @@ def startup_check() -> None:
         return
     try:
         with model_lock:
-            model_dims = len(rag.embedder().embed_query("dimension check"))
+            model_dims = len(rag.embed_query("dimension check"))
         if model_dims != dims:
             raise RuntimeError(
                 f"Embedding column has {dims} dimensions but {rag.MODEL} produces {model_dims}. "
@@ -234,7 +234,7 @@ def _chunk(text: str, n: int) -> list:
 def _embed(text: str):
     if not EMBED_ENABLED:
         return None
-    return rag.embedder().embed_query(text)
+    return rag.embed_query(text)
 
 
 def _vec(v):

@@ -21,7 +21,9 @@ from capstone.tools import agent_tools
 
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
     p = parts(settings, models, tools)
-    planner = p.agent("planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}")
+    planner = p.agent(
+        "planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}", memory_tools=False
+    )
     worker = p.agent("single", agent_tools(tools, p.crew.tools()), Result, p.actions)
     critic = p.agent("critic", [], Critique)
 

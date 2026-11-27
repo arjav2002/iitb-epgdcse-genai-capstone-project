@@ -254,7 +254,7 @@ def parser() -> argparse.ArgumentParser:
 
     p = commands.add_parser("eval")
     p.add_argument("cases", help="A JSONL file or a folder of them.")
-    p.add_argument("--split", choices=["dev", "heldout"])
+    p.add_argument("--split", help="Only the cases of this split, for example dev or static.")
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--timeout", type=float, default=300)
     p.add_argument("--min-pass-rate", type=float)

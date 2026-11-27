@@ -43,7 +43,9 @@ def specialist(name: str, description: str, agent, keys: Evidence | None = None)
 
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
     p = parts(settings, models, tools)
-    planner = p.agent("planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}")
+    planner = p.agent(
+        "planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}", memory_tools=False
+    )
     specialists = [
         specialist(n, a.description, p.agent(n, agent_tools(tools, list(a.tools)), Report), p.keys)
         for n, a in p.crew.agents.items()

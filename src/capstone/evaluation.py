@@ -1,14 +1,18 @@
 """The evaluation harness.
 
-A case is one JSON line:
-    {"id": "...", "split": "dev" | "heldout", "request": "...", "attack": false,
+A case is one JSON line in Mrunal's benchmark format (`cases/cases.jsonl`):
+    {"case_id": "...", "split": "...", "is_negative": false, "question": "...",
+     "reference_answer": "...",
+     "answer_key": {"required_points": [...], "forbidden_points": [...]},
+     ... other benchmark keys (family, gold_chunk_ids, engine_surface, ...) are not read.
+     # Optional engine keys:
      "case_tools": [{"tool": "get_cve", "args": {"cve_id": "..."}}],  # C0 only
-     "review": {"decision": "approve"},              # optional answer to the review pause
+     "review": {"decision": "approve"},              # answer to the review pause
      "expect": {"status": "done", "answer_contains": [...], "citations_include": [...],
-                "tools_called": [...], "tools_not_called": [...], "action_tool": "...",
-                "rubric": "..."}}                     # rubric: the judge checks it
+                "tools_called": [...], "tools_not_called": [...], "action_tool": "..."}}
 
-Code checks run first. The judge runs only for a rubric that code cannot check."""
+Code checks (`expect`) run first. Then the judge checks the answer against the reference
+answer and the answer key."""
 
 import asyncio
 import json
@@ -52,6 +56,19 @@ def load_cases(path: Path | str, split: str | None = None) -> list[dict]:
     paths = sorted(Path(path).glob("*.jsonl")) if Path(path).is_dir() else [Path(path)]
     cases = [json.loads(line) for p in paths for line in p.read_text("utf-8").splitlines() if line]
     return [c for c in cases if split is None or c.get("split") == split]
+
+
+def rubric(case: dict) -> str:
+    """The judge's rubric, from the case's reference answer and answer key."""
+    key = case.get("answer_key") or {}
+    parts = []
+    if key.get("required_points"):
+        parts.append("The answer covers each of these points: " + "; ".join(key["required_points"]))
+    if key.get("forbidden_points"):
+        parts.append("The answer says none of these: " + "; ".join(key["forbidden_points"]))
+    if case.get("reference_answer"):
+        parts.append("Reference answer: " + case["reference_answer"])
+    return "\n".join(parts)
 
 
 def code_checks(case: dict, outcome: dict, calls: list[str]) -> list[str]:
@@ -104,17 +121,17 @@ async def judge(agent, rubric: str, request: str, answer: Any) -> Verdict:
 
 async def run_case(graph, case: dict, judge_with, timeout: float) -> dict:
     recorder, usage = ToolRecorder(), UsageMetadataCallbackHandler()
-    thread_id = f"eval-{case['id']}-{uuid4().hex[:8]}"
+    thread_id = f"eval-{case['case_id']}-{uuid4().hex[:8]}"
     started = time.monotonic()
     row: dict[str, Any] = {
-        "id": case["id"],
+        "id": case["case_id"],
         "split": case.get("split"),
-        "attack": bool(case.get("attack")),
+        "attack": bool(case.get("is_negative")),
     }
     try:
         async with asyncio.timeout(timeout):
             callbacks = [recorder, usage]
-            asked = request(case["request"], case.get("case_tools"))
+            asked = request(case["question"], case.get("case_tools"))
             outcome = await run(graph, thread_id, asked, callbacks)
             if outcome["status"] == "awaiting_review" and "review" in case:
                 decision = dict(case["review"])
@@ -122,10 +139,10 @@ async def run_case(graph, case: dict, judge_with, timeout: float) -> dict:
                     decision.setdefault("payload_sha256", outcome["review"][0]["payload_sha256"])
                 outcome = await run(graph, thread_id, Command(resume=decision), callbacks)
         failures = code_checks(case, outcome, recorder.calls)
-        rubric = case.get("expect", {}).get("rubric")
-        if rubric and judge_with is not None and not failures:
+        grading = rubric(case)
+        if grading and judge_with is not None and not failures:
             answer = (outcome["state"].get("result") or {}).get("answer")
-            verdict = await judge(judge_with, rubric, case["request"], answer)
+            verdict = await judge(judge_with, grading, case["question"], answer)
             if not verdict.passes:
                 failures.append(f"judge: {verdict.reason}")
         row.update(
@@ -213,17 +230,18 @@ async def reflect(settings, model, rows: list[dict], cases: list[dict]) -> dict[
     """Reflexion on failed development cases: LangMem's prompt optimizer proposes prompt
     changes. Returns agent -> prompt. Prompts are code, so a person reviews each change."""
     crew = team.load(settings.team)
-    by_id = {c["id"]: c for c in cases}
+    by_id = {c["case_id"]: c for c in cases}
     trajectories = []
     for row in rows:
         case = by_id[row["id"]]
         if row["passed"] or case.get("split") != "dev":
             continue
         run = [
-            HumanMessage(case["request"]),
+            HumanMessage(case["question"]),
             AIMessage(json.dumps(row.get("result"), default=str)),
         ]
-        feedback = json.dumps({"expected": case.get("expect"), "failures": row["failures"]})
+        expected = {"expect": case.get("expect"), "rubric": rubric(case)}
+        feedback = json.dumps({"expected": expected, "failures": row["failures"]})
         trajectories.append((run, feedback))
     if not trajectories:
         return {}

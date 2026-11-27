@@ -191,8 +191,8 @@ async def test_eval_reflect_proposes_prompt_changes_from_failed_dev_cases(store,
         }
     )
     cases = [
-        {"id": "d1", "split": "dev", "request": "q1", "expect": {"status": "done"}},
-        {"id": "d2", "split": "dev", "request": "q2"},
+        {"case_id": "d1", "split": "dev", "question": "q1", "expect": {"status": "done"}},
+        {"case_id": "d2", "split": "dev", "question": "q2"},
     ]
     rows = [
         {"id": "d1", "passed": False, "failures": ["status"], "result": {"answer": "a"}},

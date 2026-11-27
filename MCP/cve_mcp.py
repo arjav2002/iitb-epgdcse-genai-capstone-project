@@ -86,10 +86,11 @@ def normalize_cve(cve_id: str) -> str:
 CvePart = Literal["summary", "scores", "weaknesses", "kev", "references", "raw_nvd", "raw_cve5"]
 
 
-@mcp.tool(annotations=READ, description="One kind of data about one CVE; `part` chooses which. "
-          "summary: title, description, publish date, main CVSS score and vector, SSVC, KEV flag and dates, ransomware use, latest EPSS, public exploit count, CWE IDs. "
+@mcp.tool(annotations=READ, description="Facts about one CVE. The default part, summary, is the overview: "
+          "title, description, publish date, main CVSS score and vector, SSVC, KEV flag and dates, ransomware use, latest EPSS, public exploit count, CWE IDs. "
+          "The other parts give the full detail behind one summary field. "
           "scores: every CVSS score (all versions and sources) and every SSVC decision. "
-          "weaknesses: the CWEs with their names. "
+          "weaknesses: the names of the CWEs. "
           "kev: the CISA KEV entry (required action, vendor, product, notes). "
           "references: the reference URLs with their tags, 5 per call (offset for more). "
           "raw_nvd / raw_cve5: the raw NVD or CVE v5 record as JSON text, 800 characters per call; path starts at a part of it "
@@ -97,7 +98,7 @@ CvePart = Literal["summary", "scores", "weaknesses", "kev", "references", "raw_n
           "Use raw parts only when no other part or tool has the data. "
           "For exploits use get_exploits, for EPSS history get_epss_history, for fixed versions get_fixed_versions.  "
           "Notes: No row = CVE not in the database (NOT_FOUND).  [cve-mcp | read]")
-def get_cve(cve_id: str, part: CvePart, offset: int = 0, path: Optional[str] = None) -> str:
+def get_cve(cve_id: str, part: CvePart = "summary", offset: int = 0, path: Optional[str] = None) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:

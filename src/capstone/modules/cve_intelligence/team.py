@@ -90,9 +90,6 @@ SKILLS = {
             "get_attack_mapping",
             "score_risk",
         ),
-        "get_cve part summary already has the score, severity, SSVC, KEV dates, EPSS, exploit "
-        "count, and CWE IDs. score_risk has our risk score, priority, and fixed versions. Call "
-        "other parts or tools only when the request needs more.",
     ),
     "exposure": Skill(
         "Where a CVE is in our inventory: affected assets, installed and fixed versions, "

@@ -110,9 +110,9 @@ class Guardrails(Strict):
 
 
 class Tracing(Strict):
-    backend: Literal["none", "langsmith", "langfuse"] = "none"
+    backend: Literal["none", "langsmith"] = "none"
     project: str = "capstone"
-    """The LangSmith project. Langfuse takes the project from its keys."""
+    """The LangSmith project."""
 
 
 class Evidence(Strict):

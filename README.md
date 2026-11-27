@@ -75,7 +75,7 @@ Settings are JSON (`capstone.settings`). Unknown keys fail. All features are on.
 - The server's MCP tool hints decide which tools an agent gets. An agent gets a tool that has
   `readOnlyHint`, or a tool that only adds data and is safe to repeat (`destructiveHint: false` and
   `idempotentHint: true`, for example the `fetch_reference` cache). Every other tool is a write tool.
-- Tracing: set `tracing.backend` to `langsmith` or `langfuse`.
+- Tracing: set `tracing.backend` to `langsmith`.
 
 
 ## Teams

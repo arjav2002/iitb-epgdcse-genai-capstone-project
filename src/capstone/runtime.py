@@ -120,11 +120,9 @@ def configure(compiled, settings: Settings):
 
 
 def thread(thread_id: str, callbacks: list | None = None) -> dict:
-    """The config of one run on a thread. Langfuse groups the thread's traces by
-    `langfuse_session_id`."""
+    """The config of one run on a thread."""
     return {
         "configurable": {"thread_id": thread_id},
-        "metadata": {"langfuse_session_id": thread_id},
         "callbacks": callbacks or [],
     }
 

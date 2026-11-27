@@ -1,9 +1,8 @@
-"""Traces of every model call and tool call, as the guide asks: LangSmith or self-hosted Langfuse.
+"""Traces of every model call and tool call in LangSmith, as the guide asks.
 
-Both connect as LangChain callbacks on the graph run, so they also see the calls inside each
-agent. Secrets are removed before a trace leaves the process. Keys come from the environment:
-LangSmith uses `LANGSMITH_API_KEY`; Langfuse uses `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
-and `LANGFUSE_HOST`."""
+The tracer connects as a LangChain callback on the graph run, so it also sees the calls inside
+each agent. Secrets are removed before a trace leaves the process. The key comes from
+`LANGSMITH_API_KEY`."""
 
 from functools import cache
 from typing import Any
@@ -30,28 +29,12 @@ def _langsmith(project: str):
     return LangChainTracer(project_name=project, client=Client(hide_inputs=mask, hide_outputs=mask))
 
 
-@cache
-def _langfuse():
-    from langfuse import Langfuse
-    from langfuse.langchain import CallbackHandler
-
-    Langfuse(mask=mask)
-    return CallbackHandler()
-
-
 def callbacks(settings: Settings) -> list:
-    backend = settings.tracing.backend
-    if backend == "langsmith":
+    if settings.tracing.backend == "langsmith":
         return [_langsmith(settings.tracing.project)]
-    if backend == "langfuse":
-        return [_langfuse()]
     return []
 
 
 def flush(settings: Settings) -> None:
-    if settings.tracing.backend == "langfuse":
-        from langfuse import get_client
-
-        get_client().flush()
-    elif settings.tracing.backend == "langsmith":
+    if settings.tracing.backend == "langsmith":
         _langsmith(settings.tracing.project).wait_for_futures()

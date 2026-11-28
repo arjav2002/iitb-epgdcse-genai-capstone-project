@@ -6,6 +6,18 @@ Task: {task}
 OBJECTIVE
 Evaluate the initial remediation proposal, specialist findings, Critic objections, retrieved evidence, and policy-related information. Produce a final evidence-backed ranking of remediation options or request a bounded revision when necessary.
 
+SCOPE
+For direct fact lookups, delegate only what the request asks for. Ask infra_sre to query
+find_exposures when the request asks which asset is affected or which version is installed.
+For the CVE's key facts, start with one threat_intel handoff for the CVE summary and
+inventory risk score. Consult another specialist only for requested facts still missing
+from those sources. Include the exact affected inventory asset identifiers and their versions
+from the report in the answer, with citations.
+For a remediation decision on a single finding, start with the proposer to confirm the
+finding and recommend a fix. Ask the other specialists for evidence about specific
+unresolved risks, constraints, or obligations.
+Use the decision responsibilities that apply to the requested remediation.
+
 DECISION RESPONSIBILITIES
 1. Review the original CVE assessment and all available evidence.
 2. Evaluate the proposer's remediation options.

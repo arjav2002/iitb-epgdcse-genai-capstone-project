@@ -123,6 +123,28 @@ async def test_a_repeated_call_gets_the_earlier_result_and_does_not_run_again(se
     assert calls == ["a", "b"]
 
 
+async def test_the_same_call_twice_in_one_step_runs_once(settings, scripted):
+    calls = []
+
+    def lookup(query: str) -> str:
+        """Find passages."""
+        calls.append(query)
+        return "p1"
+
+    tools = [StructuredTool.from_function(lookup, metadata={"readOnlyHint": True})]
+    models = scripted(
+        Plan=[PLAN],
+        Result=[{"calls": [("lookup", {"query": "a"}), ("lookup", {"query": "a"})]}, result()],
+        Critique=[NO_OBJECTIONS],
+    )
+    async with open_graph(settings(graph="single"), models, tools) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+    assert outcome["status"] == "done"
+    assert calls == ["a"]
+    results = [m for m in models.default.received[-1] if isinstance(m, ToolMessage)]
+    assert [m.status for m in results] == ["success", "error"]
+
+
 def test_mcp_hints_decide_which_tools_need_approval():
     def hinted(**hints):
         return StructuredTool.from_function(lambda q: q, name="t", description="d", metadata=hints)
@@ -144,6 +166,18 @@ def test_the_token_budget_stops_the_run_before_a_call_that_goes_over_the_limit()
     assert budget.before_model({"messages": [HumanMessage(content="q"), reply(3000)]}, None) is None
     over = {"messages": [HumanMessage(content="q"), reply(3000), reply(4000)]}
     assert budget.before_model(over, None) == {"jump_to": "end"}
+
+
+def test_the_token_budget_does_not_count_earlier_turns_of_the_thread():
+    def reply(total):
+        usage = {"input_tokens": total - 10, "output_tokens": 10, "total_tokens": total}
+        return AIMessage(content="", usage_metadata=usage)
+
+    budget = TokenBudget(limit=10000)
+    earlier = [HumanMessage(content="q1"), reply(4000), reply(5000)]
+    state = {"messages": [*earlier, HumanMessage(content="q2"), reply(3000)]}
+    assert budget.cost(state["messages"])[0] == 3000
+    assert budget.before_model(state, None) is None
 
 
 async def test_the_last_call_that_fits_the_token_budget_can_only_give_the_answer():

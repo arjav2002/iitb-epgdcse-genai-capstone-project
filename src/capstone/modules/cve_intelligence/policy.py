@@ -42,13 +42,14 @@ async def governance(state: dict, tools: dict[str, BaseTool]) -> Verdict:
         return Verdict(["governance_check_failed"])
     verdict = Verdict()
     cited = bool(state["result"].get("citations"))
-    if not data.get("rules_count"):
+    rules = data.get("rules") or []
+    if not rules:
         verdict.notes.append("governance: no active rules")
-    for rule in data.get("rules") or []:
-        if not rule.get("matched"):
-            continue
-        name = f"governance:{rule.get('name') or rule.get('rule_id')}:{rule.get('outcome')}"
+    for rule in rules:
         outcome = rule.get("outcome")
+        if not outcome or outcome == "pass":  # "pass": the rule did not match
+            continue
+        name = f"governance:{rule.get('name') or rule.get('rule_id')}:{outcome}"
         blocks = outcome == "BLOCK" or (outcome == "NEEDS_EVIDENCE" and not cited)
         (verdict.violations if blocks else verdict.notes).append(name)
     return verdict

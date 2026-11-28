@@ -27,7 +27,7 @@ def fake_tools(rules: list[dict], calls: list, rows=({"cve_id": "CVE-2021-44228"
     def check_policy(cve_id: str, option: str) -> list[dict]:
         """Governance rules for a CVE and an option."""
         calls.append(("check", cve_id, option))
-        return mcp_text({"ok": True, "data": {"rules": rules, "rules_count": len(rules)}})
+        return mcp_text({"ok": True, "data": {"facts": {}, "rules": rules}})
 
     def create_assessment_draft(finding_id: int, decision: str) -> str:
         """Store a draft decision."""
@@ -43,7 +43,9 @@ def fake_tools(rules: list[dict], calls: list, rows=({"cve_id": "CVE-2021-44228"
 
 
 def rule(name, outcome, matched=True):
-    return {"rule_id": 1, "name": name, "effect": outcome, "matched": matched, "outcome": outcome}
+    """One rule as `check_policy` in `MCP/cve_mcp.py` gives it: "pass" if it did not match."""
+    outcome = outcome if matched else "pass"
+    return {"rule_id": 1, "name": name, "effect": outcome, "outcome": outcome}
 
 
 def by_name(tools):

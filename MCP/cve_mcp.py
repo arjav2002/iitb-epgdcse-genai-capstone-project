@@ -24,7 +24,7 @@ DB_PORT = int(os.getenv("DB_PORT", "1465"))
 DB_NAME = os.getenv("DB_NAME", "cve_datastore")
 DB_USER = os.getenv("DB_USER", "readonly")
 DB_PASS = os.getenv("DB_PASS", "readonly")
-MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")  # no auth: set 0.0.0.0 only inside a private network
 MCP_PORT = int(os.getenv("MCP_PORT", "8001"))
 
 mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
@@ -605,6 +605,8 @@ def create_assessment_draft(finding_id: int, decision: Decision, priority: str, 
             ls = parse_jsonish(lens_scores)
             sp = parse_jsonish(specialists)
             md = parse_jsonish(models)
+            # hash the due date as record_assessment reads it back: ISO date or None
+            due = date.fromisoformat(due_date).isoformat() if due_date else None
             cur.execute("INSERT INTO app.deliberation_run (run_id, finding_id, specialists, models, rounds, status, started_at) VALUES (gen_random_uuid(), %s, %s::text[], %s::jsonb, %s, 'decided', now()) RETURNING run_id, finding_id",
                         (int(finding_id), sp if isinstance(sp, list) else [str(sp)], json.dumps(md) if not isinstance(md, str) else md, int(rounds)))
             run = cur.fetchone()
@@ -612,14 +614,14 @@ def create_assessment_draft(finding_id: int, decision: Decision, priority: str, 
             payload = {
                 "run_id": run_id, "finding_id": int(finding_id), "decision": decision,
                 "priority": priority, "risk_score": float(risk_score), "lens_scores": ls,
-                "fix_target": fix_target, "rationale": rationale, "due_date": due_date,
+                "fix_target": fix_target, "rationale": rationale, "due_date": due,
             }
             payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, default=jdefault).encode()).hexdigest()
             cur.execute("""
                 INSERT INTO app.assessment (run_id, finding_id, decision, priority, risk_score, lens_scores, fix_target, rationale, due_date, approval_status)
                 VALUES (%s::uuid, %s, %s, %s, %s, %s::jsonb, %s, %s, %s::date, 'pending')
                 RETURNING assessment_id, run_id, finding_id, decision, priority, approval_status, created_at
-            """, (run_id, int(finding_id), decision, priority, float(risk_score), json.dumps(ls) if not isinstance(ls, str) else ls, fix_target, rationale, due_date if due_date else None))
+            """, (run_id, int(finding_id), decision, priority, float(risk_score), json.dumps(ls) if not isinstance(ls, str) else ls, fix_target, rationale, due))
             assessment = cur.fetchone()
             conn.commit()
             return ok({"assessment": assessment, "run": run, "payload_hash": payload_hash})
@@ -646,7 +648,7 @@ def record_assessment(assessment_id: int, status: str, approved_by: str, payload
             }
             current_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, default=jdefault).encode()).hexdigest()
             if current_hash != payload_hash:
-                return err("APPROVAL_MISMATCH", "Record changed after approval (payload hash mismatch)", {"expected": payload_hash, "current": current_hash})
+                return err("APPROVAL_MISMATCH", "Record changed after approval (payload hash mismatch)")
             cur.execute("""
                 UPDATE app.assessment SET approval_status=%s, approved_by=%s, approved_at=now()
                 WHERE assessment_id=%s AND approval_status='pending'

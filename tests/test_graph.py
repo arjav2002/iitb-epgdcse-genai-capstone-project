@@ -187,6 +187,26 @@ async def test_a_wrong_quote_goes_back_to_the_model_as_an_error(settings, script
     )
 
 
+async def test_no_citation_retry_when_the_retry_would_go_over_the_token_budget(
+    settings, scripted, local_tools
+):
+    wrong_quote = {"passage_id": "p1", "quote": "Words the passage does not have"}
+    models = scripted(
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}, "usage": {"total_tokens": 3000}},
+            {**result(citations=[wrong_quote]), "usage": {"total_tokens": 4000}},
+            result(citations=[CITE]),
+        ],
+    )
+    config = settings(graph="single", features={"critic": False}, budget={"run_tokens": 10000})
+    async with open_graph(config, models, local_tools[0]) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+    # The answer goes on, and the policy blocks its wrong quote: the run does not end empty.
+    assert models.default.seen.count("Result") == 2
+    assert outcome["status"] == "blocked"
+    assert outcome["state"]["violations"] == ["citation_quote_not_in_passage:p1"]
+
+
 async def test_an_answer_in_the_same_step_as_a_tool_call_waits_for_its_result(
     settings, scripted, local_tools
 ):

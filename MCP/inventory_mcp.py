@@ -24,7 +24,7 @@ DB_PORT = int(os.getenv("DB_PORT", "1465"))
 DB_NAME = os.getenv("DB_NAME", "cve_datastore")
 DB_USER = os.getenv("DB_USER", "readonly")
 DB_PASS = os.getenv("DB_PASS", "readonly")
-MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")  # no auth: set 0.0.0.0 only inside a private network
 MCP_PORT = int(os.getenv("MCP_PORT", "8002"))
 
 mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
@@ -581,7 +581,8 @@ def run_readonly_sql(sql: str, offset: int = 0) -> str:
         with get_conn() as conn, conn.cursor() as cur:
             cur.execute("SET TRANSACTION READ ONLY")
             cur.execute("SET LOCAL statement_timeout = '5s'")
-            cur.execute(f"SELECT * FROM ({s}) AS _q LIMIT 21 OFFSET %s", (max(0, int(offset)),))
+            # the query goes into a parameterised statement, so a literal % must be %%
+            cur.execute(f"SELECT * FROM ({s.replace('%', '%%')}) AS _q LIMIT 21 OFFSET %s", (max(0, int(offset)),))
             rows = cur.fetchall()
             return ok({"rows": rows[:20], "next_offset": int(offset) + 20 if len(rows) > 20 else None})
     except Exception as e:

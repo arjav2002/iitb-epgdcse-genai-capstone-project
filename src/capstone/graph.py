@@ -261,6 +261,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
                     output.__name__,
                     budget.output_retries,
                     keys if fix_output and features.policy_gate else None,
+                    budget.run_tokens,
                 ),
                 TokenBudget(budget.run_tokens),
                 *middleware(settings, name, agent_tools_),

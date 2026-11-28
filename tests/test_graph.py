@@ -187,6 +187,23 @@ async def test_a_wrong_quote_goes_back_to_the_model_as_an_error(settings, script
     )
 
 
+async def test_an_answer_in_the_same_step_as_a_tool_call_waits_for_its_result(
+    settings, scripted, local_tools
+):
+    models = scripted(
+        Result=[
+            {"calls": [("lookup", {"query": "topic"}), ("Result", result(answer="Too early."))]},
+            result(citations=[CITE]),
+        ],
+    )
+    config = settings(graph="single", features={"critic": False})
+    async with open_graph(config, models, local_tools[0]) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+    assert outcome["status"] == "done" and outcome["state"]["result"]["answer"] != "Too early."
+    assert models.default.seen.count("Result") == 2
+    assert isinstance(models.default.received[-1][-1], ToolMessage)
+
+
 async def test_replans_when_a_tool_result_contradicts_the_plan(settings, scripted, local_tools):
     contradicted = result(contradiction="The record does not exist.")
     models = scripted(

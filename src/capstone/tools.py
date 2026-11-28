@@ -191,6 +191,15 @@ class OutputRetries(AgentMiddleware):
     def before_model(self, state, runtime):
         return {"jump_to": "end"} if self.spent(state["messages"]) else None
 
+    def early(self, response) -> AIMessage | None:
+        """An answer in the same step as other tool calls cannot use their results. This is
+        the reply without the answer, so the other calls run and the model answers later."""
+        reply = response.result[0]
+        calls = [c for c in reply.tool_calls if c["name"] != self.output]
+        if not isinstance(reply, AIMessage) or not calls or len(calls) == len(reply.tool_calls):
+            return None
+        return reply.model_copy(update={"tool_calls": calls})
+
     @hook_config(can_jump_to=["model", "end"])
     def after_model(self, state, runtime):
         last = state["messages"][-1]
@@ -206,6 +215,9 @@ class OutputRetries(AgentMiddleware):
 
     async def awrap_model_call(self, request, handler):
         response = await handler(request)
+        if response.structured_response is not None and (early := self.early(response)):
+            log.warning("early_answer_dropped", output=self.output)
+            return ModelResponse(result=[early], structured_response=None)
         found = getattr(response.structured_response, "citations", None)
         if self.keys is None or not found:
             return response
@@ -214,7 +226,12 @@ class OutputRetries(AgentMiddleware):
         if not wrong or self.failures(request.messages) + 1 >= self.limit:
             return response
         violations = citations.check([c.model_dump() for c in wrong], evidence)
-        log.warning("citation_retry", output=self.output, violations=violations)
+        log.warning(
+            "citation_retry",
+            output=self.output,
+            violations=violations,
+            quotes=[c.quote for c in wrong],
+        )
         output, reply = response.result[0], response.result[-1]
         listed = "; ".join(f"{c.passage_id}: {c.quote!r}" for c in wrong)
         error = ToolMessage(

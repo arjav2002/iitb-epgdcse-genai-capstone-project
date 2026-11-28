@@ -65,7 +65,11 @@ class Action(Strict):
 class Result(Strict):
     """The final answer to the request, with its citations."""
 
-    answer: Text
+    answer: Annotated[
+        Text,
+        Field(description="The whole answer, with each fact and its value, in sentences."),
+    ]
+    """The citations only support the answer: a fact that is only in a citation is lost."""
     citations: Citations
     contradiction: str = ""
     """Why a tool result shows that the plan is wrong. If it is set, the `plan` node runs again."""

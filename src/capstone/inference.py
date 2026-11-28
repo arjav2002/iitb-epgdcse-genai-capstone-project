@@ -11,8 +11,10 @@ The engine passes its settings. A separate process, for example an MCP server, r
 The embedding and rerank functions need only `httpx` and `langchain-core`. The MCP servers can
 import them without the agent stack. `chat_model` imports the chat provider when it is called."""
 
+import json
 import os
 import time
+from functools import cache
 from typing import Any
 from uuid import UUID
 
@@ -146,9 +148,8 @@ def chat_model(
             model_kwargs=params,
             **common,
         )
-    return init_chat_model(
-        name,
-        model_provider="openai",
+    return text_tool_calls_model()(
+        model=name,
         api_key=key or "not-needed",  # a local server needs no key, but the client wants one
         base_url=provider.base_url,
         timeout=timeout,
@@ -156,6 +157,67 @@ def chat_model(
         extra_body=params or None,  # fields that are not in the OpenAI API, for example top_k
         **common,
     )
+
+
+FORCED = ("required", "any")
+
+
+def text_tool_call(message, tools: list[dict], tool_choice: Any):
+    """`message` with its text as a tool call, when the request forced a tool call and the reply
+    is text: `<tool name>` on the first line (optional when only one tool is bound), then the
+    arguments as a JSON object. Otherwise `message` without a change.
+
+    Some local servers (Ollama) do not enforce `tool_choice`, so a small model can write the call
+    as text. A server that enforces it (`llama-server --jinja`, OpenRouter) never returns this."""
+    forced = tool_choice in FORCED or isinstance(tool_choice, dict)
+    names = [t.get("function", {}).get("name") for t in tools or []]
+    content = message.content if isinstance(message.content, str) else ""
+    if not forced or message.tool_calls or not names or not content.strip():
+        return message
+    head, _, rest = content.strip().partition("\n")
+    name, body = (head.strip(), rest) if head.strip() in names else (None, content)
+    if name is None and len(names) == 1:
+        name = names[0]
+    try:
+        args = json.loads(body.strip())
+    except ValueError:
+        return message
+    if name not in names or not isinstance(args, dict):
+        return message
+    call = {
+        "name": name,
+        "args": args,
+        "id": f"text_{message.id or id(message)}",
+        "type": "tool_call",
+    }
+    log.info("text_tool_call", tool=name)
+    return message.model_copy(update={"content": "", "tool_calls": [call]})
+
+
+@cache
+def text_tool_calls_model():
+    """The local chat model class. It imports `langchain_openai` only when it is called."""
+    from langchain_openai import ChatOpenAI
+
+    class TextToolCalls(ChatOpenAI):
+        """An OpenAI-compatible chat model that reads a tool call written as text (see
+        `text_tool_call`)."""
+
+        def _fix(self, result, kwargs):
+            for generation in result.generations:
+                generation.message = text_tool_call(
+                    generation.message, kwargs.get("tools"), kwargs.get("tool_choice")
+                )
+            return result
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            return self._fix(super()._generate(messages, stop, run_manager, **kwargs), kwargs)
+
+        async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+            result = await super()._agenerate(messages, stop, run_manager, **kwargs)
+            return self._fix(result, kwargs)
+
+    return TextToolCalls
 
 
 def _post(

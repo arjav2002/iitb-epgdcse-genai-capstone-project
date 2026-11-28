@@ -91,6 +91,35 @@ def test_a_quote_of_json_can_leave_out_the_quote_marks():
     assert citations.check(bad, evidence) == ["citation_quote_not_in_passage:score_risk"]
 
 
+def test_a_quote_can_join_whole_fields_of_a_json_reply():
+    reply = {
+        "risk_score": 90.0,
+        "priority": "P1",
+        "factors": {"in_kev": True},
+        "context": {"installed_versions": ["2.14.1"], "fixed_versions": ["2.15.0"]},
+        "title": "Log4j2 JNDI features do not protect against LDAP endpoints",
+        "description": "Log4j2 has a flaw. An attacker who controls log messages can run code.",
+    }
+    evidence = {"p": json.dumps(reply)}
+    good = [
+        "risk_score: 90.0, priority: P1, installed_versions: [2.14.1], fixed_versions: [2.15.0]",
+        "priority: P1; in_kev: true",
+        "Log4j2 JNDI features do not protect against LDAP endpoints. An attacker who controls "
+        "log messages can run code.",
+    ]
+    for quote in good:
+        assert citations.check([{"passage_id": "p", "quote": quote}], evidence) == [], quote
+    bad = [
+        "risk_score: 90.0, priority: P2",
+        "installed_versions: [2.15.0]",
+        "fixed_versions: [2.14.1, 2.15.0]",
+        "priority: P1, risk_score: 10.0",
+        "priority: P1, an attacker can run code remotely",
+    ]
+    for quote in bad:
+        assert citations.check([{"passage_id": "p", "quote": quote}], evidence), quote
+
+
 def test_a_quote_can_be_whole_lines_of_the_passage_in_any_order():
     evidence = {"p1": "status: open\nname: web 01\nfixed: 9.0.31"}
     good = ["fixed: 9.0.31 status: open", "name: web 01 fixed: 9.0.31"]

@@ -168,6 +168,34 @@ def test_a_model_gets_the_request_params_of_its_model_card():
     assert other.temperature == 0 and other.extra_body is None
 
 
+TOOLS = [{"type": "function", "function": {"name": n}} for n in ("Result", "get_cve")]
+
+
+def test_a_forced_tool_call_written_as_text_becomes_the_tool_call(events):
+    text = AIMessage('Result\n{"answer": "P1", "citations": []}', id="m1")
+    fixed = inference.text_tool_call(text, TOOLS, "required")
+    assert fixed.content == "" and fixed.tool_calls[0]["name"] == "Result"
+    assert fixed.tool_calls[0]["args"] == {"answer": "P1", "citations": []}
+    assert [f["tool"] for e, f in events if e == "text_tool_call"] == ["Result"]
+    only = inference.text_tool_call(AIMessage('{"answer": "P1"}'), TOOLS[:1], "any")
+    assert only.tool_calls[0]["name"] == "Result"  # one bound tool: the name is optional
+
+
+def test_text_stays_text_unless_it_is_a_forced_call_of_a_bound_tool():
+    keep = [
+        (AIMessage('Result\n{"answer": "P1"}'), TOOLS, None),  # not forced
+        (AIMessage('Result\n{"answer": "P1"}'), TOOLS, "auto"),
+        (AIMessage('{"answer": "P1"}'), TOOLS, "required"),  # no name and two tools
+        (AIMessage('Other\n{"answer": "P1"}'), TOOLS, "required"),  # not a bound tool
+        (AIMessage("Result\nnot json"), TOOLS, "required"),
+        (AIMessage('Result\n["a list"]'), TOOLS, "required"),
+    ]
+    for message, tools, choice in keep:
+        assert inference.text_tool_call(message, tools, choice) is message
+    real = AIMessage("", tool_calls=[{"name": "get_cve", "args": {}, "id": "c1"}])
+    assert inference.text_tool_call(real, TOOLS, "required") is real
+
+
 def test_an_unknown_provider_fails_validation():
     from pydantic import ValidationError
 

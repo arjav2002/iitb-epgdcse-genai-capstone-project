@@ -12,6 +12,9 @@ Command: `capstone --config <config.json> --log-level INFO eval case.jsonl --rep
 | `openai/gpt-4.1-mini` | `google/gemini-3.1-flash-lite` | 2 passed; run 3 stopped with `PaymentRequiredResponseError` (no credits) | 7.1k |
 | `nvidia/nemotron-3-ultra-550b-a55b:free` | `baidu/ernie-5.5-flash-preview:free` | 3 of 3 passed (6 of 6 over two sets) | 9.1k to 9.3k |
 | `qwen3:8b` (local llama-server) | `google/gemini-3.1-flash-lite` | failed: the budget stopped the run after a citation retry (an earlier run gave no facts in its answer) | 14.5k |
+| `qwen3:8b` (local Ollama, `run_tokens` 24000, later code) | `qwen3:8b` | failed by the judge only: the answer is complete and cited, but it leaves out the SSVC values | 16.5k |
+| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | `baidu/ernie-5.5-flash-preview:free` | failed: with `run_tokens` 14000, the final-call gate came after `get_cve` only, and it answered "Not answerable" | 9.3k to 9.6k |
+| `liquid/lfm-3-1.7b:free` | `baidu/ernie-5.5-flash-preview:free` | failed: run 1 called 10 tools and stopped; run 2 answered `{}` | 7.7k to 8.9k |
 
 
 All passing runs took the ideal path: `load_skill(cve_intel)`, then `get_cve(summary)` and
@@ -24,3 +27,15 @@ Known gap: the gpt-4.1-mini answers say "1 affected asset" and do not name
 
 qwen3:8b joins several fields into one quote, and it loads skills that it does not need. This
 uses the budget that the citation retry needs.
+
+
+Small models, after two fixes (the `qwen3-8b-ollama` folder):
+
+- A quote can now join whole fields of one JSON reply (`risk_score: 90.0, priority: P1`). Each
+  part must be a whole field, or 20 or more characters of one text value.
+- Ollama does not enforce `tool_choice`, so qwen wrote `Result` and its JSON as text. The local
+  chat model now reads that text as the tool call, but only when the request forced a tool call.
+
+With these fixes, qwen3:8b recalled every fact except SSVC, and it named `records-service`. The
+nemotron-nano and lfm runs came before these fixes, and their reasoning tokens used the 14000
+budget after two calls. The free daily quota (50 requests) stopped more runs.

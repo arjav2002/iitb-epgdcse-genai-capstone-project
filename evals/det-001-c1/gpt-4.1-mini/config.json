@@ -1,0 +1,125 @@
+{
+  "version": "cve-18",
+  "graph": "single",
+  "team": "capstone.modules.cve_intelligence.team:TEAM",
+  "database": "postgresql://capstone@localhost:1465/capstone",
+  "models": {
+    "default": "openai/gpt-4.1-mini",
+    "judge": "google/gemini-3.1-flash-lite",
+    "judge_retries": 4,
+    "guard": "",
+    "max_tokens": 4000,
+    "timeout": 90
+  },
+  "inference": {
+    "provider": "openrouter",
+    "providers": {
+      "openrouter": {
+        "kind": "openrouter",
+        "base_url": "https://openrouter.ai/api/v1",
+        "api_key_env": "OPENROUTER_API_KEY"
+      },
+      "ollama": {
+        "kind": "openai",
+        "base_url": "http://127.0.0.1:11434/v1"
+      }
+    },
+    "models": {
+      "qwen3:8b": "ollama"
+    },
+    "params": {
+      "qwen3:8b": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0,
+        "parallel_tool_calls": true,
+        "presence_penalty": 1.5
+      }
+    }
+  },
+  "budget": {
+    "model_calls": 10,
+    "tool_calls": 6,
+    "revision_rounds": 2,
+    "replans": 1,
+    "run_tokens": 14000
+  },
+  "features": {
+    "critic": true,
+    "guardrails": true,
+    "session_memory": true,
+    "session_upkeep": true,
+    "episodic_memory": true,
+    "procedural_memory": true,
+    "reflexion": true,
+    "policy_gate": true
+  },
+  "guardrails": {
+    "mask": [
+      "email",
+      "credit_card"
+    ],
+    "scope": "questions about CVEs and other vulnerabilities, the affected assets, and their triage and remediation"
+  },
+  "memory": {
+    "history_tokens": 8000,
+    "trim_tool_tokens": 30000,
+    "summarize": false,
+    "seed_facts": 20,
+    "facts_in_prompt": 10,
+    "examples": 3,
+    "similar": 5,
+    "max_episodes": 200,
+    "optimizer": "prompt_memory",
+    "playbook": "",
+    "index": {
+      "embedding": "openai/text-embedding-3-small",
+      "dims": 1536,
+      "fields": [
+        "content"
+      ]
+    }
+  },
+  "evidence": {
+    "id_keys": [
+      "passage_id",
+      "id"
+    ],
+    "text_keys": [
+      "text",
+      "content"
+    ]
+  },
+  "tracing": {
+    "backend": "none",
+    "project": "capstone"
+  },
+  "servers": {
+    "cve": {
+      "url": "http://127.0.0.1:8001/mcp",
+      "transport": "streamable_http"
+    },
+    "inventory": {
+      "url": "http://127.0.0.1:8002/mcp",
+      "transport": "streamable_http"
+    },
+    "websearch": {
+      "url": "http://127.0.0.1:8003/mcp",
+      "transport": "streamable_http"
+    },
+    "rag": {
+      "url": "http://127.0.0.1:8004/mcp",
+      "transport": "streamable_http"
+    }
+  },
+  "policies": [
+    "capstone.modules.cve_intelligence.policy:governance"
+  ],
+  "action_tools": [
+    "create_assessment_draft",
+    "record_assessment"
+  ],
+  "approval_argument": ""
+}
+

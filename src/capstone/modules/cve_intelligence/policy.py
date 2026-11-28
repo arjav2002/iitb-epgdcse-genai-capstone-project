@@ -16,8 +16,33 @@ from langchain_core.tools import BaseTool
 
 from capstone.policies import Verdict, payload
 
-GATED = {"create_assessment_draft"}
-"""The action tools that write a remediation decision for a finding."""
+GATED = {"create_assessment_draft", "record_assessment"}
+"""The action tools that write or approve a remediation decision for a finding. For
+`record_assessment`, the gate checks the decision of the stored draft that it approves."""
+
+
+async def sql_row(tools: dict[str, BaseTool], sql: str) -> dict:
+    return payload(await tools["run_readonly_sql"].ainvoke({"sql": sql}))["data"]["rows"][0]
+
+
+async def decision(
+    tools: dict[str, BaseTool], tool: str, arguments: dict
+) -> tuple[str, str] | None:
+    """The CVE and the decision that the action writes, or None if it writes no decision."""
+    if tool == "record_assessment":
+        if arguments.get("status") != "approved":
+            return None
+        draft = await sql_row(
+            tools,
+            "SELECT e.cve_id, a.decision FROM app.assessment a JOIN app.exposure_finding e"
+            f" USING (finding_id) WHERE a.assessment_id = {int(arguments['assessment_id'])}",
+        )
+        return draft["cve_id"], draft["decision"]
+    finding_id = int(arguments["finding_id"])
+    found = await sql_row(
+        tools, f"SELECT cve_id FROM app.exposure_finding WHERE finding_id = {finding_id}"
+    )
+    return found["cve_id"], arguments["decision"]
 
 
 async def governance(state: dict, tools: dict[str, BaseTool]) -> Verdict:
@@ -26,14 +51,10 @@ async def governance(state: dict, tools: dict[str, BaseTool]) -> Verdict:
         return Verdict()
     arguments = action.get("arguments") or {}
     try:
-        finding_id = int(arguments["finding_id"])
-        found = payload(
-            await tools["run_readonly_sql"].ainvoke(
-                {"sql": f"SELECT cve_id FROM app.exposure_finding WHERE finding_id = {finding_id}"}
-            )
-        )
-        cve_id = found["data"]["rows"][0]["cve_id"]
-        check = {"cve_id": cve_id, "option": arguments["decision"]}
+        decided = await decision(tools, action["tool"], arguments)
+        if decided is None:
+            return Verdict()
+        check = {"cve_id": decided[0], "option": decided[1]}
         result = payload(await tools["check_policy"].ainvoke(check))
         if not result.get("ok"):
             return Verdict(["governance_check_failed"])

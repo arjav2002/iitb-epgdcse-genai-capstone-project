@@ -21,6 +21,7 @@ import re
 import sys
 import threading
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, date, timedelta
@@ -210,9 +211,22 @@ RETURNING chunk_id, source_type || ':' || source_id || ':' || chunk_index AS pas
 """
 
 
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect must stay on the host that the allow-list check passed."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        if new.scheme not in ("http", "https") or (new.hostname or "").lower() != (old.hostname or "").lower():
+            raise urllib.error.HTTPError(newurl, code, "redirect to another host is not allowed", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameHostRedirect)
+
+
 def _http_get(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+    with _OPENER.open(req, timeout=HTTP_TIMEOUT) as r:
         raw = r.read(HTTP_MAX_BYTES).decode("utf-8", "replace")
     raw = re.sub(r"(?is)<(script|style|head|nav|footer)[^>]*>.*?</\1>", " ", raw)
     text = re.sub(r"(?s)<[^>]+>", " ", raw)

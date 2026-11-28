@@ -561,13 +561,42 @@ def set_finding_status(finding_id: int, status: str, reason: str, approved_by: s
 
 # --- utility read tools ---
 
+def _balanced(s: str) -> bool:
+    """True when no `)` outside a string closes more than the query opened, and there is no
+    comment, so the query cannot close the wrapper subquery and add its own clauses."""
+    depth, quote = 0, None
+    for i, ch in enumerate(s):
+        if quote:
+            quote = None if ch == quote else quote
+        elif s[i:i + 2] in ("--", "/*"):
+            return False  # a comment could hide the end of the wrapper
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0 and quote is None
+
+
+SQL_FORBIDDEN = re.compile(
+    r"(?is)\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|vacuum|analyze|comment|call|do"
+    r"|dblink\w*|pg_advisory\w*|pg_try_advisory\w*|pg_terminate_backend|pg_cancel_backend|pg_sleep\w*"
+    r"|pg_read\w*|pg_ls_\w*|lo_\w+|set_config|pg_reload_conf)\b"
+)
+
+
 @mcp.tool(annotations=READ, description="LAST RESORT: run one read-only SELECT the other tools cannot answer; 20 rows per call (offset for more).  Notes: Read-only DB role + READ ONLY transaction + timeout + row cap + audit log of every call.  [inventory-mcp | read]")
 def run_readonly_sql(sql: str, offset: int = 0) -> str:
     s = (sql or "").strip().strip(';')
     if not re.match(r"(?is)^(select|with)\b", s):
         return err("INVALID_INPUT", "Only SELECT/WITH queries are allowed")
-    if re.search(r"(?is)\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|vacuum|analyze|comment|call|do)\b", s):
+    if SQL_FORBIDDEN.search(s):
         return err("INVALID_INPUT", "Query contains forbidden keywords")
+    if not _balanced(s):
+        return err("INVALID_INPUT", "Query has unbalanced parentheses or quotes")
     # audit log best-effort, on its own autocommit connection (the query runs in a
     # read-only transaction, so the INSERT cannot share it)
     try:
@@ -586,7 +615,7 @@ def run_readonly_sql(sql: str, offset: int = 0) -> str:
             rows = cur.fetchall()
             return ok({"rows": rows[:20], "next_offset": int(offset) + 20 if len(rows) > 20 else None})
     except Exception as e:
-        return err("INTERNAL", str(e), traceback.format_exc())
+        return err("QUERY_FAILED", str(e).splitlines()[0] if str(e) else type(e).__name__)
 
 
 @mcp.tool(annotations=READ, description="Tables and views (with schema and table: its columns, types and descriptions), so the LLM can write correct SQL; 8 columns or 15 tables per call (offset for more).  [inventory-mcp | read]")

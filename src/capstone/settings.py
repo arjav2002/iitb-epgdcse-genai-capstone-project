@@ -197,6 +197,9 @@ class Settings(Strict):
     approval_argument: str = ""
     """If set, the `act` node sends the approved payload hash in this tool argument, so the
     write server can check it again."""
+    reviewer_argument: str = ""
+    """If set, the `act` node sends the reviewer of the approval in this argument of an action
+    tool that has it, in place of what the model wrote. An approval with no reviewer is blocked."""
 
 
 def load_settings(path: Path | str = "configs/base.json") -> Settings:

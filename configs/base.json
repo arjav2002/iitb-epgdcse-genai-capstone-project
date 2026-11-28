@@ -81,5 +81,6 @@
   "servers": {},
   "policies": [],
   "action_tools": [],
-  "approval_argument": ""
+  "approval_argument": "",
+  "reviewer_argument": ""
 }

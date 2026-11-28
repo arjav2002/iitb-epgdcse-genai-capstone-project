@@ -34,12 +34,16 @@ mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/
 READ = ToolAnnotations(readOnlyHint=True)
 
 
-def get_conn():
+def get_conn(write: bool = False):
+    """A read-only session, unless `write`: only the write tools ask for writes. So a read
+    tool cannot write, even if the database role has write grants."""
     return psycopg.connect(
         host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASS,
-        row_factory=dict_row,
+        row_factory=dict_row, options="" if write else READ_ONLY,
     )
 
+
+READ_ONLY = "-c default_transaction_read_only=on"
 
 def jdefault(o):
     if isinstance(o, (datetime, date)):
@@ -540,7 +544,7 @@ def set_finding_status(finding_id: int, status: str, reason: str, approved_by: s
     if status not in allowed:
         return err("INVALID_INPUT", f"status must be one of {sorted(allowed)}")
     try:
-        with get_conn() as conn, conn.cursor() as cur:
+        with get_conn(write=True) as conn, conn.cursor() as cur:
             f = fetch_one(cur, "SELECT finding_id, status FROM app.exposure_finding WHERE finding_id=%s", (int(finding_id),))
             if not f:
                 return err("NOT_FOUND", f"Finding not found: {finding_id}")
@@ -600,7 +604,7 @@ def run_readonly_sql(sql: str, offset: int = 0) -> str:
     # audit log best-effort, on its own autocommit connection (the query runs in a
     # read-only transaction, so the INSERT cannot share it)
     try:
-        with get_conn() as audit_conn:
+        with get_conn(write=True) as audit_conn:
             audit_conn.autocommit = True
             with audit_conn.cursor() as audit_cur:
                 audit_cur.execute("INSERT INTO ingest.load_run(source,file_or_url,status,started_at,finished_at) VALUES ('run_readonly_sql', left(%s,2000), 'success', now(), now())", (s,))

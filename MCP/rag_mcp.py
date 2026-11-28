@@ -84,8 +84,10 @@ def log(message: str) -> None:
     print(f"[rag-mcp] {message}", file=sys.stderr, flush=True)
 
 
-def get_conn():
-    return psycopg.connect(RAG_DSN, row_factory=dict_row)
+def get_conn(write: bool = False):
+    """A read-only session, unless `write`: only `fetch_reference` asks for writes."""
+    options = "" if write else "-c default_transaction_read_only=on"
+    return psycopg.connect(RAG_DSN, row_factory=dict_row, options=options)
 
 
 def jdefault(o):
@@ -308,7 +310,7 @@ def get_passage(passage_id: str, offset: int = 0) -> str:
 def fetch_reference(cve_id: str, url: str) -> str:
     cve_id = normalize_cve(cve_id)
     try:
-        with get_conn() as conn, conn.cursor() as cur:
+        with get_conn(write=True) as conn, conn.cursor() as cur:
             chk = fetch_all(cur, SQL_FETCH_REFERENCE_CHECK, {"cve_id": cve_id, "url": url})
             if not chk or not (chk[0].get("is_cve_link") or chk[0].get("allowed_by")):
                 return err("URL_NOT_ALLOWED", "URL is not one of the CVE's own links and its domain is on no allow-list", {"url": url, "cve_id": cve_id})

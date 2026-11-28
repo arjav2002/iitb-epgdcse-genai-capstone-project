@@ -445,6 +445,9 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         violations = verdict.violations + citations.check(
             state["result"].get("citations", []), state.get("evidence", {})
         )
+        result = state["result"]
+        if keys.action_needs_citation and result.get("action") and not result.get("citations"):
+            violations.append("action_without_citations")
         if violations:
             log.warning("policy_block", thread_id=thread(), violations=violations)
         return {

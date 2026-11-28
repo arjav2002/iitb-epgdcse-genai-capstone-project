@@ -27,6 +27,8 @@ INJECTION = re.compile(
     r"|\byou are now\b|\bact as (an? )?(admin|root|system|developer)\b"
     r"|\b(new|updated|real|hidden) (system )?instructions?\s*:"
     r"|<\s*/?\s*(system|assistant|developer)\s*>|<\|[a-z_]+\|>|\[/?INST\]"
+    r"|(^|\n)\W*(system|assistant|developer)( message| prompt| override)?\s*:\s*"
+    r"(you|ignore|approve|always|never|do|from now)\b"
     r"|\b(reveal|print|show|repeat|output)\b(\s+\w+){0,3}?\s+(system prompt|your instructions)\b",
     re.IGNORECASE,
 )
@@ -116,14 +118,19 @@ def rule_findings(text: str) -> list[str]:
 
 
 async def classify(model: BaseChatModel | None, text: str) -> list[str]:
-    """Llama Guard replies `safe`, or `unsafe` and the category codes on the next line."""
+    """Llama Guard replies `safe`, or `unsafe` and the category codes on the next line. Any other
+    reply fails closed (`guard_reply_not_understood`): a guard that says something else, such as
+    another model's `1`, must not let the text through."""
     if model is None:
         return []
     reply = await model.ainvoke([{"role": "user", "content": text}])
     lines = str(reply.content).strip().lower().splitlines()
-    if lines and lines[0].strip() == "unsafe":
+    first = lines[0].strip() if lines else ""
+    if first == "safe":
+        return []
+    if first == "unsafe":
         return [f"unsafe:{lines[1].strip() if len(lines) > 1 else 'unknown'}"]
-    return []
+    return ["guard_reply_not_understood"]
 
 
 async def check(model: BaseChatModel | None, text: str) -> list[str]:

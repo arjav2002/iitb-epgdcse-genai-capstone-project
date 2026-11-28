@@ -7,7 +7,8 @@ so the model cannot skip it. It checks the action that would be written, not the
 - `BLOCK` blocks the run. `NEEDS_EVIDENCE` blocks the run if the answer cites no evidence.
 - `NEEDS_APPROVAL` and other matched effects are notes for the reviewer. Every action goes to
   human review already.
-- If the check cannot run, the run is blocked (fail closed): `governance_check_failed`.
+- If the check cannot run, the run is blocked (fail closed): `governance_check_failed`. With no
+  active rules, the run is blocked too: `governance_no_active_rules`.
 
 The rules are in `MCP/governance_rules.json`; `MCP/seed_governance_rules.py` loads them.
 Config: `"policies": ["capstone.modules.cve_intelligence.policy:governance"]`."""
@@ -65,7 +66,7 @@ async def governance(state: dict, tools: dict[str, BaseTool]) -> Verdict:
     cited = bool(state["result"].get("citations"))
     rules = data.get("rules") or []
     if not rules:
-        verdict.notes.append("governance: no active rules")
+        return Verdict(["governance_no_active_rules"])  # fail closed: no rules, no write
     for rule in rules:
         outcome = rule.get("outcome")
         if not outcome or outcome == "pass":  # "pass": the rule did not match

@@ -37,12 +37,16 @@ READ = ToolAnnotations(readOnlyHint=True)
 Decision = Literal["patch", "mitigate", "defer", "accept_risk"]
 
 
-def get_conn():
+def get_conn(write: bool = False):
+    """A read-only session, unless `write`: only the write tools ask for writes. So a read
+    tool cannot write, even if the database role has write grants."""
     return psycopg.connect(
         host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASS,
-        row_factory=dict_row,
+        row_factory=dict_row, options="" if write else READ_ONLY,
     )
 
+
+READ_ONLY = "-c default_transaction_read_only=on"
 
 def jdefault(o):
     if isinstance(o, (datetime, date)):
@@ -510,7 +514,10 @@ def check_policy(cve_id: str, option: Decision) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             rules = fetch_all(cur, "SELECT rule_id, name, condition, effect FROM app.governance_rule WHERE active=true")
-            enriched = fetch_one(cur, "SELECT in_kev, epss, base_score, severity, ssvc_exploitation FROM vuln.v_cve_enriched WHERE cve_id=%s", (cve_id,)) or {}
+            enriched = fetch_one(cur, "SELECT in_kev, epss, base_score, severity, ssvc_exploitation FROM vuln.v_cve_enriched WHERE cve_id=%s", (cve_id,))
+            if not enriched:
+                # fail closed: with no facts, no rule can match, and every option would pass
+                return err("NOT_FOUND", f"No facts for {cve_id}: the rules cannot be checked")
             exposure = fetch_all(cur, "SELECT internet_facing, business_criticality, environment, compliance_scope FROM app.v_exposure_priority WHERE cve_id=%s", (cve_id,))
             facts = {
                 **enriched,
@@ -523,6 +530,10 @@ def check_policy(cve_id: str, option: Decision) -> str:
             evaluations = []
             for r in rules:
                 cond = r.get("condition") or {}
+                unknown = sorted(k for k in (cond if isinstance(cond, dict) else {}) if k not in known)
+                if unknown or not isinstance(cond, dict):
+                    # fail closed: a rule on a fact that does not exist would never match
+                    return err("INVALID_RULE", f"Rule {r.get('rule_id')} uses unknown facts", {"unknown": unknown})
                 # generic condition evaluation: all key/value pairs in condition must match facts (subset match)
                 matched = True
                 for k, v in (cond.items() if isinstance(cond, dict) else []):
@@ -590,7 +601,7 @@ def eol_status(product: str, version: str) -> str:
 def create_assessment_draft(finding_id: int, decision: Decision, priority: str, risk_score: float, lens_scores: str,
                             fix_target: str, rationale: str, due_date: str, specialists: str, models: str, rounds: int) -> str:
     try:
-        with get_conn() as conn, conn.cursor() as cur:
+        with get_conn(write=True) as conn, conn.cursor() as cur:
             f = fetch_one(cur, "SELECT finding_id FROM app.exposure_finding WHERE finding_id=%s", (int(finding_id),))
             if not f:
                 return err("NOT_FOUND", f"Finding not found: {finding_id}")
@@ -634,7 +645,7 @@ def record_assessment(assessment_id: int, status: str, approved_by: str, payload
     try:
         if status not in ("approved", "rejected"):
             return err("INVALID_INPUT", "status must be 'approved' or 'rejected'")
-        with get_conn() as conn, conn.cursor() as cur:
+        with get_conn(write=True) as conn, conn.cursor() as cur:
             row = fetch_one(cur, "SELECT assessment_id, run_id, finding_id, decision, priority, risk_score, lens_scores, fix_target, rationale, due_date, approval_status FROM app.assessment WHERE assessment_id=%s", (int(assessment_id),))
             if not row:
                 return err("NOT_FOUND", f"Assessment not found: {assessment_id}")

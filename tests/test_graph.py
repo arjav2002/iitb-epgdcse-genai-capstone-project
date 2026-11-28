@@ -327,7 +327,13 @@ async def awaiting_review(graph, models_thread="t1"):
 
 
 def action_models(scripted):
-    return scripted(Plan=[PLAN], Result=[result(action=ACTION)])
+    return scripted(
+        Plan=[PLAN],
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}},
+            result(citations=[CITE], action=ACTION),
+        ],
+    )
 
 
 async def test_approval_runs_the_exact_payload_once(settings, scripted, local_tools):
@@ -401,7 +407,14 @@ async def test_a_later_run_on_the_thread_sees_the_approved_write(
     settings, scripted, local_tools, history_tokens
 ):
     tools, _ = local_tools
-    models = scripted(Plan=[PLAN, PLAN], Result=[result(action=ACTION), result()])
+    models = scripted(
+        Plan=[PLAN, PLAN],
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}},
+            result(citations=[CITE], action=ACTION),
+            result(),
+        ],
+    )
     config = settings(
         graph="single", features={"critic": False}, memory={"history_tokens": history_tokens}
     )
@@ -416,9 +429,9 @@ async def test_a_later_run_on_the_thread_sees_the_approved_write(
     replies = tool_replies(second["state"]["messages"], "record")
     assert len(replies) == 1 and "Decision one" in replies[0].content
     answers = [m for s, m in zip(models.default.seen, models.default.received) if s == "Result"]
-    seen_by_second_answer = tool_replies(answers[1], "record")
+    seen_by_second_answer = tool_replies(answers[-1], "record")
     assert len(seen_by_second_answer) == (1 if history_tokens else 0)
-    asked = [m.content for m in answers[1] if m.type == "human"]
+    asked = [m.content for m in answers[-1] if m.type == "human"]
     assert asked.count("Now confirm the saved decision.") == 1
 
 
@@ -474,7 +487,7 @@ async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local
         Plan=[PLAN],
         Result=[
             {"call": "lookup", "args": {"query": "sk-abcdefghijklmnopqrstuv"}},
-            result(action=ACTION),
+            result(citations=[{"passage_id": "p1", "quote": "About"}], action=ACTION),
         ],
         Critique=[NO_OBJECTIONS],
     )
@@ -670,7 +683,12 @@ async def test_closing_a_session_asks_for_approval_and_writes_only_what_is_appro
         Result=[result(), result(action=ACTION), result()],
         Episode=[EPISODE, EPISODE],
     )
-    config = settings(features={**REFLECT_ON, "episodic_memory": True})  # C2: many prompts
+    config = (
+        settings(  # C2: many prompts. The test is about memory, not the evidence of the action.
+            features={**REFLECT_ON, "episodic_memory": True},
+            evidence={"action_needs_citation": False},
+        )
+    )
     async with open_graph(config, models, tools) as graph:
         general_id = await general(graph.store)
         first = await runtime.run(graph, "t1", runtime.request("Question"))
@@ -907,7 +925,10 @@ async def test_transcript_shows_a_run_from_its_checkpoints(settings, scripted, l
     config = settings(graph="single", features={"critic": False})
     models = scripted(
         Plan=[PLAN],
-        Result=[{"call": "lookup", "args": {"query": "topic"}}, result(action=ACTION)],
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}},
+            result(citations=[CITE], action=ACTION),
+        ],
     )
     async with open_graph(config, models, tools) as graph:
         await awaiting_review(graph)

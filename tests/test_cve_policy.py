@@ -1,7 +1,8 @@
+import dataclasses
 import json
 
 import pytest
-from conftest import PLAN, result
+from conftest import PLAN, TEAM, result
 from langchain_core.tools import StructuredTool
 from langgraph.types import Command
 
@@ -11,6 +12,17 @@ from capstone.runtime import open_graph
 
 RULE = "capstone.modules.cve_intelligence.policy:governance"
 DRAFT = {"tool": "create_assessment_draft", "arguments": {"finding_id": 7, "decision": "patch"}}
+READ = {"call": "run_readonly_sql", "args": {"sql": "SELECT cve_id FROM app.exposure_finding"}}
+CITE = {"passage_id": "run_readonly_sql", "quote": "CVE-2021-44228"}
+"""The agent reads the finding, and cites the reply: an action needs evidence."""
+READER = dataclasses.replace(
+    TEAM,
+    agents={
+        **TEAM.agents,
+        "researcher": dataclasses.replace(TEAM.agents["researcher"], tools=("run_readonly_sql",)),
+    },
+)
+"""The test team, whose researcher can read the finding."""
 
 
 def mcp_text(value) -> list[dict]:
@@ -93,9 +105,10 @@ async def test_needs_evidence_blocks_only_an_answer_without_citations(citations,
     assert (verdict.violations, verdict.notes) == ((name, []) if blocked else ([], name))
 
 
-async def test_no_rules_is_a_note_not_a_block():
+async def test_no_active_rules_blocks_the_action():
+    """No rules means that the governance data is missing or off. That fails closed."""
     verdict = await governance({"result": {"action": DRAFT}}, by_name(fake_tools([], [])))
-    assert verdict.violations == [] and verdict.notes == ["governance: no active rules"]
+    assert verdict.violations == ["governance_no_active_rules"]
 
 
 async def test_approving_a_stored_draft_checks_the_draft_decision():
@@ -117,10 +130,11 @@ def draft_graph(settings, scripted, tools):
         graph="single",
         features={"critic": False},
         policies=[RULE],
+        team="test_cve_policy:READER",
         action_tools=["create_assessment_draft"],
         approval_argument="",
     )
-    models = scripted(Plan=[PLAN], Result=[result(action=DRAFT)])
+    models = scripted(Plan=[PLAN], Result=[READ, result(citations=[CITE], action=DRAFT)])
     return open_graph(config, models, tools)
 
 
@@ -158,16 +172,18 @@ async def test_the_write_gets_the_reviewer_of_the_approval_not_the_model_name(se
         return json.dumps({"ok": True})
 
     write = StructuredTool.from_function(create_assessment_draft, metadata={"readOnlyHint": False})
-    tools = [*fake_tools([], [])[:2], write]
+    tools = [*fake_tools([rule("pci", "NEEDS_APPROVAL")], [])[:2], write]
     action = {**DRAFT, "arguments": {**DRAFT["arguments"], "approved_by": "ciso"}}
     config = settings(
         graph="single",
         features={"critic": False},
         policies=[RULE],
+        team="test_cve_policy:READER",
         action_tools=["create_assessment_draft"],
         reviewer_argument="approved_by",
     )
-    models = scripted(Plan=[PLAN, PLAN], Result=[result(action=action), result(action=action)])
+    answer = result(citations=[CITE], action=action)
+    models = scripted(Plan=[PLAN, PLAN], Result=[READ, answer, READ, answer])
     async with open_graph(config, models, tools) as graph:
         for thread, reviewer in (("t1", None), ("t2", "alice")):
             outcome = await runtime.run(graph, thread, runtime.request("Decide."))

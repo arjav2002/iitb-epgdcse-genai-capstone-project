@@ -5,6 +5,7 @@ Outside text is data. The rules flag instruction-like text, remove secrets, and 
 identifiers; they do not claim to stop every prompt injection."""
 
 import re
+from importlib.resources import files
 
 from langchain.agents.middleware.pii import (
     detect_credit_card,
@@ -14,8 +15,10 @@ from langchain.agents.middleware.pii import (
     detect_url,
 )
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+SAFEGUARD_MODEL = "openai/gpt-oss-safeguard-20b"
 MAX_REQUEST_CHARS = 20000
 INJECTION = re.compile(
     r"ignore (all |any )?(previous|prior|above) (instructions|rules)"
@@ -83,9 +86,19 @@ def rule_findings(text: str) -> list[str]:
 
 
 async def classify(model: BaseChatModel | None, text: str) -> list[str]:
-    """Llama Guard replies `safe`, or `unsafe` and the category codes on the next line."""
+    """Read the configured moderation model's verdict."""
     if model is None:
         return []
+    if getattr(model, "model_name", None) == SAFEGUARD_MODEL:
+        policy = files("capstone").joinpath("prompts", "safeguard_policy.md").read_text("utf-8")
+        reply = await model.ainvoke([SystemMessage(policy), HumanMessage(scrub(text))])
+        label = reply.text.strip()
+        if label == "0":
+            return []
+        if label == "1":
+            return ["unsafe:policy_violation"]
+        return ["guard_unavailable:invalid_response"]
+
     reply = await model.ainvoke([{"role": "user", "content": text}])
     lines = str(reply.content).strip().lower().splitlines()
     if lines and lines[0].strip() == "unsafe":

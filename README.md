@@ -256,13 +256,13 @@ Where each area of the guide's minimum bar is:
 | Retrieval | The `rag` MCP server ([`MCP/`](MCP/)), and the passage IDs in [Citations](#citations) |
 | Tools and MCP | The four MCP servers in [`MCP/`](MCP/), and the tool hints in [Change the settings](#change-the-settings) |
 | Orchestration | [Graph](#graph) and the Postgres checkpointer |
-| Memory | [Memory](#memory) |
+| Memory | [Memory](#memory) and [docs/MEMORY_POLICY.md](docs/MEMORY_POLICY.md) |
 | Planning | The `plan` node and the replan in [Graph](#graph) |
 | Multi-agent | [Change the agents](#change-the-agents), and C1 against C2 in E1 |
 | Improvement | [Reflexion](#reflexion), and E3 |
 | Evaluation and monitoring | [Run the experiments](#run-the-experiments), [cases/README.md](cases/README.md), and [Logs](#logs) |
 | Human control and hooks | The `review` and `act` nodes in [Graph](#graph), and [Policy](#policy) |
-| Security | The guardrails in [Graph](#graph), [Citations](#citations), [`tests/test_redteam.py`](tests/test_redteam.py), and E2 |
+| Security | The guardrails in [Graph](#graph), [Citations](#citations), [`tests/test_redteam.py`](tests/test_redteam.py), E2, and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) |
 | Deployment | [Deployment](#deployment) |
 
 
@@ -273,12 +273,12 @@ The guide asks for these items:
 | Item | Where |
 |---|---|
 | README with a one-command start | This file, [Run](#3-run) |
-| Architecture diagram and a numbered walkthrough of one request | Not written yet |
-| Threat model (1 page) | Not written yet |
-| Memory policy (1 page) | Not written yet. The facts are in [Memory](#memory) |
+| Architecture diagram and a numbered walkthrough of one request | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Threat model (1 page) | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) |
+| Memory policy (1 page) | [docs/MEMORY_POLICY.md](docs/MEMORY_POLICY.md) |
 | Evaluation report (4 to 6 pages) | [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md) |
-| Experiment log, with the configs and the traces | Not written yet. The raw data is in [`runs/`](runs/), `artifacts/configs/`, and `artifacts/transcripts/` |
-| Contribution log | Not written yet |
+| Experiment log, with the configs and the traces | [docs/EXPERIMENT_LOG.md](docs/EXPERIMENT_LOG.md). The raw data is in [`runs/`](runs/), `artifacts/configs/`, and `artifacts/transcripts/` |
+| Contribution log | [docs/CONTRIBUTIONS.md](docs/CONTRIBUTIONS.md). Each person checks their row |
 | Slides and a backup demo recording | Not made yet |
 
 

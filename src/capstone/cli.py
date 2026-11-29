@@ -1,9 +1,10 @@
-"""Command line: run, review, resume, close, evaluate, memory, prompts, forget, case, and the
-graph."""
+"""Command line: run, review, resume, close, evaluate, compare, memory, prompts, forget, case,
+and the graph."""
 
 import argparse
 import asyncio
 import difflib
+import glob
 import json
 import sys
 from pathlib import Path
@@ -122,10 +123,16 @@ async def evaluate(args) -> int:
         )
     report = {"config": settings.version, **report}
     if args.reflect:
+        costs = evaluation.CostRecorder()
         model = chat_model(settings, settings.models.default)
+        model = model.model_copy(update={"callbacks": [*(model.callbacks or []), costs]})
         report["proposed_prompts"] = await evaluation.reflect(
             settings, model, report["runs"][-1]["rows"], cases
         )
+        report["reflect_cost"] = {
+            "cost": round(costs.cost, 6),
+            "unpriced_calls": costs.unpriced_calls,
+        }
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(json.dumps(report, indent=2, default=str), "utf-8")
@@ -134,6 +141,7 @@ async def evaluate(args) -> int:
             "config": report["config"],
             "summaries": [r["summary"] for r in report["runs"]],
             "pass_rate_spread": report["pass_rate_spread"],
+            **({"reflect_cost": report["reflect_cost"]} if "reflect_cost" in report else {}),
         }
     )
     if args.min_pass_rate is not None and not evaluation.gate(report, args.min_pass_rate):
@@ -250,6 +258,20 @@ async def case_command(args) -> int:
     return 0
 
 
+async def compare(args) -> int:
+    # PowerShell and cmd do not expand `*`, so expand each pattern here.
+    paths = [Path(p) for given in args.reports for p in sorted(glob.glob(given)) or [given]]
+    stems = [p.stem for p in paths]
+    reports = {
+        (p.stem if stems.count(p.stem) == 1 else f"{p.parent.name}/{p.stem}"): json.loads(
+            p.read_text("utf-8")
+        )
+        for p in paths
+    }
+    print(evaluation.compare(reports))
+    return 0
+
+
 async def forget(args) -> int:
     async with open_graph(settings_of(args), tools=[]) as graph:
         show(await runtime.forget_thread(graph, args.thread))
@@ -306,6 +328,10 @@ def parser() -> argparse.ArgumentParser:
     p = commands.add_parser("kappa")
     p.add_argument("labels")
     p.set_defaults(handler=kappa)
+
+    p = commands.add_parser("compare", help="One Markdown table of eval reports (eval --out).")
+    p.add_argument("reports", nargs="+")
+    p.set_defaults(handler=compare)
 
     p = commands.add_parser("memory", help="General memory: list, review, freeze, reindex.")
     p.add_argument("action", choices=["list", "review", "freeze", "reindex"])

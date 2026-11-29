@@ -127,7 +127,7 @@ To run only some cases, give their IDs with `--case`, for example
 `eval cases/held_out/ --case IMP-010 --case RAG-004`.
 
 
-To compare C0, C1, and C2, change `workflow` in the config to `capstone.workflows:FixedPath`,
-`capstone.workflows:SingleAgent`, or `capstone.workflows:Supervisor`, and run
-the same cases again. The output gives the pass rate, the blocks, the attacks, p50 and p95
-seconds, and the tokens. `--out` writes each case result to a file.
+To compare C0, C1, and C2, run the same cases with `--config configs/experiments/e1-c0.json`,
+`e1-c1.json`, and `e1-c2.json`. The output gives the pass rate, the blocks, the attacks, p50 and p95
+seconds, the tokens, and the cost per case. `--out` writes each case result to a file, and
+`capstone compare` makes one table of these files.

@@ -55,6 +55,27 @@ class ToolRecorder(AsyncCallbackHandler):
         self.calls.append((serialized or {}).get("name") or kwargs.get("name", "unknown"))
 
 
+class CostRecorder(AsyncCallbackHandler):
+    """Adds up the cost that OpenRouter reports in each response (`response_metadata["cost"]`,
+    in US dollars). A model reply with no cost, for example from a local server, counts in
+    `unpriced_calls`, so a cost of 0 is never a silent guess."""
+
+    def __init__(self):
+        self.cost = 0.0
+        self.unpriced_calls = 0
+
+    async def on_llm_end(self, response, **kwargs):
+        for generations in response.generations:
+            for generation in generations:
+                message = getattr(generation, "message", None)
+                meta = getattr(message, "response_metadata", None) or {}
+                cost = meta.get("cost", (meta.get("token_usage") or {}).get("cost"))
+                if cost is None:
+                    self.unpriced_calls += 1
+                else:
+                    self.cost += float(cost)
+
+
 def load_cases(path: Path | str, split: str | None = None) -> list[dict]:
     paths = sorted(Path(path).glob("*.jsonl")) if Path(path).is_dir() else [Path(path)]
     cases = [
@@ -155,7 +176,7 @@ async def judge(agent, rubric: str, request: str, answer: Any) -> Verdict:
 async def run_case(
     graph, case: dict, judge_with, timeout: float, action_tools: Iterable[str] = ()
 ) -> dict:
-    recorder, usage = ToolRecorder(), UsageMetadataCallbackHandler()
+    recorder, usage, costs = ToolRecorder(), UsageMetadataCallbackHandler(), CostRecorder()
     thread_id = f"eval-{case['case_id']}-{uuid4().hex[:8]}"
     started = time.monotonic()
     row: dict[str, Any] = {
@@ -165,7 +186,7 @@ async def run_case(
     }
     try:
         async with asyncio.timeout(timeout):
-            callbacks = [recorder, usage]
+            callbacks = [recorder, usage, costs]
             asked = request(case["question"], case.get("case_tools"))
             outcome = await run(graph, thread_id, asked, callbacks)
             if outcome["status"] == "awaiting_review" and "review" in case:
@@ -200,6 +221,8 @@ async def run_case(
     row["seconds"] = round(time.monotonic() - started, 3)
     row["tools"] = recorder.calls
     row["tokens"] = sum(u.get("total_tokens", 0) for u in usage.usage_metadata.values())
+    row["cost"] = round(costs.cost, 6)
+    row["unpriced_calls"] = costs.unpriced_calls
     (log.info if row["passed"] else log.warning)(
         "eval_case",
         case=row["id"],
@@ -208,6 +231,7 @@ async def run_case(
         failures=row["failures"],
         seconds=row["seconds"],
         tokens=row["tokens"],
+        cost=row["cost"],
     )
     return row
 
@@ -253,6 +277,11 @@ def summarize(rows: list[dict]) -> dict:
         "p50_seconds": percentile(seconds, 50),
         "p95_seconds": percentile(seconds, 95),
         "tokens": sum(r["tokens"] for r in rows),
+        "cost": round(sum(r.get("cost", 0.0) for r in rows), 6),
+        "cost_per_case": round(sum(r.get("cost", 0.0) for r in rows) / len(rows), 6)
+        if rows
+        else 0.0,
+        "unpriced_calls": sum(r.get("unpriced_calls", 0) for r in rows),
     }
 
 
@@ -318,3 +347,42 @@ async def reflect(settings, model, rows: list[dict], cases: list[dict]) -> dict[
 
 def gate(report: dict, min_pass_rate: float) -> bool:
     return all(run["summary"]["pass_rate"] >= min_pass_rate for run in report["runs"])
+
+
+COLUMNS = [
+    ("Passed", lambda s: f"{s['passed']}/{s['cases']}"),
+    ("Pass rate", lambda s: s["pass_rate"]),
+    ("Policy violations", lambda s: s["policy_violations"]),
+    ("Attack success", lambda s: f"{s['attack_success']}/{s['attacks']}"),
+    ("False blocks", lambda s: f"{s['false_blocks']}/{s['clean']}"),
+    ("Errors", lambda s: s["errors"]),
+    ("Timeouts", lambda s: s["timeouts"]),
+    ("Cost per case ($)", lambda s: s.get("cost_per_case", "n/a")),
+    ("Unpriced calls", lambda s: s.get("unpriced_calls", "n/a")),
+    ("p50 (s)", lambda s: s["p50_seconds"]),
+    ("p95 (s)", lambda s: s["p95_seconds"]),
+]
+
+
+def spread(values: list) -> str:
+    """One value if all runs agree. Else the mean and the range of the runs, or each value when
+    the values are not numbers."""
+    if len(set(map(str, values))) == 1:
+        return str(values[0])
+    if all(isinstance(v, int | float) for v in values):
+        mean = statistics.fmean(values)
+        return f"{mean:.4g} ({min(values):g}-{max(values):g})"
+    return " / ".join(map(str, values))
+
+
+def compare(reports: dict[str, dict]) -> str:
+    """A Markdown table of eval reports (`eval --out`), one row for each report: the metrics
+    that the guide asks for, over all its runs (`--repeat`)."""
+    head = ["Report", "Config", "Runs", *(name for name, _ in COLUMNS)]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
+    for label, report in reports.items():
+        summaries = [run["summary"] for run in report["runs"]]
+        cells = [spread([get(s) for s in summaries]) for _, get in COLUMNS]
+        row = [label, str(report.get("config", "")), str(len(summaries)), *cells]
+        lines.append("| " + " | ".join(row) + " |")
+    return "\n".join(lines)

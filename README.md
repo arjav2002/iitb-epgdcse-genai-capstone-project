@@ -181,6 +181,7 @@ uv run capstone memory list --kind semantic --archived
 uv run capstone prompts diff <thread>
 uv run capstone forget <thread>
 uv run capstone eval cases/dev/ --min-pass-rate 0.8
+uv run capstone compare artifacts/*.json                 # one table of eval reports
 uv run capstone --config configs/cve.json case add     # see cases/README.md
 uv run pytest -q
 ```
@@ -226,7 +227,18 @@ Do the steps in this order:
    ```
 
    `eval` does not close a session, so held-out cases never become memory.
-4. Check the judge against the human labels: `uv run capstone kappa labels.jsonl`. Each line has
+4. Make one table of all the reports, for the eval report:
+
+   ```
+   uv run capstone compare artifacts/*.json
+   ```
+
+   Each row is one report. A value that changes between the 3 runs shows as the mean and the
+   range, for example `0.6 (0.5-0.7)`. The cost per case is the cost that OpenRouter reports for
+   each model call (US dollars). A call with no reported cost, for example to a local model,
+   counts in `Unpriced calls`. With `--reflect`, the report also has `reflect_cost`, the cost of
+   the prompt changes, for E3.
+5. Check the judge against the human labels: `uv run capstone kappa labels.jsonl`. Each line has
    `request`, `answer`, `rubric`, and `human` (`true` or `false`).
 
 

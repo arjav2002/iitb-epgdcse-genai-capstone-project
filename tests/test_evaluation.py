@@ -205,3 +205,62 @@ def test_the_summary_keeps_errors_blocks_and_violations_apart():
 def test_blank_lines_in_a_case_file_are_skipped(tmp_path):
     (tmp_path / "cases.jsonl").write_text('{"case_id": "a"}\n   \n{"case_id": "b"}\n', "utf-8")
     assert [c["case_id"] for c in evaluation.load_cases(tmp_path)] == ["a", "b"]
+
+
+async def test_the_cost_is_what_openrouter_reports_and_a_missing_cost_is_counted():
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+
+    def reply(**meta):
+        return ChatGeneration(message=AIMessage("x", response_metadata=meta))
+
+    costs = evaluation.CostRecorder()
+    await costs.on_llm_end(LLMResult(generations=[[reply(cost=0.002)], [reply(cost=0.001)]]))
+    await costs.on_llm_end(LLMResult(generations=[[reply(token_usage={"cost": 0.004})]]))
+    await costs.on_llm_end(LLMResult(generations=[[reply(model_name="qwen3:8b")]]))
+    assert round(costs.cost, 6) == 0.007 and costs.unpriced_calls == 1
+
+
+async def test_each_case_has_a_cost_and_the_summary_has_the_cost_per_case(
+    settings, scripted, local_tools
+):
+    cases = [{"case_id": "c", "split": "dev", "question": "Question"}]
+    models = scripted(Plan=[PLAN], Result=[result()], Critique=[NO_OBJECTIONS])
+    async with open_graph(settings(workflow="conftest:Single"), models, local_tools[0]) as graph:
+        report = await evaluation.evaluate(graph, cases)
+    run = report["runs"][0]
+    # The scripted model reports no cost, so its calls are unpriced, not free.
+    assert run["rows"][0]["cost"] == 0.0 and run["rows"][0]["unpriced_calls"] > 0
+    assert run["summary"]["cost_per_case"] == 0.0
+    assert run["summary"]["unpriced_calls"] == run["rows"][0]["unpriced_calls"]
+
+
+def summary(pass_rate, cost):
+    rows = [row(False, "done", True)] * 3 + [row(True, "done", False)]
+    out = evaluation.summarize([{**r, "cost": cost} for r in rows])
+    return {**out, "pass_rate": pass_rate}
+
+
+def test_compare_gives_one_row_for_each_report_with_the_spread_of_its_runs():
+    reports = {
+        "e1-c0": {"config": "e1-c0", "runs": [{"summary": summary(0.75, 0.01)}]},
+        "e1-c2": {
+            "config": "e1-c2",
+            "runs": [{"summary": summary(0.5, 0.02)}, {"summary": summary(0.7, 0.04)}],
+        },
+    }
+    lines = evaluation.compare(reports).splitlines()
+    assert lines[0].startswith("| Report | Config | Runs | Passed | Pass rate |")
+    assert len(lines) == 4
+    c0 = lines[2].split(" | ")
+    assert c0[:6] == ["| e1-c0", "e1-c0", "1", "3/4", "0.75", "0"]
+    assert "1/1" in c0 and "0.01" in c0
+    c2 = lines[3].split(" | ")
+    assert c2[4] == "0.6 (0.5-0.7)" and "0.03 (0.02-0.04)" in c2
+
+
+def test_compare_reads_an_old_report_with_no_cost():
+    old = summary(1.0, 0.0)
+    del old["cost_per_case"], old["unpriced_calls"]
+    table = evaluation.compare({"old": {"config": "v", "runs": [{"summary": old}]}})
+    assert table.splitlines()[2].count("n/a") == 2

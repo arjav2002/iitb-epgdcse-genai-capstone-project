@@ -14,7 +14,7 @@ OpenRouter models, `local` a local server, `base`). To add a setting, add a file
 `--config` also takes a path to a JSON file. `--provider` is
 `openrouter` or `local` (an OpenAI-compatible server at `--base-url`, default `http://127.0.0.1:11434/v1`).
 `--model` sets the agent and judge model, and `--workflow` the workflow (`module:Class`, for
-example `capstone.modules.cve_intelligence.workflow:CveSingleAgent`).
+example `capstone.workflows:SingleAgent`).
 `--api-key` sets the key for this run only: it goes in the environment of the run, never in a
 file. With an override, the script writes the config that it uses to
 `artifacts/configs/<thread>.json` and prints the path.

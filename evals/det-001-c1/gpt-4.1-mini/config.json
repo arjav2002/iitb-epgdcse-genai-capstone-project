@@ -1,6 +1,6 @@
 {
   "version": "cve-18",
-  "workflow": "capstone.modules.cve_intelligence.workflow:CveSingleAgent",
+  "workflow": "capstone.workflows:SingleAgent",
   "database": "postgresql://capstone@localhost:1465/capstone",
   "models": {
     "default": "openai/gpt-4.1-mini",

@@ -1,6 +1,6 @@
 {
   "version": "free",
-  "workflow": "capstone.modules.cve_intelligence.workflow:CveSingleAgent",
+  "workflow": "capstone.workflows:SingleAgent",
   "database": "postgresql://capstone@localhost:1465/capstone",
   "checkpoint_log": "runs",
   "models": {

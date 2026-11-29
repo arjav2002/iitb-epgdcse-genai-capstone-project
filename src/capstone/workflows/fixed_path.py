@@ -16,8 +16,7 @@ retry, and no second try for an answer that does not fit the schema. Set
 node blocks invalid citations; it does not ask again.
 
 The other nodes are code, the same as in C1 and C2: the guardrails, the policy gate, the human
-review, and the approved write (`capstone.graph`). A use case makes its C0 workflow as
-`class MyFixedPath(MyAgents, FixedPath)`."""
+review, and the approved write (`capstone.graph`)."""
 
 import json
 

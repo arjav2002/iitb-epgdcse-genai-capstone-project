@@ -2,28 +2,18 @@ import pytest
 from conftest import ROOT
 
 from capstone import workflow
-from capstone.modules.cve_intelligence import workflow as cve_workflows
 from capstone.modules.cve_intelligence.agent_contracts import AGENT_CONTRACTS
-from capstone.modules.cve_intelligence.workflow import BRIEF
+from capstone.modules.cve_intelligence.agents import BRIEF
 from capstone.settings import load_settings
 from capstone.workflows import FixedPath, SingleAgent, Supervisor
 
 
 class EMPTY(SingleAgent):
-    pass
-
-
-class TYPO(SingleAgent):
-    AGENTS = {"a": workflow.Agent("d", "p")}
-    PROMPTS = {"critc": "A typing error."}
-
-
-class ONLY(SingleAgent):
-    AGENTS = {"a": workflow.Agent("d", "p")}
+    AGENTS = {}
 
 
 class NO_GRAPH(workflow.Workflow):
-    AGENTS = {"a": workflow.Agent("d", "p")}
+    pass
 
 
 def test_the_configs_name_workflows_that_load():
@@ -31,36 +21,28 @@ def test_the_configs_name_workflows_that_load():
         workflow.load(load_settings(path).workflow)
 
 
-def test_a_workflow_needs_agents_known_prompts_and_a_graph():
+def test_a_workflow_needs_agents_and_a_graph():
     with pytest.raises(ValueError, match="no AGENTS"):
         workflow.load("test_workflow:EMPTY")
-    with pytest.raises(ValueError, match="unknown nodes"):
-        workflow.load("test_workflow:TYPO")
     with pytest.raises(ValueError, match="no graph"):
         workflow.load("test_workflow:NO_GRAPH")
     with pytest.raises(ValueError, match="module:Class"):
-        workflow.load("capstone.workflows.research")
+        workflow.load("capstone.workflows")
 
 
-def test_a_workflow_with_only_agents_gets_the_default_prompts():
-    assert workflow.load("test_workflow:ONLY").prompts == workflow.DEFAULT_PROMPTS
-
-
-def test_the_three_cve_workflows_share_the_agents_and_prompts():
-    shapes = {"CveFixedPath": FixedPath, "CveSingleAgent": SingleAgent, "CveSupervisor": Supervisor}
-    loaded = []
-    for name, shape in shapes.items():
-        found = workflow.load(f"capstone.modules.cve_intelligence.workflow:{name}")
-        assert isinstance(found, shape) and isinstance(found, cve_workflows.CveTriage)
-        loaded.append(found)
+def test_the_three_workflows_share_the_agents_and_prompts():
+    loaded = [
+        workflow.load(f"capstone.workflows:{c.__name__}")
+        for c in (FixedPath, SingleAgent, Supervisor)
+    ]
     first, *rest = loaded
     for other in rest:  # so E1 compares only the graph shape
         assert other.agents == first.agents
         assert other.prompts == first.prompts and other.skills == first.skills
 
 
-def test_riyas_cve_workflow_uses_her_contracts_and_prompts():
-    cve = workflow.load("capstone.modules.cve_intelligence.workflow:CveSupervisor")
+def test_riyas_cve_agents_use_her_contracts_and_prompts():
+    cve = workflow.load("capstone.workflows:Supervisor")
     assert set(cve.agents) == {
         "proposer",
         "threat_intel",

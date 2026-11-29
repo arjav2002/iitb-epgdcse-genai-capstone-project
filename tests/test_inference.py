@@ -208,7 +208,7 @@ def test_an_unknown_provider_fails_validation():
 def test_another_process_reads_the_inference_section_of_capstone_config(monkeypatch, tmp_path):
     import pathlib
 
-    data = json.loads(pathlib.Path("configs/base.json").read_text(encoding="utf-8"))
+    data = json.loads(pathlib.Path("configs/cve.json").read_text(encoding="utf-8"))
     data["inference"]["providers"]["local"] = LOCAL["providers"]["local"]
     data["inference"]["models"] = {"x/embed": "local"}
     path = tmp_path / "config.json"

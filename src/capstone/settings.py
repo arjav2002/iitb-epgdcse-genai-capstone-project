@@ -174,9 +174,9 @@ class Memory(Strict):
 
 class Settings(Strict):
     version: str
-    workflow: str = "capstone.workflows.research:ResearchSupervisor"
-    """The workflow, as `module:Class` of a `capstone.workflow.Workflow` in code: its agents,
-    prompts, and graph (C0 `FixedPath`, C1 `SingleAgent`, or C2 `Supervisor`)."""
+    workflow: str = "capstone.workflows:Supervisor"
+    """The workflow, as `module:Class` of a `capstone.workflow.Workflow` in code: C0
+    `FixedPath`, C1 `SingleAgent`, or C2 `Supervisor`."""
     database: str = "postgresql://capstone@localhost:1465/capstone"
     """The Postgres URL for checkpoints and the long-term store. Put no password here: libpq
     reads it from `PGPASSWORD` or the pgpass file."""
@@ -221,5 +221,5 @@ class Settings(Strict):
 SECRET_WORDS = ("KEY", "PASS", "TOKEN", "SECRET", "DSN")
 
 
-def load_settings(path: Path | str = "configs/base.json") -> Settings:
+def load_settings(path: Path | str = "configs/cve.json") -> Settings:
     return Settings.model_validate(json.loads(Path(path).read_text(encoding="utf-8")))

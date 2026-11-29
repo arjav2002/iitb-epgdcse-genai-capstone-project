@@ -2,7 +2,7 @@ import dataclasses
 import json
 
 import pytest
-from conftest import PLAN, Lookup, Single, result
+from conftest import LOOKUP, PLAN, Single, result
 from langchain_core.tools import StructuredTool
 from langgraph.types import Command
 
@@ -20,9 +20,7 @@ CITE = {"passage_id": "run_readonly_sql", "quote": "CVE-2021-44228"}
 class READER(Single):
     """The C1 test workflow, whose agent can read the finding."""
 
-    AGENTS = {
-        "researcher": dataclasses.replace(Lookup.AGENTS["researcher"], tools=("run_readonly_sql",))
-    }
+    AGENTS = {"researcher": dataclasses.replace(LOOKUP["researcher"], tools=("run_readonly_sql",))}
 
 
 def mcp_text(value) -> list[dict]:

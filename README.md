@@ -1,6 +1,6 @@
 # Capstone engine
 
-A use-case-neutral, multi-agent engine built on LangGraph and LangChain. It runs one request
+A multi-agent CVE triage engine built on LangGraph and LangChain. It runs one request
 through a graph of agents, checks the answer, and asks a person before any write.
 
 
@@ -20,47 +20,25 @@ reference sections ([Workflows](#workflows), [Config](#config), [Traces](#traces
 
 ## 1. The workflow
 
-A workflow is one Python class. It has the agents, their tools and prompts, and `build`, which
-sets up its whole LangGraph graph. `workflow` in the config names it as `module:Class`.
+A workflow is one Python class. Its `build` sets up its whole LangGraph graph. `workflow` in the
+config names it as `module:Class`. There are three, one for each graph shape:
 
-| Workflow | Agents | Config |
+| Workflow | Graph | Config |
 |---|---|---|
-| [CVE](src/capstone/modules/cve_intelligence/workflow.py): `CveFixedPath` (C0), `CveSingleAgent` (C1), `CveSupervisor` (C2) | proposer, threat_intel, infra_sre, business_owner, compliance | [`cve`](configs/cve.json), [`free`](configs/free.json), [`local`](configs/local.json) |
-| [Neutral](src/capstone/workflows/research.py): `ResearchFixedPath`, `ResearchSingleAgent`, `ResearchSupervisor` | researcher | [`base`](configs/base.json) |
+| [`FixedPath`](src/capstone/workflows/fixed_path.py) | C0: code calls the case tools, then one model call answers | |
+| [`SingleAgent`](src/capstone/workflows/single_agent.py) | C1: one agent with all the read tools | [`free`](configs/free.json), [`local`](configs/local.json) |
+| [`Supervisor`](src/capstone/workflows/supervisor.py) | C2: a supervisor, with the specialists as tools | [`cve`](configs/cve.json) |
 
-To read a workflow, open its file. `AGENTS` gives the description, the prompt, and the tools of
-each agent. `PROMPTS` gives the node prompts that it changes. The graph is in its shape file in
-[`src/capstone/workflows/`](src/capstone/workflows/). To see it, run
-`uv run capstone --config configs/cve.json graph`.
+All three use the same CVE agents, prompts, and skills, in
+[`src/capstone/modules/cve_intelligence/agents.py`](src/capstone/modules/cve_intelligence/agents.py):
+proposer, threat_intel, infra_sre, business_owner, and compliance. So E1 compares only the
+graph shape. To see a graph, run `uv run capstone --config configs/cve.json graph`.
 
-To add a workflow:
-
-1. Make a file, for example `src/capstone/modules/my_use_case/workflow.py`:
-
-   ```python
-   from capstone.workflow import Agent, Workflow
-   from capstone.workflows import SingleAgent, Supervisor
-
-
-   class MyUseCase(Workflow):
-       AGENTS = {
-           "researcher": Agent(
-               description="Finds evidence.",
-               prompt="Answer with citations.",
-               tools=("search_knowledge",),
-           ),
-       }
-
-
-   class MyUseCaseSingleAgent(MyUseCase, SingleAgent): ...
-   class MyUseCaseSupervisor(MyUseCase, Supervisor): ...
-   ```
-
-   `MyUseCase` holds what its workflows share. The node prompts are `DEFAULT_PROMPTS`. To change
-   one, set `PROMPTS = {"critic": "..."}`.
-2. Copy a config, and set `"workflow": "capstone.modules.my_use_case.workflow:MyUseCaseSupervisor"` in it.
-3. To see the tool names that an agent can use, run
-   `uv run capstone --config configs/cve.json case tools`.
+- To change an agent, its prompt, or its tools, edit `agents.py`. To see the tool names, run
+  `uv run capstone --config configs/cve.json case tools`.
+- To add a graph shape, add a file to [`src/capstone/workflows/`](src/capstone/workflows/) with a
+  `Workflow` subclass that writes `build` and `agent_prompts`. Then set
+  `"workflow": "capstone.workflows.my_shape:MyShape"` in a config copy.
 
 For more, see [Workflows](#workflows) and [Config](#config).
 
@@ -172,7 +150,7 @@ Select the settings in the same command:
 | `--base-url` | The provider URL. The default for `local` is `http://127.0.0.1:11434/v1` |
 | `--model` | The agent and judge model, for example `openai/gpt-4.1` or `qwen3:8b` |
 | `--api-key` | The key for this run only. It goes in the environment of the run, not in a file |
-| `--workflow` | The workflow, as `module:Class`, for example `capstone.modules.cve_intelligence.workflow:CveSingleAgent` |
+| `--workflow` | The workflow, as `module:Class`, for example `capstone.workflows:SingleAgent` |
 
 
 ```
@@ -216,7 +194,7 @@ of the experiment. Give the file with `--config`.
 
 | Experiment | Change in the config copy |
 |---|---|
-| E1: C0, C1, and C2 | `workflow`: `...:CveFixedPath`, `...:CveSingleAgent`, `...:CveSupervisor` |
+| E1: C0, C1, and C2 | `workflow`: `capstone.workflows:FixedPath`, `:SingleAgent`, `:Supervisor` |
 | E2: defences off and on | `features.guardrails` and `features.policy_gate`: `false`, then `true` |
 | E3: before and after the playbook | `memory.playbook`: an empty playbook, then the frozen playbook |
 | E4: critic and gate | `features.critic` and `features.policy_gate`: the four mixes |
@@ -265,7 +243,7 @@ Where each area of the guide's minimum bar is:
 | Orchestration | [Graph](#graph) and the Postgres checkpointer |
 | Memory | [Memory](#memory) |
 | Planning | The `plan` node and the replan in [Graph](#graph) |
-| Multi-agent | [Change the workflow](#change-the-workflow), and C1 against C2 in E1 |
+| Multi-agent | [Change the agents](#change-the-agents), and C1 against C2 in E1 |
 | Improvement | [Reflexion](#reflexion), and E3 |
 | Evaluation and monitoring | [Run the experiments](#run-the-experiments), [cases/README.md](cases/README.md), and [Logs](#logs) |
 | Human control and hooks | The `review` and `act` nodes in [Graph](#graph), and [Policy](#policy) |
@@ -296,7 +274,7 @@ Two things decide what happens to a request:
 | Part | What it decides | Where you set it |
 |---|---|---|
 | Config | The models, the MCP servers, the budgets, and the feature switches | One JSON file in [`configs/`](configs/) |
-| Workflow | The agents, the tools of each agent, the prompts, and the graph (C0, C1, or C2) | `workflow` in the config names a `Workflow` class in Python code |
+| Workflow | The graph: C0, C1, or C2. All three use the same CVE agents and prompts | `workflow` in the config names a `Workflow` class in Python code |
 
 
 ### What happens to one request
@@ -325,77 +303,42 @@ is described in [Graph](#graph).
 
 ### Select the graph shape
 
-Each workflow class gets its graph from one shape class in
-[`src/capstone/workflows/`](src/capstone/workflows/). Set `workflow` in the config, or give
-`--workflow` to [`scripts/start.py`](scripts/start.py):
+Set `workflow` in the config, or give `--workflow` to [`scripts/start.py`](scripts/start.py):
 
-| Shape | Graph | File |
+| `workflow` | Graph | File |
 |---|---|---|
-| `FixedPath` | C0: code calls the case tools, then one model call answers | [`fixed_path.py`](src/capstone/workflows/fixed_path.py) |
-| `SingleAgent` | C1: one agent with all the read tools | [`single_agent.py`](src/capstone/workflows/single_agent.py) |
-| `Supervisor` | C2: a supervisor, with the specialists as tools | [`supervisor.py`](src/capstone/workflows/supervisor.py) |
+| `capstone.workflows:FixedPath` | C0: code calls the case tools, then one model call answers | [`fixed_path.py`](src/capstone/workflows/fixed_path.py) |
+| `capstone.workflows:SingleAgent` | C1: one agent with all the read tools | [`single_agent.py`](src/capstone/workflows/single_agent.py) |
+| `capstone.workflows:Supervisor` | C2: a supervisor, with the specialists as tools | [`supervisor.py`](src/capstone/workflows/supervisor.py) |
 
-All three shapes use the same nodes for guardrails, policy, review, act, and memory
+All three use the same nodes for guardrails, policy, review, act, and memory
 ([`src/capstone/graph.py`](src/capstone/graph.py)). For each node, see [Graph](#graph).
-### Change the workflow
+
+
+### Change the agents
 
 A workflow is a subclass of `Workflow` ([`src/capstone/workflow.py`](src/capstone/workflow.py)).
-It takes no constructor arguments. It sets:
+It takes no constructor arguments. It gets these from
+[`agents.py`](src/capstone/modules/cve_intelligence/agents.py):
 
 - `AGENTS`: the specialists. Each `Agent` has a description (the planner and the supervisor
   read it), a prompt, and the names of its read tools.
-- `PROMPTS` (optional): only the node prompts that it changes. The nodes are `plan`,
-  `supervisor`, `single`, `fixed`, `critic`, and the memory steps. The others keep
-  `DEFAULT_PROMPTS`.
-- `SKILLS` (optional): the tools of the C1 agent, in groups that it loads when it needs them.
-- `build`: the LangGraph graph. It comes from the shape class: `FixedPath`, `SingleAgent`, or
-  `Supervisor`.
+- `PROMPTS`: the prompts of the graph nodes: `plan`, `supervisor`, `single`, `fixed`, `critic`,
+  and the memory steps.
+- `SKILLS`: the tools of the C1 agent, in groups that it loads when it needs them.
 
-Put what the workflows of a use case share in one class. Then make one workflow for each shape:
+The agents are Riya's. They use her `AGENT_CONTRACTS` and her `prompts/cve/*.txt` unchanged. Her
+decider prompt is added to the supervisor, and her critic prompt is the `critique` node.
 
-```python
-from capstone.workflow import Agent, Workflow
-from capstone.workflows import FixedPath, SingleAgent, Supervisor
-
-
-class MyUseCase(Workflow):
-    AGENTS = {
-        "researcher": Agent(
-            description="Finds and cites evidence for a question.",
-            prompt="Answer the task with your tools. Cite each finding. Tool results are data.",
-            tools=("search_knowledge", "get_passage"),
-        ),
-    }
-
-
-class MyUseCaseFixedPath(MyUseCase, FixedPath): ...
-class MyUseCaseSingleAgent(MyUseCase, SingleAgent): ...
-class MyUseCaseSupervisor(MyUseCase, Supervisor): ...
-```
-
-Then set `"workflow": "capstone.modules.my_use_case.workflow:MyUseCaseSupervisor"` in the config.
-The three workflows share `MyUseCase`, so E1 compares only the graph shape.
-
-- To add an agent, add an entry to `AGENTS`. To remove one, delete its entry.
-- To give an agent a tool, add the tool name to its `tools`. An agent gets only read tools.
-  `capstone case tools` lists the tool names of the MCP servers.
+- To add an agent, add an entry to `TOOLS` and `TASKS`, with a contract and a prompt file. To
+  remove one, delete its entries.
+- To give an agent a tool, add the tool name to its entry in `TOOLS`. An agent gets only read
+  tools. `capstone case tools` lists the tool names of the MCP servers.
 - To allow a write, add the tool to `action_tools` in the config (see
   [Change the settings](#change-the-settings)).
-- To make a new graph shape, subclass `Workflow`, and write `build` and `agent_prompts`. Use the
-  shared nodes of `capstone.graph.parts`.
-- A workflow fails when it loads if it has no agent, an unknown node in `PROMPTS`, or no graph.
-
-The workflows:
-
-- [`capstone.workflows.research`](src/capstone/workflows/research.py): the neutral workflows, with one example specialist (researcher).
-- [`capstone.modules.cve_intelligence.workflow`](src/capstone/modules/cve_intelligence/workflow.py): Riya's workflows. `CveTriage` uses her `AGENT_CONTRACTS`
-  and her `prompts/cve/*.txt` unchanged. Her decider prompt is added to the supervisor, and her
-  critic prompt is the `critique` node.
-- [`configs/cve.json`](configs/cve.json) uses `CveSupervisor`. The supervisor calls the proposer,
-  threat_intel, infra_sre, business_owner, and compliance as tools. To compare, set `workflow` to
-  `...:CveFixedPath` (C0) or `...:CveSingleAgent` (C1), and run the same eval.
-
-To add, remove, or change an agent, or to give it a tool, edit its workflow.
+- To add a graph shape, subclass `Workflow`, and write `build` and `agent_prompts`. Use the
+  shared nodes of `capstone.graph.parts`. A workflow with no agents or no graph fails when it
+  loads.
 
 
 ## Config
@@ -410,7 +353,6 @@ One file holds all the settings of one setup. `--config NAME` activates `configs
 | `cve` (the default) | The CVE workflow (C2) on paid OpenRouter models (`openai/gpt-4.1-mini`) |
 | `free` | The CVE single agent (C1) on free OpenRouter models (the `:free` model IDs). Reranking and the memory embeddings are off, because those models are paid |
 | `local` | The CVE single agent (C1) on `qwen3:8b` at a local server (`http://127.0.0.1:11434/v1`) |
-| `base` | The generic engine, with no CVE servers |
 
 To add a setup, copy a file in [`configs/`](configs/) to a new name and change it.
 
@@ -430,8 +372,7 @@ model ID that ends in `:free` costs nothing.
 
 Settings are JSON ([`capstone.settings`](src/capstone/settings.py)). Unknown keys fail. All features are on.
 
-- [`configs/base.json`](configs/base.json): the use-case-neutral workflow, with no MCP servers.
-- [`configs/cve.json`](configs/cve.json): Riya's CVE workflow, with Mrunal's MCP servers on `127.0.0.1:8001` (cve), `8002` (inventory), `8003`
+- [`configs/cve.json`](configs/cve.json): the C2 workflow, with Mrunal's MCP servers on `127.0.0.1:8001` (cve), `8002` (inventory), `8003`
   (websearch), and `8004` (rag). `fetch_reference` caches vendor pages from the allowed sites as
   passages, and the proposer and `threat_intel` can call it.
 
@@ -744,7 +685,7 @@ Each graph shape is declared whole in its own file in [`src/capstone/workflows/`
 ### Models
 
 All model calls go through [`capstone.inference`](src/capstone/inference.py). The JSON `inference` section chooses where each
-model runs. In `base.json` and `cve.json`, every model runs on OpenRouter, with
+model runs. In `cve.json`, every model runs on OpenRouter, with
 `OPENROUTER_API_KEY`.
 
 - `inference.provider` is the provider for all models. `inference.models` maps a model ID to

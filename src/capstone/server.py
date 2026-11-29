@@ -22,13 +22,13 @@ from capstone.tools import load_tools
 @asynccontextmanager
 async def graph(runtime: ServerRuntime):
     logs.configure(os.environ.get("CAPSTONE_LOG_LEVEL", "INFO"))
-    settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.json"))
+    settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/cve.json"))
     tools = await load_tools(settings) if runtime.execution_runtime else []
     yield configure(build(settings, default_models(settings), tools).compile(), settings)
 
 
 async def embed_texts(texts: list[str]) -> list[list[float]]:
-    settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/base.json"))
+    settings = load_settings(os.environ.get("CAPSTONE_CONFIG", "configs/cve.json"))
     if settings.memory.index is None:
         raise RuntimeError("memory.index is not set, but langgraph.json has a store index")
     model = settings.memory.index.embedding

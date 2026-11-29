@@ -43,7 +43,7 @@ budget after two calls. The free daily quota (50 requests) stopped more runs.
 
 
 The rubrics of all cases expect an analyst decision brief, but the requests do not say so. The
-CVE module prompt (`BRIEF` in `modules/cve_intelligence/workflow.py`) now says it for C0, C1, and C2.
+CVE module prompt (`BRIEF` in `modules/cve_intelligence/agents.py`) now says it for C0, C1, and C2.
 After this change, qwen3:8b passed (the `qwen3-8b-ollama-brief` folder, report only). The cases
 are split `static`, and we tuned the prompt on them. Treat them as dev cases, and add held-out
 cases for the final numbers.

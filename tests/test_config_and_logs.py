@@ -8,12 +8,12 @@ from capstone import guardrails, logs
 from capstone.settings import load_settings
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs" / "base.json"
+CONFIG = ROOT / "configs" / "cve.json"
 
 
 def test_settings_are_json_only():
     configs = sorted(p.name for p in (ROOT / "configs").iterdir())
-    assert configs == ["base.json", "cve.json", "free.json", "local.json"]
+    assert configs == ["cve.json", "free.json", "local.json"]
     for name in configs:
         load_settings(ROOT / "configs" / name)
 
@@ -39,7 +39,7 @@ def test_secrets_in_server_env_fail(tmp_path, key):
 
 def test_the_config_loads_with_all_features_on():
     settings = load_settings(CONFIG)
-    assert settings.workflow.endswith(":ResearchSupervisor")
+    assert settings.workflow == "capstone.workflows:Supervisor"
     assert all(settings.features.model_dump().values())
 
 

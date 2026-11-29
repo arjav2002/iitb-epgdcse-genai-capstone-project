@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "governed-deliberation"
 version = "0.1.0"
-description = "A use-case-neutral, configurable multi-agent engine on LangGraph."
+description = "A multi-agent CVE triage engine on LangGraph."
 requires-python = ">=3.13"
 dependencies = [
   "fastapi>=0.115,<1",

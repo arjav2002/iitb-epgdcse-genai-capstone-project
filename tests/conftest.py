@@ -1,5 +1,4 @@
 import asyncio
-import dataclasses
 import json
 import logging
 import os
@@ -21,28 +20,29 @@ from pydantic import Field
 from capstone.graph import Models
 from capstone.settings import Settings, load_settings
 from capstone.skills import Skill
+from capstone.workflow import Agent
 from capstone.workflows import FixedPath, SingleAgent, Supervisor
-from capstone.workflows.research import Research
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class Lookup(Research):
-    """The neutral agents, with the example `lookup` tool for the researcher."""
-
-    AGENTS = {"researcher": dataclasses.replace(Research.AGENTS["researcher"], tools=("lookup",))}
+LOOKUP = {"researcher": Agent("Finds and cites evidence.", "Cite each finding.", ("lookup",))}
+"""One test agent, with the example `lookup` tool."""
 
 
-class Fixed(Lookup, FixedPath):
-    pass
+class Fixed(FixedPath):
+    AGENTS = LOOKUP
+    SKILLS = {}
 
 
-class Single(Lookup, SingleAgent):
-    pass
+class Single(SingleAgent):
+    AGENTS = LOOKUP
+    SKILLS = {}
 
 
-class Supervised(Lookup, Supervisor):
-    pass
+class Supervised(Supervisor):
+    AGENTS = LOOKUP
+    SKILLS = {}
 
 
 class SKILLED(Single):
@@ -154,8 +154,13 @@ def database():
 @pytest.fixture
 def settings(database):
     def make(**changes):
-        data = load_settings(ROOT / "configs" / "base.json").model_dump()
+        data = load_settings(ROOT / "configs" / "cve.json").model_dump()
         data["database"] = database
+        data["servers"] = {}
+        data["policies"] = []
+        data["reviewer_argument"] = ""
+        data["models"]["guard"] = ""
+        data["guardrails"]["scope"] = ""
         data["workflow"] = "conftest:Supervised"
         data["action_tools"] = ["record"]
         data["approval_argument"] = "approval"

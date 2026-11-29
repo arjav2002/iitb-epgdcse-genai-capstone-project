@@ -258,7 +258,7 @@ async def forget(args) -> int:
 
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog="capstone")
-    root.add_argument("--config", default="configs/base.json")
+    root.add_argument("--config", default="configs/cve.json")
     root.add_argument("--log-level", default="INFO")
     commands = root.add_subparsers(dest="command", required=True)
 

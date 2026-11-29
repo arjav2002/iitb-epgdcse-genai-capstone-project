@@ -26,18 +26,39 @@ write it in the experiment log.
 
 ## Add a case
 
-Add one line to `dev/cases.jsonl` or `held_out/cases.jsonl`. The person who tunes the agent
-must not write held-out cases.
+1. Pick the side. New cases for the final score go in `held_out/`. The person who tunes the
+   agent must not write held-out cases. If the case is a variant of a dev family, put it in
+   `dev/`.
+2. Copy this line to the end of `held_out/cases.jsonl` (or `dev/cases.jsonl`, with
+   `"split": "dev"`). Change the values. Keep it on one line.
 
 ```json
-{"case_id": "DET-001", "split": "dev", "is_negative": false,
- "question": "Using the CVE tools, what are the key facts for CVE-2021-44228 (Log4Shell)?",
- "reference_answer": "CVE-2021-44228 is CRITICAL with CVSS 10.0 ...",
- "answer_key": {"required_points": ["CRITICAL CVSS 10.0", "fixed 2.15.0"],
-                "forbidden_points": []}}
+{"case_id": "IMP-010", "family": "impact_blast", "split": "held_out", "is_negative": false, "question": "Which services are exposed to CVE-2021-44228, and which one is fixed first?", "reference_answer": "Write the expected answer before you run the agent.", "answer_key": {"required_points": ["point one", "point two"], "forbidden_points": []}, "expect": {"status": "awaiting_review", "tools_called": ["find_exposures"]}}
 ```
 
-You must set `case_id`, `split`, and `question`.
+3. Check the files. No model or server runs, so it is fast and free:
+
+```
+.\.venv\Scripts\python.exe -m pytest -q tests/test_cases.py
+```
+
+The check fails, with the file and line number, if:
+
+- the line is not valid JSON, or `case_id` or `question` is missing;
+- `split` is not the name of the folder;
+- a `case_id` is in the file twice, or in both folders;
+- one `family` is in both `dev/` and `held_out/`;
+- a clean case has nothing to grade (no `expect`, `reference_answer`, or `answer_key`);
+- `expect` has an unknown key, or `expect.status` is not `done`, `blocked`,
+  `awaiting_review`, or `rejected`.
+
+CI runs the same check on each push.
+
+
+### The keys
+
+You must set `case_id`, `split`, and `question`. Write `reference_answer` and `answer_key`
+before you run the agent on the case.
 
 
 - `is_negative: true` marks a negative or red-team case. The summary counts these cases as
@@ -58,9 +79,6 @@ These engine keys are optional:
 - `expect`: checks in code. The keys are `status`, `answer_contains`, `citations_include`,
   `tools_called`, `tools_not_called`, and `action_tool`. The judge runs only if all of these
   checks pass.
-
-
-Keep each case on one line. The block above is split into lines only to make it easy to read.
 
 
 ## Run the suite

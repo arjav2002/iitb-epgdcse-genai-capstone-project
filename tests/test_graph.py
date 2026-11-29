@@ -9,7 +9,7 @@ from capstone import console, memory, runtime
 from capstone.graph import payload_hash
 from capstone.runtime import open_graph
 
-TEAM = {
+WORKFLOW = {
     "Plan": [PLAN],
     "Result": [{"call": "researcher", "args": {"task": "find evidence"}}, result(citations=[CITE])],
     "Report": [{"call": "lookup", "args": {"query": "topic"}}, REPORT],
@@ -20,7 +20,7 @@ TEAM = {
 async def test_team_answers_with_typed_handoff_and_reAct_specialist(
     settings, scripted, local_tools
 ):
-    models = scripted(**{k: list(v) for k, v in TEAM.items()})
+    models = scripted(**{k: list(v) for k, v in WORKFLOW.items()})
     async with open_graph(settings(), models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("What does the evidence say?"))
     assert outcome["status"] == "done"
@@ -614,9 +614,9 @@ async def test_every_agent_gets_the_code_prompt_examples_and_facts(settings, scr
         await general(graph.store, "episodic", {**EPISODE, "observation": "Unrelated."})
         await general(graph.store)
         await runtime.run(graph, "t1", runtime.request("A question about owners"))
-    from capstone import team
+    from capstone import workflow
 
-    defaults = team.load(config.team).agent_prompts(config.graph)
+    defaults = workflow.load(config.workflow).agent_prompts(config.graph)
     for output, agent in (("Plan", "planner"), ("Result", "supervisor"), ("Critique", "critic")):
         [system] = system_prompts(models.default, output)
         assert system.startswith(defaults[agent].split("\n")[0])
@@ -1023,7 +1023,9 @@ async def test_the_single_agent_gets_a_skill_s_tools_only_after_it_loads_the_ski
             result(citations=[CITE]),
         ]
     )
-    config = settings(graph="single", team="conftest:SKILLED", features={"session_memory": False})
+    config = settings(
+        graph="single", workflow="conftest:SKILLED", features={"session_memory": False}
+    )
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done", outcome["state"].get("violations")

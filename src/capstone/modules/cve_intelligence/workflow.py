@@ -1,4 +1,4 @@
-"""Riya's CVE team, from her `configs/cve-intelligence.toml`, now in code.
+"""Riya's CVE workflow, from her `configs/cve-intelligence.toml`, now in code.
 
 Her contracts (`agent_contracts.py`) and prompts (`prompts/cve/*.txt`) are used unchanged:
 - The contract `purpose` is the agent description that the planner and supervisor see.
@@ -7,11 +7,11 @@ Her contracts (`agent_contracts.py`) and prompts (`prompts/cve/*.txt`) are used 
   engine gives each agent a typed output (Report, Result, or Critique), so that section is
   replaced with `OUTPUT`.
 
-Graph roles: proposer and the four specialists are the team's agents. Her decider prompt is
+Graph roles: proposer and the four specialists are the workflow's agents. Her decider prompt is
 added to the supervisor, and her critic is the `critique` node.
 
 Her TOML graph was plan -> retrieve -> proposer -> the four specialists -> critic -> decider
-(revise: back to retrieve) -> policy -> guardrails -> human -> action. The `team` graph does
+(revise: back to retrieve) -> policy -> guardrails -> human -> action. The `supervisor` graph does
 the same work with a supervisor: it calls the proposer and the specialists as tools, and the
 critic sends the answer back to it.
 
@@ -24,7 +24,7 @@ from pathlib import Path
 
 from capstone.modules.cve_intelligence.agent_contracts import AGENT_CONTRACTS
 from capstone.skills import Skill
-from capstone.team import PROMPTS, Agent, Team
+from capstone.workflow import PROMPTS, Agent, Workflow
 
 HERE = Path(__file__).resolve().parent
 PROMPT_DIR = next(
@@ -164,7 +164,7 @@ def prompt(name: str) -> str:
     return text.split("OUTPUT REQUIREMENTS")[0].rstrip() + "\n\n" + OUTPUT
 
 
-TEAM = Team(
+WORKFLOW = Workflow(
     agents={
         name: Agent(AGENT_CONTRACTS[name].purpose, prompt(name), tools)
         for name, tools in TOOLS.items()

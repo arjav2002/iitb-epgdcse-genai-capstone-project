@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from langgraph.types import Command
 
 from capstone import cases, console, evaluation, logs, memory, runtime
-from capstone import team as teams
+from capstone import workflow as workflows
 from capstone.runtime import CLOSE, chat_model, open_graph
 from capstone.settings import Settings, load_settings
 
@@ -211,7 +211,7 @@ async def memory_review(graph, args) -> int:
 async def prompts_command(args) -> int:
     """Print the proposed prompt changes of a thread as a diff of the prompts in code."""
     settings = settings_of(args)
-    current = teams.load(settings.team).agent_prompts(settings.graph)
+    current = workflows.load(settings.workflow).agent_prompts(settings.graph)
     async with open_graph(settings, tools=[]) as graph:
         proposed = (await runtime.status(graph, args.thread))["state"].get("proposed_prompts", {})
     for agent, text in sorted(proposed.items()):
@@ -225,9 +225,9 @@ async def prompts_command(args) -> int:
 
 async def case_command(args) -> int:
     """Eval cases, with no model or server. The tool names come from the MCP server files and
-    the configured team."""
+    the configured workflow."""
     settings = settings_of(args)
-    tools = cases.known_tools(args.mcp, settings.team)
+    tools = cases.known_tools(args.mcp, settings.workflow)
     if args.action == "tools":
         found = cases.mcp_tools(args.mcp)
         for name in sorted(found):

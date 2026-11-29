@@ -1,4 +1,4 @@
-"""C1: one agent with all the tools of the team. It has no planner, no critic, and no
+"""C1: one agent with all the tools of the workflow. It has no planner, no critic, and no
 specialists: the instructor guide's single-agent baseline.
 
 START -> guard_input -> remember [-> summarize] -> work -> policy -> guard_output -> review ->
@@ -19,7 +19,11 @@ from capstone.tools import agent_tools
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
     p = parts(settings, models, tools)
     worker = p.agent(
-        "single", agent_tools(tools, p.crew.tools()), Result, p.actions, skills=p.crew.skills
+        "single",
+        agent_tools(tools, p.workflow.tools()),
+        Result,
+        p.actions,
+        skills=p.workflow.skills,
     )
 
     graph = StateGraph(State, input_schema=InputState)

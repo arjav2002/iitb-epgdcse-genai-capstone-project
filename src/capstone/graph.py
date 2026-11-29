@@ -1,10 +1,10 @@
 """The shared parts of the LangGraph graphs. Each graph has its own file in `capstone.graphs`:
 - `c0` (`graph: fixed`): one model call on the case text. The model has no tools.
 - `c1` (`graph: single`): one agent with all the tools.
-- `c2` (`graph: team`): specialists under a supervisor.
+- `c2` (`graph: supervisor`): specialists under a supervisor.
 
-Agents and prompts are code too (`capstone.team`). The JSON settings choose the graph, the team,
-the models, the MCP servers, the budgets, and the feature switches.
+Agents and prompts are code too (`capstone.workflow`). The JSON settings choose the graph, the
+workflow, the models, the MCP servers, the budgets, and the feature switches.
 
 All graphs start and end with the same code nodes: START -> guard_input -> remember
 -> ... -> policy -> guard_output -> review -> act -> episode -> END. Each graph file declares
@@ -73,7 +73,7 @@ from langgraph.types import Command, RetryPolicy, interrupt
 from langmem.short_term import SummarizationNode
 
 from capstone import citations, guardrails, memory, policies
-from capstone import team as teams
+from capstone import workflow as workflows
 from capstone.logs import get_logger
 from capstone.schemas import (
     Action,
@@ -219,8 +219,8 @@ def memory_section(title: str, items) -> str:
 def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNamespace:
     """The nodes, routers, and agent factory that the graph files (`capstone.graphs`) use."""
     features, budget, keys = settings.features, settings.budget, settings.evidence
-    crew = teams.load(settings.team)
-    prompts = crew.prompts
+    workflow = workflows.load(settings.workflow)
+    prompts = workflow.prompts
     by_name = {t.name: t for t in tools}
     rules = policies.load(settings.policies)
 
@@ -254,7 +254,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         )
 
     remembering = session_memory_tools() if features.session_memory else []
-    defaults = crew.agent_prompts(settings.graph)
+    defaults = workflow.agent_prompts(settings.graph)
 
     def agent(
         name: str,
@@ -298,7 +298,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             name=name,
         )
 
-    roster = crew.roster()
+    roster = workflow.roster()
     actions = action_catalogue([by_name[n] for n in settings.action_tools if n in by_name])
 
     async def recall(state: State, store) -> None:
@@ -758,7 +758,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         models=models,
         tools=tools,
         by_name=by_name,
-        crew=crew,
+        workflow=workflow,
         keys=keys,
         agent=agent,
         roster=roster,

@@ -13,7 +13,7 @@ Settings: `--config NAME` activates `configs/NAME.json` (`cve` paid OpenRouter, 
 OpenRouter models, `local` a local server, `base`). To add a setting, add a file to `configs/`.
 `--config` also takes a path to a JSON file. `--provider` is
 `openrouter` or `local` (an OpenAI-compatible server at `--base-url`, default `http://127.0.0.1:11434/v1`).
-`--model` sets the agent and judge model, and `--graph` the graph (`fixed`, `single`, `team`).
+`--model` sets the agent and judge model, and `--graph` the graph (`fixed`, `single`, `supervisor`).
 `--api-key` sets the key for this run only: it goes in the environment of the run, never in a
 file. With an override, the script writes the config that it uses to
 `artifacts/configs/<thread>.json` and prints the path.
@@ -197,7 +197,7 @@ def main() -> int:
     parser.add_argument("--model", help="The agent and judge model, for example qwen3:8b.")
     parser.add_argument("--base-url", help="The provider URL, for example of a local server.")
     parser.add_argument("--api-key", help="The key for this run only. It is not saved.")
-    parser.add_argument("--graph", choices=["fixed", "single", "team"], help="C0, C1, or C2.")
+    parser.add_argument("--graph", choices=["fixed", "single", "supervisor"], help="C0, C1, or C2.")
     parser.add_argument("--thread", help="The thread id. The default is a new id.")
     parser.add_argument(
         "--out", help="The transcript file. Default: artifacts/transcripts/<thread>.txt"

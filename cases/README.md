@@ -71,7 +71,7 @@ The check gives the file and line number of each problem. It finds these problem
   `awaiting_review`, or `rejected`;
 - a tool name in `expect` or `case_tools` is not a tool. The names come from the
   `@mcp.tool` functions in `MCP/*_mcp.py`, plus `load_skill` and the specialists of the
-  configured team.
+  configured workflow.
 
 
 ### The keys
@@ -127,6 +127,6 @@ To run only some cases, give their IDs with `--case`, for example
 `eval cases/held_out/ --case IMP-010 --case RAG-004`.
 
 
-To compare C0, C1, and C2, change `graph` in the config to `fixed`, `single`, or `team`, and run
+To compare C0, C1, and C2, change `graph` in the config to `fixed`, `single`, or `supervisor`, and run
 the same cases again. The output gives the pass rate, the blocks, the attacks, p50 and p95
 seconds, and the tokens. `--out` writes each case result to a file.

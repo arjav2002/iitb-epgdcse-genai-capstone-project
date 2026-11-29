@@ -1,7 +1,7 @@
 {
   "version": "cve-18",
-  "graph": "team",
-  "team": "capstone.modules.cve_intelligence.team:TEAM",
+  "graph": "supervisor",
+  "workflow": "capstone.modules.cve_intelligence.workflow:WORKFLOW",
   "database": "postgresql://capstone@localhost:1465/capstone",
   "checkpoint_log": "runs",
   "models": {

@@ -3,32 +3,34 @@ import dataclasses
 import pytest
 from conftest import ROOT
 
-from capstone import team
+from capstone import workflow
 from capstone.modules.cve_intelligence.agent_contracts import AGENT_CONTRACTS
-from capstone.modules.cve_intelligence.team import BRIEF
+from capstone.modules.cve_intelligence.workflow import BRIEF
 from capstone.settings import load_settings
 
 
 def test_the_configs_name_teams_that_load():
     for name in ("base.json", "cve.json"):
-        team.load(load_settings(ROOT / "configs" / name).team)
+        workflow.load(load_settings(ROOT / "configs" / name).workflow)
 
 
 def test_a_team_needs_agents_and_every_step_prompt(monkeypatch):
     import conftest
 
-    monkeypatch.setattr(conftest, "EMPTY", dataclasses.replace(team.TEAM, agents={}), raising=False)
     monkeypatch.setattr(
-        conftest, "NO_CRITIC", dataclasses.replace(team.TEAM, prompts={}), raising=False
+        conftest, "EMPTY", dataclasses.replace(workflow.WORKFLOW, agents={}), raising=False
+    )
+    monkeypatch.setattr(
+        conftest, "NO_CRITIC", dataclasses.replace(workflow.WORKFLOW, prompts={}), raising=False
     )
     with pytest.raises(ValueError, match="at least one agent"):
-        team.load("conftest:EMPTY")
+        workflow.load("conftest:EMPTY")
     with pytest.raises(ValueError, match="no prompt"):
-        team.load("conftest:NO_CRITIC")
+        workflow.load("conftest:NO_CRITIC")
 
 
 def test_riyas_cve_team_uses_her_contracts_and_prompts():
-    cve = team.load("capstone.modules.cve_intelligence.team:TEAM")
+    cve = workflow.load("capstone.modules.cve_intelligence.workflow:WORKFLOW")
     assert set(cve.agents) == {
         "proposer",
         "threat_intel",

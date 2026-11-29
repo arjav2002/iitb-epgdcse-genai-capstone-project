@@ -55,13 +55,13 @@ def writes(call: ast.Call | None) -> bool:
     return False
 
 
-def known_tools(mcp_dir: Path | str = "MCP", team_path: str = "") -> set[str]:
+def known_tools(mcp_dir: Path | str = "MCP", workflow_path: str = "") -> set[str]:
     """The MCP tools, the engine's own tools, and the specialists (C2 calls them as tools)."""
     names = set(mcp_tools(mcp_dir)) | ENGINE_TOOLS
-    if team_path:
-        from capstone import team
+    if workflow_path:
+        from capstone import workflow
 
-        names |= set(team.load(team_path).agents)
+        names |= set(workflow.load(workflow_path).agents)
     return names
 
 

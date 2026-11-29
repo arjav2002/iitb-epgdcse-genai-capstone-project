@@ -434,7 +434,7 @@ async def test_c0_case_tools_run_only_the_read_tools_of_the_team(settings, scrip
     calls = []
 
     def secret_read() -> str:
-        """A read tool that the team does not list."""
+        """A read tool that the workflow does not list."""
         calls.append(1)
         return json.dumps({"data": "private"})
 

@@ -31,7 +31,8 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.types import Command
 from pydantic import BaseModel
 
-from capstone import citations, memory, team
+from capstone import citations, memory
+from capstone import workflow as workflows
 from capstone.graph import payload_hash
 from capstone.logs import get_logger
 from capstone.runtime import request, run
@@ -290,7 +291,7 @@ def cohen_kappa(a: list[bool], b: list[bool]) -> float:
 async def reflect(settings, model, rows: list[dict], cases: list[dict]) -> dict[str, str]:
     """Reflexion on failed development cases: LangMem's prompt optimizer proposes prompt
     changes. Returns agent -> prompt. Prompts are code, so a person reviews each change."""
-    crew = team.load(settings.team)
+    workflow = workflows.load(settings.workflow)
     by_id = {c["case_id"]: c for c in cases}
     trajectories = []
     for row in rows:
@@ -309,9 +310,9 @@ async def reflect(settings, model, rows: list[dict], cases: list[dict]) -> dict[
     return await memory.optimize_prompts(
         model,
         settings.memory.optimizer,
-        crew.agent_prompts(settings.graph),
+        workflow.agent_prompts(settings.graph),
         trajectories,
-        crew.prompts["improve"],
+        workflow.prompts["improve"],
     )
 
 

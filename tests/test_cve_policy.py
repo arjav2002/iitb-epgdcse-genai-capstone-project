@@ -2,7 +2,7 @@ import dataclasses
 import json
 
 import pytest
-from conftest import PLAN, TEAM, result
+from conftest import PLAN, WORKFLOW, result
 from langchain_core.tools import StructuredTool
 from langgraph.types import Command
 
@@ -16,13 +16,15 @@ READ = {"call": "run_readonly_sql", "args": {"sql": "SELECT cve_id FROM app.expo
 CITE = {"passage_id": "run_readonly_sql", "quote": "CVE-2021-44228"}
 """The agent reads the finding, and cites the reply: an action needs evidence."""
 READER = dataclasses.replace(
-    TEAM,
+    WORKFLOW,
     agents={
-        **TEAM.agents,
-        "researcher": dataclasses.replace(TEAM.agents["researcher"], tools=("run_readonly_sql",)),
+        **WORKFLOW.agents,
+        "researcher": dataclasses.replace(
+            WORKFLOW.agents["researcher"], tools=("run_readonly_sql",)
+        ),
     },
 )
-"""The test team, whose researcher can read the finding."""
+"""The test workflow, whose researcher can read the finding."""
 
 
 def mcp_text(value) -> list[dict]:
@@ -130,7 +132,7 @@ def draft_graph(settings, scripted, tools):
         graph="single",
         features={"critic": False},
         policies=[RULE],
-        team="test_cve_policy:READER",
+        workflow="test_cve_policy:READER",
         action_tools=["create_assessment_draft"],
         approval_argument="",
     )
@@ -178,7 +180,7 @@ async def test_the_write_gets_the_reviewer_of_the_approval_not_the_model_name(se
         graph="single",
         features={"critic": False},
         policies=[RULE],
-        team="test_cve_policy:READER",
+        workflow="test_cve_policy:READER",
         action_tools=["create_assessment_draft"],
         reviewer_argument="approved_by",
     )

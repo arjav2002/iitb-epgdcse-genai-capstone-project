@@ -18,22 +18,24 @@ from langchain_core.tools import StructuredTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 
-from capstone import team
+from capstone import workflow
 from capstone.graph import Models
 from capstone.settings import Settings, load_settings
 from capstone.skills import Skill
 
 ROOT = Path(__file__).resolve().parents[1]
-TEAM = dataclasses.replace(
-    team.TEAM,
+WORKFLOW = dataclasses.replace(
+    workflow.WORKFLOW,
     agents={
-        **team.TEAM.agents,
-        "researcher": dataclasses.replace(team.TEAM.agents["researcher"], tools=("lookup",)),
+        **workflow.WORKFLOW.agents,
+        "researcher": dataclasses.replace(
+            workflow.WORKFLOW.agents["researcher"], tools=("lookup",)
+        ),
     },
 )
-"""The neutral team, with the example `lookup` tool for the researcher."""
-SKILLED = dataclasses.replace(TEAM, skills={"research": Skill("Find passages.", ("lookup",))})
-"""The same team, whose `single` agent loads `lookup` with the `research` skill."""
+"""The neutral workflow, with the example `lookup` tool for the researcher."""
+SKILLED = dataclasses.replace(WORKFLOW, skills={"research": Skill("Find passages.", ("lookup",))})
+"""The same workflow, whose `single` agent loads `lookup` with the `research` skill."""
 
 
 class ScriptedModel(BaseChatModel):
@@ -141,7 +143,7 @@ def settings(database):
     def make(**changes):
         data = load_settings(ROOT / "configs" / "base.json").model_dump()
         data["database"] = database
-        data["team"] = "conftest:TEAM"
+        data["workflow"] = "conftest:WORKFLOW"
         data["action_tools"] = ["record"]
         data["approval_argument"] = "approval"
         data["features"]["reflexion"] = False

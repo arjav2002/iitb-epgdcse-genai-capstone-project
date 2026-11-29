@@ -36,7 +36,7 @@ async def case_data(
     tools: list[BaseTool], calls: list[dict], allowed: list[str], limit: int
 ) -> dict[str, str]:
     """Passage ID -> the JSON output of each read tool call. A failed call is case data too.
-    Only the read tools of the team (`allowed`) run, as in C1 and C2, and each tool runs at
+    Only the read tools of the workflow (`allowed`) run, as in C1 and C2, and each tool runs at
     most `limit` times (`budget.tool_calls`)."""
     by_name, data, runs = {t.name: t for t in tools if t.name in allowed}, {}, {}
     for call in calls:
@@ -72,7 +72,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
 
     async def answer(state: State):
         data = await case_data(
-            tools, state.get("case_tools") or [], p.crew.tools(), settings.budget.tool_calls
+            tools, state.get("case_tools") or [], p.workflow.tools(), settings.budget.tool_calls
         )
         blocks = "".join(f"\n\n### {pid}\n{text}{marked(pid, text)}" for pid, text in data.items())
         result, messages = await ask(model, state["request"] + blocks)

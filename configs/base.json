@@ -1,7 +1,7 @@
 {
   "version": "base-10",
-  "graph": "team",
-  "team": "capstone.team:TEAM",
+  "graph": "supervisor",
+  "workflow": "capstone.workflow:WORKFLOW",
   "database": "postgresql://capstone@localhost:1465/capstone",
   "checkpoint_log": "runs",
   "models": {

@@ -11,8 +11,8 @@ from capstone import cases
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "cases"
-TEAM = json.loads((ROOT / "configs" / "cve.json").read_text("utf-8"))["team"]
-TOOLS = cases.known_tools(ROOT / "MCP", TEAM)
+WORKFLOW = json.loads((ROOT / "configs" / "cve.json").read_text("utf-8"))["workflow"]
+TOOLS = cases.known_tools(ROOT / "MCP", WORKFLOW)
 ALL = cases.read(CASES)
 
 

@@ -1,4 +1,4 @@
-"""C2 (`graph: team`): a supervisor and a team of specialists, in the same plan -> work ->
+"""C2 (`graph: supervisor`): a supervisor and its specialists, in the same plan -> work ->
 critique loop as C1.
 
 START -> guard_input -> remember [-> summarize] -> plan -> work -> critique -> policy ->
@@ -48,7 +48,7 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     )
     specialists = [
         specialist(n, a.description, p.agent(n, agent_tools(tools, list(a.tools)), Report), p.keys)
-        for n, a in p.crew.agents.items()
+        for n, a in p.workflow.agents.items()
     ]
     boss = p.agent("supervisor", specialists, Result, f"\n\nAgents:\n{p.roster}{p.actions}")
     critic = p.agent("critic", [], Critique)

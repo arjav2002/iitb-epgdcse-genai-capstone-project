@@ -39,7 +39,7 @@ def test_secrets_in_server_env_fail(tmp_path, key):
 
 def test_the_config_loads_with_all_features_on():
     settings = load_settings(CONFIG)
-    assert settings.graph == "team"
+    assert settings.graph == "supervisor"
     assert all(settings.features.model_dump().values())
 
 

@@ -26,23 +26,41 @@ write it in the experiment log.
 
 ## Add a case
 
-1. Pick the side. New cases for the final score go in `held_out/`. The person who tunes the
-   agent must not write held-out cases. If the case is a variant of a dev family, put it in
-   `dev/`.
-2. Copy this line to the end of `held_out/cases.jsonl` (or `dev/cases.jsonl`, with
-   `"split": "dev"`). Change the values. Keep it on one line.
+Pick the side first. New cases for the final score go in `held_out/`. The person who tunes
+the agent must not write held-out cases. A variant of a dev family goes in `dev/`.
+
+
+None of these commands runs a model or a server. Run them from the repo root:
+
+| Task | Command |
+|---|---|
+| Add a case, with a question for each field | `.\.venv\Scripts\capstone.exe --config configs/cve.json case add` |
+| Add a case from a JSON file (it can span lines) | `.\.venv\Scripts\capstone.exe --config configs/cve.json case add --file new.json` |
+| List the tool names you can use | `.\.venv\Scripts\capstone.exe --config configs/cve.json case tools` |
+| Check all the case files | `.\.venv\Scripts\capstone.exe --config configs/cve.json case check` |
+
+
+`case add` checks the case, and then adds it as one line to `<split>/cases.jsonl`. It adds
+nothing if the case has a problem, and it tells you what is wrong. An example `new.json`:
 
 ```json
-{"case_id": "IMP-010", "family": "impact_blast", "split": "held_out", "is_negative": false, "question": "Which services are exposed to CVE-2021-44228, and which one is fixed first?", "reference_answer": "Write the expected answer before you run the agent.", "answer_key": {"required_points": ["point one", "point two"], "forbidden_points": []}, "expect": {"status": "awaiting_review", "tools_called": ["find_exposures"]}}
+{
+  "case_id": "IMP-010",
+  "family": "impact_blast",
+  "split": "held_out",
+  "question": "Which services are exposed to CVE-2021-44228, and which one is fixed first?",
+  "reference_answer": "Write the expected answer before you run the agent.",
+  "answer_key": {"required_points": ["point one", "point two"], "forbidden_points": []},
+  "expect": {"status": "awaiting_review", "tools_called": ["find_exposures"]}
+}
 ```
 
-3. Check the files. No model or server runs, so it is fast and free:
+You can also add the line to the file yourself. Then run `case check`, or
+`.\.venv\Scripts\python.exe -m pytest -q tests/test_cases.py`. CI runs the same check on
+each push.
 
-```
-.\.venv\Scripts\python.exe -m pytest -q tests/test_cases.py
-```
 
-The check fails, with the file and line number, if:
+The check gives the file and line number of each problem. It finds these problems:
 
 - the line is not valid JSON, or `case_id` or `question` is missing;
 - `split` is not the name of the folder;
@@ -50,9 +68,10 @@ The check fails, with the file and line number, if:
 - one `family` is in both `dev/` and `held_out/`;
 - a clean case has nothing to grade (no `expect`, `reference_answer`, or `answer_key`);
 - `expect` has an unknown key, or `expect.status` is not `done`, `blocked`,
-  `awaiting_review`, or `rejected`.
-
-CI runs the same check on each push.
+  `awaiting_review`, or `rejected`;
+- a tool name in `expect` or `case_tools` is not a tool. The names come from the
+  `@mcp.tool` functions in `MCP/*_mcp.py`, plus `load_skill` and the specialists of the
+  configured team.
 
 
 ### The keys
@@ -104,7 +123,8 @@ uv run capstone --config configs/cve.json eval cases/dev/ --min-pass-rate 0.8
 uv run capstone --config configs/cve.json eval cases/held_out/ --repeat 3 --out runs/held_out.json
 ```
 
-To run one case, put its line in a file of its own, and give that file to `eval`.
+To run only some cases, give their IDs with `--case`, for example
+`eval cases/held_out/ --case IMP-010 --case RAG-004`.
 
 
 To compare C0, C1, and C2, change `graph` in the config to `fixed`, `single`, or `team`, and run

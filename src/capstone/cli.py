@@ -1,4 +1,5 @@
-"""Command line: run, review, resume, close, evaluate, memory, prompts, forget, and the graph."""
+"""Command line: run, review, resume, close, evaluate, memory, prompts, forget, case, and the
+graph."""
 
 import argparse
 import asyncio
@@ -11,7 +12,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 from langgraph.types import Command
 
-from capstone import console, evaluation, logs, memory, runtime
+from capstone import cases, console, evaluation, logs, memory, runtime
 from capstone import team as teams
 from capstone.runtime import CLOSE, chat_model, open_graph
 from capstone.settings import Settings, load_settings
@@ -99,6 +100,12 @@ async def evaluate(args) -> int:
     features = settings.features.model_copy(update={"reflexion": False})
     settings = settings.model_copy(update={"features": features})
     cases = evaluation.load_cases(args.cases, args.split)
+    if args.case:
+        missing = sorted(set(args.case) - {c["case_id"] for c in cases})
+        if missing:
+            log.error("eval_case_not_found", cases=missing, path=args.cases)
+            return 2
+        cases = [c for c in cases if c["case_id"] in args.case]
     if args.reflect and any(c.get("split") != "dev" for c in cases):
         log.error("reflect_needs_dev_split", hint="use --split dev")
         return 2
@@ -216,6 +223,33 @@ async def prompts_command(args) -> int:
     return 0
 
 
+async def case_command(args) -> int:
+    """Eval cases, with no model or server. The tool names come from the MCP server files and
+    the configured team."""
+    settings = settings_of(args)
+    tools = cases.known_tools(args.mcp, settings.team)
+    if args.action == "tools":
+        found = cases.mcp_tools(args.mcp)
+        for name in sorted(found):
+            tool = found[name]
+            print(f"{name:32} {tool.server:16} {'write' if tool.write else 'read'}")
+        for name in sorted(tools - set(found)):
+            print(f"{name:32} {'engine':16} read")
+        return 0
+    if args.action == "check":
+        found = cases.check_all(args.cases, tools)
+        print("\n".join(found) if found else "All cases are fine.")
+        return 1 if found else 0
+    case = json.loads(Path(args.file).read_text("utf-8")) if args.file else cases.ask()
+    try:
+        path = cases.add(case, args.cases, tools)
+    except ValueError as error:
+        print(f"Not added: {error}")
+        return 1
+    print(f"Added {case['case_id']} to {path}")
+    return 0
+
+
 async def forget(args) -> int:
     async with open_graph(settings_of(args), tools=[]) as graph:
         show(await runtime.forget_thread(graph, args.thread))
@@ -257,6 +291,9 @@ def parser() -> argparse.ArgumentParser:
     p = commands.add_parser("eval")
     p.add_argument("cases", help="A JSONL file or a folder of them.")
     p.add_argument("--split", help="Only the cases of this split, for example dev or static.")
+    p.add_argument(
+        "--case", action="append", help="Only this case ID. Give it again for more cases."
+    )
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--timeout", type=float, default=300)
     p.add_argument("--min-pass-rate", type=float)
@@ -288,6 +325,13 @@ def parser() -> argparse.ArgumentParser:
     p = commands.add_parser("forget", help="Delete a thread and its session memory.")
     p.add_argument("thread")
     p.set_defaults(handler=forget)
+
+    p = commands.add_parser("case", help="Eval cases: add one, check them all, list the tools.")
+    p.add_argument("action", choices=["add", "check", "tools"])
+    p.add_argument("--file", help="For add: a JSON file with one case. It can span lines.")
+    p.add_argument("--cases", default="cases", help="The folder with dev/ and held_out/.")
+    p.add_argument("--mcp", default="MCP", help="The folder with the MCP server files.")
+    p.set_defaults(handler=case_command)
     return root
 
 

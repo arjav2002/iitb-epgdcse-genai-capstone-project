@@ -82,10 +82,12 @@ def key(call: dict) -> tuple[str, str]:
 
 
 def earlier(call: dict, messages: list) -> ToolMessage | bool | None:
-    """The result of an earlier call in `messages` with the same tool and arguments. True if
-    that call has no result yet (the same call twice in one turn): the first of the two runs, and
-    the later one is refused. None if there is no such call, or if its result is an error: a
-    refused or failed call can run again."""
+    """The result of an earlier call of this run in `messages` with the same tool and arguments.
+    True if that call has no result yet (the same call twice in one turn): the first of the two
+    runs, and the later one is refused. None if there is no such call, or if its result is an
+    error: a refused or failed call can run again. A call of an earlier turn runs again, because
+    its data can be out of date (for example after an approved write)."""
+    messages = messages[run_start(messages) :]
     ids = set()
     for m in messages:
         if not isinstance(m, AIMessage):
@@ -155,12 +157,13 @@ class ToolHooks(AgentMiddleware):
             log.warning(
                 "tool_failed", agent=self.agent, tool=call["name"], error=type(error).__name__
             )
-            return refusal(call, f"{type(error).__name__}: {error}")
+            result = refusal(call, f"{type(error).__name__}: {error}")
         if isinstance(result, ToolMessage):
+            # An error text comes from the server too, so it gets the same scrub and mark.
             result.content = guardrails.scrub_content(result.content)
             result.artifact = guardrails.scrub_content(result.artifact)
-        if isinstance(result, ToolMessage) and result.status != "error":
-            if citations.text(result.content).lstrip()[:1] in ("{", "["):
+            json_reply = citations.text(result.content).lstrip()[:1] in ("{", "[")
+            if result.status != "error" and json_reply:
                 pid = citations.passage_name(call["name"], call["args"])
                 result.content = citations.labelled(pid, result.content)
             if guardrails.INJECTION.search(guardrails.normal(citations.text(result.content))):

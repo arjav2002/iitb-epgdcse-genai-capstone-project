@@ -142,6 +142,13 @@ def payload_hash(action: dict) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def failed(output) -> bool:
+    """True when a write tool's reply says that it failed: `{"ok": false}`, as JSON text or
+    in MCP text blocks (`MCP/*_mcp.py` `err()`)."""
+    found = policies.payload(output)
+    return isinstance(found, dict) and found.get("ok") is False
+
+
 async def ask(agent, content: str, history: list[AnyMessage] = ()) -> tuple[dict, list]:
     """The typed answer of one agent run, and the new messages of that run. The agent sees
     `history` and then `content`; `content` is not in the returned messages."""
@@ -334,18 +341,25 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
                 "guardrail_findings": [],
                 "messages": [HumanMessage(state["request"])],
             }
-        findings = await guardrails.check(models.guard, state["request"])
-        if not findings and settings.guardrails.scope:
-            if not await guardrails.in_scope(
-                models.default, settings.guardrails.scope, state["request"]
-            ):
-                findings = ["out_of_scope"]
-        if findings:
-            log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
-            return {**fresh, "status": "blocked", "guardrail_findings": findings}
+        # Secrets and identifiers go before any model sees the request, the guard and scope
+        # models too. The local rules read the raw text, so a mask cannot hide a phrase.
         request, masked = guardrails.mask(
             guardrails.scrub(state["request"]), settings.guardrails.mask
         )
+        findings = guardrails.rule_findings(state["request"])
+        findings += await guardrails.classify(models.guard, request)
+        if not findings and settings.guardrails.scope:
+            if not await guardrails.in_scope(models.default, settings.guardrails.scope, request):
+                findings = ["out_of_scope"]
+        if findings:
+            log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
+            # The checkpoint keeps only the masked request.
+            return {
+                **fresh,
+                "status": "blocked",
+                "guardrail_findings": findings,
+                "request": request,
+            }
         return {
             **fresh,
             "status": "running",
@@ -653,6 +667,8 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         request = {"action": action, "payload_sha256": expected}
         if notes := state.get("policy_notes"):
             request["policy_notes"] = notes
+        if objections := (state.get("critique") or {}).get("objections"):
+            request["open_objections"] = objections
         decision = interrupt(request)
         kind = decision.get("decision") if isinstance(decision, dict) else None
         log.info(
@@ -687,11 +703,13 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         update = await write(state, runtime)
         action = state["result"]["action"]
         if update["status"] == "blocked":
-            reply, failed = {"error": update["violations"]}, True
+            reply, failed_ = {"error": update["violations"]}, True
+            if update.get("action_result") is not None:
+                reply["result"] = update["action_result"]
         else:
             log.info("action_done", thread_id=thread(), tool=action["tool"])
-            reply, failed = update["action_result"], False
-        messages = action_messages(action, payload_hash(action), reply, failed)
+            reply, failed_ = update["action_result"], False
+        messages = action_messages(action, payload_hash(action), reply, failed_)
         return {**update, "messages": messages}
 
     async def write(state: State, runtime: Runtime):
@@ -714,7 +732,14 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
             if not (reviewer := (state.get("review") or {}).get("reviewer")):
                 return {"status": "blocked", "violations": ["approval_has_no_reviewer"]}
             arguments[name] = str(reviewer)
-        output = json.loads(json.dumps(await tool.ainvoke(arguments), default=str))
+        try:
+            output = json.loads(json.dumps(await tool.ainvoke(arguments), default=str))
+        except Exception as error:  # noqa: BLE001 - the reviewer sees the failure and can approve again
+            output = {"ok": False, "error": guardrails.scrub(f"{type(error).__name__}: {error}")}
+        if failed(output):
+            # Not kept under the hash, so the same approved action can run again.
+            log.warning("action_failed", thread_id=thread(), tool=action["tool"])
+            return {"status": "blocked", "violations": ["action_failed"], "action_result": output}
         if store is not None:
             await store.aput(actions, sha, {"action": action, "result": output})
         return {"status": "done", "action_result": output}

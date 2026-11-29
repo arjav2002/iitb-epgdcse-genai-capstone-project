@@ -131,7 +131,3 @@ async def classify(model: BaseChatModel | None, text: str) -> list[str]:
     if first == "unsafe":
         return [f"unsafe:{lines[1].strip() if len(lines) > 1 else 'unknown'}"]
     return ["guard_reply_not_understood"]
-
-
-async def check(model: BaseChatModel | None, text: str) -> list[str]:
-    return rule_findings(text) + await classify(model, text)

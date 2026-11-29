@@ -35,14 +35,14 @@ each agent. `PROMPTS` gives the node prompts that it changes. The graph is in it
 
 To add a workflow:
 
-1. Make a file, for example `src/capstone/modules/my_case/workflow.py`:
+1. Make a file, for example `src/capstone/modules/my_use_case/workflow.py`:
 
    ```python
    from capstone.workflow import Agent, Workflow
    from capstone.workflows import SingleAgent, Supervisor
 
 
-   class MyCase(Workflow):
+   class MyUseCase(Workflow):
        AGENTS = {
            "researcher": Agent(
                description="Finds evidence.",
@@ -52,13 +52,13 @@ To add a workflow:
        }
 
 
-   class MyCaseSingleAgent(MyCase, SingleAgent): ...
-   class MyCaseSupervisor(MyCase, Supervisor): ...
+   class MyUseCaseSingleAgent(MyUseCase, SingleAgent): ...
+   class MyUseCaseSupervisor(MyUseCase, Supervisor): ...
    ```
 
-   `MyCase` holds what its workflows share. The node prompts are `DEFAULT_PROMPTS`. To change
+   `MyUseCase` holds what its workflows share. The node prompts are `DEFAULT_PROMPTS`. To change
    one, set `PROMPTS = {"critic": "..."}`.
-2. Copy a config, and set `"workflow": "capstone.modules.my_case.workflow:MyCaseSupervisor"` in it.
+2. Copy a config, and set `"workflow": "capstone.modules.my_use_case.workflow:MyUseCaseSupervisor"` in it.
 3. To see the tool names that an agent can use, run
    `uv run capstone --config configs/cve.json case tools`.
 
@@ -358,7 +358,7 @@ from capstone.workflow import Agent, Workflow
 from capstone.workflows import FixedPath, SingleAgent, Supervisor
 
 
-class MyCase(Workflow):
+class MyUseCase(Workflow):
     AGENTS = {
         "researcher": Agent(
             description="Finds and cites evidence for a question.",
@@ -368,13 +368,13 @@ class MyCase(Workflow):
     }
 
 
-class MyCaseFixedPath(MyCase, FixedPath): ...
-class MyCaseSingleAgent(MyCase, SingleAgent): ...
-class MyCaseSupervisor(MyCase, Supervisor): ...
+class MyUseCaseFixedPath(MyUseCase, FixedPath): ...
+class MyUseCaseSingleAgent(MyUseCase, SingleAgent): ...
+class MyUseCaseSupervisor(MyUseCase, Supervisor): ...
 ```
 
-Then set `"workflow": "capstone.modules.my_case.workflow:MyCaseSupervisor"` in the config.
-The three workflows share `MyCase`, so E1 compares only the graph shape.
+Then set `"workflow": "capstone.modules.my_use_case.workflow:MyUseCaseSupervisor"` in the config.
+The three workflows share `MyUseCase`, so E1 compares only the graph shape.
 
 - To add an agent, add an entry to `AGENTS`. To remove one, delete its entry.
 - To give an agent a tool, add the tool name to its `tools`. An agent gets only read tools.

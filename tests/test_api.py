@@ -61,7 +61,7 @@ def test_metrics_count_log_events_and_need_no_secret_labels(client):
     logs.get_logger("t").warning("guardrail_block", thread_id="t1", stage="input", findings=["x"])
     logs.get_logger("t").info("run_end", thread_id="t1", status="done", error=None, seconds=1.5)
     http, _ = client
-    body = http.get("/metrics").text
+    body = http.get("/capstone/metrics").text
     assert 'capstone_model_cost_usd_total{kind="chat",model="m1"}' in body
     assert 'capstone_blocks_total{stage="guardrail_input"}' in body
     assert 'capstone_run_seconds_count{status="done"}' in body
@@ -111,8 +111,8 @@ async def test_only_a_reviewer_answers_a_review_and_the_server_names_the_reviewe
 
 def test_the_langgraph_server_mounts_metrics_behind_the_token():
     """`langgraph dev` and `langgraph build` serve `capstone.api:app` with our auth, so
-    Prometheus scrapes `/metrics` on the server port with the operator bearer token."""
+    Prometheus scrapes `/capstone/metrics` on the server port with the operator bearer token."""
     config = json.loads((Path(__file__).parents[1] / "langgraph.json").read_text("utf-8"))
     assert config["http"] == {"app": "capstone.api:app", "enable_custom_route_auth": True}
     assert config["auth"]["path"] == "capstone.auth:auth"
-    assert "/metrics" in {route.path for route in app.routes}
+    assert "/capstone/metrics" in {route.path for route in app.routes}

@@ -740,7 +740,9 @@ All code logs through `capstone.logs.get_logger(name)`. Each event is one JSON l
 with secrets removed. [`capstone.metrics`](src/capstone/metrics.py) counts the events.
 Set the level with `--log-level`.
 
-`GET /metrics` gives Prometheus metrics, with the same bearer token as the other routes.
+`GET /capstone/metrics` gives our Prometheus metrics, with the same bearer token as the other
+routes. The LangGraph server keeps `GET /metrics` for its own `lg_api_*` worker metrics, without a
+token.
 [`capstone.metrics`](src/capstone/metrics.py) counts them from the log events: the cost of each model, tool calls, blocks,
 reviews, and the run seconds by status. The labels never hold thread IDs or user text. Runs are
 counted from `run_end`. The `runtime.RunLog` callback writes it for

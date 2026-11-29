@@ -1,7 +1,8 @@
 """Prometheus metrics, counted from the log events.
 
 Each metric comes from an event that the engine already logs, so the logs and the metrics
-always agree. `capstone.logs` gives each event to `observe`. `GET /metrics` shows the values.
+always agree. `capstone.logs` gives each event to `observe`. `GET /capstone/metrics` shows
+the values.
 Labels are only names from the config (models, agents, tools), never thread IDs or user text."""
 
 from typing import Any

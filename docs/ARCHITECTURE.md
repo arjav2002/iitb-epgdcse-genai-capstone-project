@@ -37,7 +37,7 @@ flowchart LR
     graph <--> pg[(Postgres<br/>checkpoints + LangMem store)]
     graph --> models[OpenRouter or local models<br/>capstone.inference]
     graph --> logs[JSON logs + runs/*.jsonl]
-    logs --> metrics[/metrics for Prometheus/]
+    logs --> metrics["GET /capstone/metrics for Prometheus"]
 ```
 
 The graph of the default config (C2) is below. To print it, run

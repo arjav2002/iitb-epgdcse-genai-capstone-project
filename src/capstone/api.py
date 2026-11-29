@@ -29,9 +29,10 @@ Name = Annotated[str, Field(min_length=1, max_length=100)]
 app = FastAPI(title="capstone")
 
 
-@app.get("/metrics")
+@app.get("/capstone/metrics")
 async def prometheus_metrics():
-    """Prometheus metrics. The same bearer token as the other routes is needed."""
+    """Prometheus metrics. The same bearer token as the other routes is needed. Not `/metrics`:
+    the LangGraph server keeps that path for its own `lg_api_*` metrics, without auth."""
     return Response(metrics.render(), media_type=CONTENT_TYPE_LATEST)
 
 

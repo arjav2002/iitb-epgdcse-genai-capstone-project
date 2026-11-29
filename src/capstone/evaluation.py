@@ -310,7 +310,7 @@ async def reflect(settings, model, rows: list[dict], cases: list[dict]) -> dict[
     return await memory.optimize_prompts(
         model,
         settings.memory.optimizer,
-        workflow.agent_prompts(settings.graph),
+        workflow.agent_prompts(),
         trajectories,
         workflow.prompts["improve"],
     )

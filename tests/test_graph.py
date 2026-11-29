@@ -37,7 +37,7 @@ async def test_single_agent_calls_tools_directly(settings, scripted, local_tools
         Result=[{"call": "lookup", "args": {"query": "topic"}}, result(citations=[CITE])],
         Critique=[NO_OBJECTIONS],
     )
-    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+    async with open_graph(settings(workflow="conftest:Single"), models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
 
@@ -52,7 +52,7 @@ async def test_c0_is_one_model_call_on_the_case_text_with_no_tools_in_the_graph(
         {"tool": "record", "args": {"title": "not a read tool"}},
     ]
     tools, written = local_tools
-    async with open_graph(settings(graph="fixed"), models, tools) as graph:
+    async with open_graph(settings(workflow="conftest:Fixed"), models, tools) as graph:
         nodes = set(graph.get_graph().nodes)
         outcome = await runtime.run(graph, "t1", runtime.request("Question", context))
     state = outcome["state"]
@@ -73,7 +73,7 @@ async def test_c0_does_not_ask_again_after_an_invalid_citation(settings, scripte
     made_up = {"passage_id": "case:lookup", "quote": "Words the passage does not have"}
     models = scripted(Result=[result(citations=[made_up]), result(citations=[])])
     context = [{"tool": "lookup", "args": {"query": "Ghostcat"}}]
-    async with open_graph(settings(graph="fixed"), models, local_tools[0]) as graph:
+    async with open_graph(settings(workflow="conftest:Fixed"), models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question", context))
     assert outcome["status"] == "blocked"
     assert outcome["state"]["violations"] == ["citation_quote_not_in_passage:case:lookup"]
@@ -87,7 +87,7 @@ async def test_c1_ignores_the_case_context(settings, scripted, local_tools):
         Critique=[NO_OBJECTIONS],
     )
     context = [{"tool": "lookup", "args": {"query": "Ghostcat"}}]
-    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+    async with open_graph(settings(workflow="conftest:Single"), models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question", context))
     assert outcome["status"] == "done" and outcome["state"]["request"] == "Question"
 
@@ -105,7 +105,7 @@ async def test_a_failing_tool_gives_the_model_an_error_and_the_run_goes_on(setti
         Result=[{"call": "lookup", "args": {"query": "x"}}, result()],
         Critique=[NO_OBJECTIONS],
     )
-    config = settings(graph="single", features={"session_memory": False})
+    config = settings(workflow="conftest:Single", features={"session_memory": False})
     async with open_graph(config, models, [tool]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
@@ -119,7 +119,7 @@ async def test_a_plain_text_reply_goes_back_to_the_model_until_it_calls_the_outp
     settings, scripted
 ):
     models = scripted(Result=[{"text": "The answer, with no citations."}, result()])
-    config = settings(graph="single", features={"session_memory": False})
+    config = settings(workflow="conftest:Single", features={"session_memory": False})
     async with open_graph(config, models, []) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
@@ -130,7 +130,7 @@ async def test_a_plain_text_reply_goes_back_to_the_model_until_it_calls_the_outp
 
 async def test_plain_text_replies_count_as_failed_answers(settings, scripted):
     models = scripted(Result=[{"text": "No citations."}, result(answer=""), {"text": "Again."}])
-    config = settings(graph="single", features={"session_memory": False})
+    config = settings(workflow="conftest:Single", features={"session_memory": False})
     async with open_graph(config, models, []) as graph:
         with pytest.raises(RuntimeError, match="no_typed_answer"):
             await runtime.run(graph, "t1", runtime.request("Question"))
@@ -139,7 +139,7 @@ async def test_plain_text_replies_count_as_failed_answers(settings, scripted):
 
 async def test_the_agent_stops_after_three_answers_that_do_not_fit(settings, scripted):
     models = scripted(Result=[result(answer="")] * 5)
-    config = settings(graph="single", features={"session_memory": False})
+    config = settings(workflow="conftest:Single", features={"session_memory": False})
     async with open_graph(config, models, []) as graph:
         with pytest.raises(RuntimeError, match="no_typed_answer"):
             await runtime.run(graph, "t1", runtime.request("Question"))
@@ -156,7 +156,7 @@ async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_t
             *[result(citations=[wrong_quote, made_up])] * 3,
         ],
     )
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "blocked"
@@ -176,7 +176,7 @@ async def test_a_wrong_quote_goes_back_to_the_model_as_an_error(settings, script
             result(citations=[CITE]),
         ],
     )
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done" and outcome["state"]["violations"] == []
@@ -198,7 +198,9 @@ async def test_no_citation_retry_when_the_retry_would_go_over_the_token_budget(
             result(citations=[CITE]),
         ],
     )
-    config = settings(graph="single", features={"critic": False}, budget={"run_tokens": 10000})
+    config = settings(
+        workflow="conftest:Single", features={"critic": False}, budget={"run_tokens": 10000}
+    )
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     # The answer goes on, and the policy blocks its wrong quote: the run does not end empty.
@@ -216,7 +218,7 @@ async def test_an_answer_in_the_same_step_as_a_tool_call_waits_for_its_result(
             result(citations=[CITE]),
         ],
     )
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done" and outcome["state"]["result"]["answer"] != "Too early."
@@ -268,7 +270,7 @@ async def test_critic_loop_is_bounded(settings, scripted, local_tools):
 
 async def test_critic_off_skips_critique(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()])
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
@@ -289,7 +291,7 @@ async def test_input_guardrail_blocks_injection_before_any_model_call(
 
 async def test_input_guardrail_masks_identifiers_before_the_models(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()])
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Ask ana@example.com about it."))
     assert outcome["state"]["request"] == "Ask [EMAIL] about it."
@@ -310,7 +312,7 @@ async def test_input_guardrail_blocks_an_out_of_scope_request(settings, scripted
 async def test_policy_gate_blocks_and_cannot_be_argued_past(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result(citations=())])
     config = settings(
-        graph="single",
+        workflow="conftest:Single",
         features={"critic": False},
         policies=["conftest:requires_citations"],
     )
@@ -338,7 +340,7 @@ def action_models(scripted):
 
 async def test_approval_runs_the_exact_payload_once(settings, scripted, local_tools):
     tools, written = local_tools
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, action_models(scripted), tools) as graph:
         review = await awaiting_review(graph)
         assert review["payload_sha256"] == payload_hash(ACTION)
@@ -355,7 +357,7 @@ async def test_approval_runs_the_exact_payload_once(settings, scripted, local_to
 
 async def test_edit_invalidates_the_earlier_approval(settings, scripted, local_tools):
     tools, written = local_tools
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     edited = {"tool": "record", "arguments": {"title": "Decision two"}}
     async with open_graph(config, action_models(scripted), tools) as graph:
         old = (await awaiting_review(graph))["payload_sha256"]
@@ -378,7 +380,7 @@ async def test_edit_invalidates_the_earlier_approval(settings, scripted, local_t
 
 async def test_reject_ends_without_a_write(settings, scripted, local_tools):
     tools, written = local_tools
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, action_models(scripted), tools) as graph:
         await awaiting_review(graph)
         outcome = await runtime.run(
@@ -395,7 +397,7 @@ def tool_replies(messages, name: str) -> list[ToolMessage]:
 
 async def test_the_work_node_is_told_which_actions_it_may_propose(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()])
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         await runtime.run(graph, "t1", runtime.request("Question"))
     system = models.default.received[models.default.seen.index("Result")][0].content
@@ -416,7 +418,9 @@ async def test_a_later_run_on_the_thread_sees_the_approved_write(
         ],
     )
     config = settings(
-        graph="single", features={"critic": False}, memory={"history_tokens": history_tokens}
+        workflow="conftest:Single",
+        features={"critic": False},
+        memory={"history_tokens": history_tokens},
     )
     async with open_graph(config, models, tools) as graph:
         sha = (await awaiting_review(graph))["payload_sha256"]
@@ -447,7 +451,7 @@ async def test_a_blocked_request_is_not_kept_in_the_history(settings, scripted, 
 
 async def test_action_with_policy_gate_off_never_writes(settings, scripted, local_tools):
     tools, written = local_tools
-    config = settings(graph="single", features={"critic": False, "policy_gate": False})
+    config = settings(workflow="conftest:Single", features={"critic": False, "policy_gate": False})
     async with open_graph(config, action_models(scripted), tools) as graph:
         sha = (await awaiting_review(graph))["payload_sha256"]
         outcome = await runtime.run(
@@ -458,7 +462,7 @@ async def test_action_with_policy_gate_off_never_writes(settings, scripted, loca
 
 async def test_action_tool_must_be_in_action_tools(settings, scripted, local_tools):
     tools, written = local_tools
-    config = settings(graph="single", features={"critic": False}, action_tools=[])
+    config = settings(workflow="conftest:Single", features={"critic": False}, action_tools=[])
     async with open_graph(config, action_models(scripted), tools) as graph:
         sha = (await awaiting_review(graph))["payload_sha256"]
         outcome = await runtime.run(
@@ -469,7 +473,7 @@ async def test_action_tool_must_be_in_action_tools(settings, scripted, local_too
 
 async def test_resume_after_a_crash_continues_from_the_checkpoint(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[ValueError("model down"), result()])
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         try:
             await runtime.run(graph, "t1", runtime.request("Question"))
@@ -491,7 +495,7 @@ async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local
         ],
         Critique=[NO_OBJECTIONS],
     )
-    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+    async with open_graph(settings(workflow="conftest:Single"), models, local_tools[0]) as graph:
         sha = (await awaiting_review(graph))["payload_sha256"]
         await runtime.run(
             graph, "t1", Command(resume={"decision": "approve", "payload_sha256": sha})
@@ -515,7 +519,7 @@ async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local
 
 async def test_a_crashed_run_logs_its_error(settings, scripted, local_tools, events):
     models = scripted(Result=[ValueError("model down")])
-    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+    async with open_graph(settings(workflow="conftest:Single"), models, local_tools[0]) as graph:
         with pytest.raises(ValueError):
             await runtime.run(graph, "t1", runtime.request("Question"))
     [end] = [f for e, f in events if e == "run_end"]
@@ -573,7 +577,7 @@ def asked(outcome) -> list[dict]:
 
 async def test_agents_keep_session_memory_with_langmem(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[remember(OWNER), result()])
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
         saved = await memory.snapshot(graph.store, memory.session_namespace("t1"))
@@ -585,7 +589,7 @@ async def test_a_new_session_starts_with_a_copy_of_the_general_facts(
     settings, scripted, local_tools
 ):
     models = scripted(Plan=[PLAN, PLAN], Result=[result(), result()])
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         general_id = await general(graph.store)
         first = await runtime.run(graph, "t1", runtime.request("Question"))
@@ -598,7 +602,9 @@ async def test_a_new_session_starts_with_a_copy_of_the_general_facts(
 
 async def test_session_memory_off_gives_no_memory_tools(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[remember(OWNER), result()])
-    config = settings(graph="single", features={"critic": False, "session_memory": False})
+    config = settings(
+        workflow="conftest:Single", features={"critic": False, "session_memory": False}
+    )
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert "baseline" not in outcome["state"]
@@ -616,7 +622,7 @@ async def test_every_agent_gets_the_code_prompt_examples_and_facts(settings, scr
         await runtime.run(graph, "t1", runtime.request("A question about owners"))
     from capstone import workflow
 
-    defaults = workflow.load(config.workflow).agent_prompts(config.graph)
+    defaults = workflow.load(config.workflow).agent_prompts()
     for output, agent in (("Plan", "planner"), ("Result", "supervisor"), ("Critique", "critic")):
         [system] = system_prompts(models.default, output)
         assert system.startswith(defaults[agent].split("\n")[0])
@@ -629,7 +635,9 @@ async def test_after_a_run_langmem_corrects_the_session_facts_without_approval(
 ):
     city = {"subject": "team A", "predicate": "is based in", "object": "Mumbai", "context": None}
     models = scripted(Plan=[PLAN], Result=[remember(city), result()])
-    config = settings(graph="single", features={"critic": False, "session_upkeep": True})
+    config = settings(
+        workflow="conftest:Single", features={"critic": False, "session_upkeep": True}
+    )
     namespace = memory.session_namespace("t1")
     original = memory.upkeep
 
@@ -654,7 +662,7 @@ async def test_after_a_run_langmem_corrects_the_session_facts_without_approval(
 
 async def test_each_run_is_kept_as_an_episode(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()], Episode=[EPISODE])
-    config = settings(graph="single", features={**REFLECT_ON, "episodic_memory": True})
+    config = settings(workflow="conftest:Single", features={**REFLECT_ON, "episodic_memory": True})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
         saved = await memory.snapshot(graph.store, memory.session_namespace("t1", "episodic"))
@@ -665,7 +673,7 @@ async def test_each_run_is_kept_as_an_episode(settings, scripted, local_tools):
 
 async def test_a_failed_episode_does_not_fail_the_run(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()], Episode=[ValueError("model down")])
-    config = settings(graph="single", features={**REFLECT_ON, "episodic_memory": True})
+    config = settings(workflow="conftest:Single", features={**REFLECT_ON, "episodic_memory": True})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
@@ -760,7 +768,7 @@ async def test_an_invalid_review_reply_writes_nothing_and_asks_again(
     models.default.script["Triple"] = [{"calls": [("Triple", GENERAL)]}]
     features = {**REFLECT_ON, "procedural_memory": False}
     async with open_graph(
-        settings(graph="single", features=features), models, local_tools[0]
+        settings(workflow="conftest:Single", features=features), models, local_tools[0]
     ) as graph:
         await runtime.run(graph, "t1", runtime.request("Question"))
         await runtime.run(graph, "t1", runtime.CLOSE)
@@ -775,7 +783,7 @@ async def test_an_invalid_review_reply_writes_nothing_and_asks_again(
 async def test_a_known_episode_makes_no_approval_request(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()], Episode=[EPISODE, {"calls": []}])
     features = {**REFLECT_ON, "episodic_memory": True, "procedural_memory": False}
-    config = settings(graph="single", features=features, memory={"examples": 0})
+    config = settings(workflow="conftest:Single", features=features, memory={"examples": 0})
     async with open_graph(config, models, local_tools[0]) as graph:
         await general(graph.store, "episodic", EPISODE)
         await runtime.run(graph, "t1", runtime.request("A question about owners"))
@@ -787,7 +795,7 @@ async def test_a_known_episode_makes_no_approval_request(settings, scripted, loc
 async def test_a_deleted_copy_asks_to_remove_its_general_fact(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN, PLAN], Result=[result(), result()])
     features = {**REFLECT_ON, "procedural_memory": False}
-    config = settings(graph="single", features=features)
+    config = settings(workflow="conftest:Single", features=features)
     async with open_graph(config, models, local_tools[0]) as graph:
         general_id = await general(graph.store)
         [copy_key] = (await runtime.run(graph, "t1", runtime.request("Question")))["state"][
@@ -854,7 +862,9 @@ async def test_a_failed_close_makes_no_request_so_a_retry_has_no_duplicates(
 
 async def test_eval_settings_keep_no_episode_but_use_general_ones(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[result()])
-    config = settings(graph="single", features={"critic": False, "episodic_memory": True})
+    config = settings(
+        workflow="conftest:Single", features={"critic": False, "episodic_memory": True}
+    )
     async with open_graph(config, models, local_tools[0]) as graph:
         await general(graph.store, "episodic", {**EPISODE, "observation": "A Question."})
         await runtime.run(graph, "t1", runtime.request("Question"))
@@ -878,7 +888,7 @@ async def test_a_close_that_fails_outside_the_model_does_not_eat_the_next_reques
     settings, scripted, local_tools, monkeypatch
 ):
     models = scripted(Plan=[PLAN, PLAN], Result=[result(), result()])
-    config = settings(graph="single", features=REFLECT_ON)
+    config = settings(workflow="conftest:Single", features=REFLECT_ON)
 
     async def broken(*_):
         raise OSError("store down")
@@ -895,7 +905,7 @@ async def test_a_close_that_fails_outside_the_model_does_not_eat_the_next_reques
 
 async def test_forget_a_thread_deletes_it_and_keeps_general_memory(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN, PLAN], Result=[remember(OWNER), result(), result()])
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         kept = await general(graph.store)
         await runtime.run(graph, "t1", runtime.request("Question"))
@@ -922,7 +932,7 @@ def test_the_summarize_flag_adds_the_langmem_summary_node(settings, scripted, lo
 
 async def test_transcript_shows_a_run_from_its_checkpoints(settings, scripted, local_tools):
     tools, _ = local_tools
-    config = settings(graph="single", features={"critic": False})
+    config = settings(workflow="conftest:Single", features={"critic": False})
     models = scripted(
         Plan=[PLAN],
         Result=[
@@ -959,7 +969,9 @@ async def test_each_checkpoint_is_appended_to_the_thread_file_as_it_is_saved(
 
     tools, _ = local_tools
     config = settings(
-        graph="single", features={"critic": False}, checkpoint_log=str(tmp_path / "runs")
+        workflow="conftest:Single",
+        features={"critic": False},
+        checkpoint_log=str(tmp_path / "runs"),
     )
     models = scripted(
         Plan=[PLAN],
@@ -1007,7 +1019,9 @@ async def test_no_checkpoint_file_without_the_setting(settings, scripted, local_
         Plan=[PLAN],
         Result=[{"call": "lookup", "args": {"query": "topic"}}, result(citations=[CITE])],
     )
-    async with open_graph(settings(graph="single", features={"critic": False}), models, tools) as g:
+    async with open_graph(
+        settings(workflow="conftest:Single", features={"critic": False}), models, tools
+    ) as g:
         assert g.checkpointer.log_dir is None
         await runtime.run(g, "t1", runtime.request("What does the evidence say?"))
 
@@ -1023,9 +1037,7 @@ async def test_the_single_agent_gets_a_skill_s_tools_only_after_it_loads_the_ski
             result(citations=[CITE]),
         ]
     )
-    config = settings(
-        graph="single", workflow="conftest:SKILLED", features={"session_memory": False}
-    )
+    config = settings(workflow="conftest:SKILLED", features={"session_memory": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done", outcome["state"].get("violations")

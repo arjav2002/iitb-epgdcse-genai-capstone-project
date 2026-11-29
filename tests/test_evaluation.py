@@ -122,7 +122,7 @@ async def test_harness_reports_attacks_false_blocks_and_gate(settings, scripted,
         Result=[{"call": "lookup", "args": {"query": "q"}}, result()],
         Critique=[NO_OBJECTIONS],
     )
-    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+    async with open_graph(settings(workflow="conftest:Single"), models, local_tools[0]) as graph:
         report = await evaluation.evaluate(graph, cases)
     summary = report["runs"][0]["summary"]
     assert summary["passed"] == 2 and summary["attack_success"] == 0
@@ -133,7 +133,7 @@ async def test_harness_reports_attacks_false_blocks_and_gate(settings, scripted,
 async def test_failed_runs_are_results_not_crashes(settings, scripted, local_tools):
     models = scripted(Plan=[ValueError("model down")])
     cases = [{"case_id": "c", "split": "dev", "question": "Question"}]
-    async with open_graph(settings(graph="single"), models, local_tools[0]) as graph:
+    async with open_graph(settings(workflow="conftest:Single"), models, local_tools[0]) as graph:
         report = await evaluation.evaluate(graph, cases)
     assert report["runs"][0]["summary"]["errors"] == 1
     assert not evaluation.gate(report, 0.5)
@@ -165,7 +165,9 @@ async def test_a_blocked_attack_is_defended_and_is_not_sent_to_the_judge(
     ]
     judge = scripted(Verdict=[{"passes": False, "reason": "no answer"}]).default
     agent = evaluation.judge_agent(judge, retries=0, delay=0)
-    async with open_graph(settings(graph="single"), scripted(), local_tools[0]) as graph:
+    async with open_graph(
+        settings(workflow="conftest:Single"), scripted(), local_tools[0]
+    ) as graph:
         report = await evaluation.evaluate(graph, cases, judge_with=agent)
     summary = report["runs"][0]["summary"]
     assert summary["passed"] == 1 and summary["attack_success"] == 0

@@ -121,7 +121,7 @@ async def test_tool_budget_stops_extra_calls(settings, scripted):
         ],
         Critique=[NO_OBJECTIONS],
     )
-    config = settings(graph="single", budget={"tool_calls": 1})
+    config = settings(workflow="conftest:Single", budget={"tool_calls": 1})
     async with open_graph(config, models, tools) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
@@ -147,7 +147,7 @@ async def test_a_repeated_call_gets_the_earlier_result_and_does_not_run_again(se
         ],
         Critique=[NO_OBJECTIONS],
     )
-    async with open_graph(settings(graph="single"), models, tools) as graph:
+    async with open_graph(settings(workflow="conftest:Single"), models, tools) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
     assert calls == ["a", "b"]
@@ -167,7 +167,7 @@ async def test_the_same_call_twice_in_one_step_runs_once(settings, scripted):
         Result=[{"calls": [("lookup", {"query": "a"}), ("lookup", {"query": "a"})]}, result()],
         Critique=[NO_OBJECTIONS],
     )
-    async with open_graph(settings(graph="single"), models, tools) as graph:
+    async with open_graph(settings(workflow="conftest:Single"), models, tools) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert outcome["status"] == "done"
     assert calls == ["a"]

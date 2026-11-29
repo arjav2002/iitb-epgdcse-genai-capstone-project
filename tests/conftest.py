@@ -18,24 +18,37 @@ from langchain_core.tools import StructuredTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import Field
 
-from capstone import workflow
 from capstone.graph import Models
 from capstone.settings import Settings, load_settings
 from capstone.skills import Skill
+from capstone.workflows import FixedPath, SingleAgent, Supervisor
+from capstone.workflows.research import Research
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = dataclasses.replace(
-    workflow.WORKFLOW,
-    agents={
-        **workflow.WORKFLOW.agents,
-        "researcher": dataclasses.replace(
-            workflow.WORKFLOW.agents["researcher"], tools=("lookup",)
-        ),
-    },
-)
-"""The neutral workflow, with the example `lookup` tool for the researcher."""
-SKILLED = dataclasses.replace(WORKFLOW, skills={"research": Skill("Find passages.", ("lookup",))})
-"""The same workflow, whose `single` agent loads `lookup` with the `research` skill."""
+
+
+class Lookup(Research):
+    """The neutral agents, with the example `lookup` tool for the researcher."""
+
+    AGENTS = {"researcher": dataclasses.replace(Research.AGENTS["researcher"], tools=("lookup",))}
+
+
+class Fixed(Lookup, FixedPath):
+    pass
+
+
+class Single(Lookup, SingleAgent):
+    pass
+
+
+class Supervised(Lookup, Supervisor):
+    pass
+
+
+class SKILLED(Single):
+    """`Single`, whose agent loads `lookup` with the `research` skill."""
+
+    SKILLS = {"research": Skill("Find passages.", ("lookup",))}
 
 
 class ScriptedModel(BaseChatModel):
@@ -143,7 +156,7 @@ def settings(database):
     def make(**changes):
         data = load_settings(ROOT / "configs" / "base.json").model_dump()
         data["database"] = database
-        data["workflow"] = "conftest:WORKFLOW"
+        data["workflow"] = "conftest:Supervised"
         data["action_tools"] = ["record"]
         data["approval_argument"] = "approval"
         data["features"]["reflexion"] = False

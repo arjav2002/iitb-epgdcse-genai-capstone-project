@@ -1,4 +1,5 @@
-"""C0: a fixed path with one model call. There is no planner, critic, or tool for the model.
+"""`FixedPath` (C0): a fixed path with one model call. There is no planner, critic, or tool for
+the model.
 
 START -> guard_input -> answer -> policy -> guard_output -> review -> act -> episode -> END
 
@@ -15,7 +16,8 @@ retry, and no second try for an answer that does not fit the schema. Set
 node blocks invalid citations; it does not ask again.
 
 The other nodes are code, the same as in C1 and C2: the guardrails, the policy gate, the human
-review, and the approved write (`capstone.graph`)."""
+review, and the approved write (`capstone.graph`). A use case makes its C0 workflow as
+`class MyFixedPath(MyAgents, FixedPath)`."""
 
 import json
 
@@ -28,6 +30,7 @@ from capstone.logs import get_logger
 from capstone.schemas import InputState, Result, State
 from capstone.settings import Settings
 from capstone.tools import UNTRUSTED, is_write
+from capstone.workflow import Workflow
 
 log = get_logger("capstone.graph")
 
@@ -66,37 +69,43 @@ def marked(pid: str, text: str) -> str:
     return f"\n{UNTRUSTED}"
 
 
-def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
-    p = parts(settings, models, tools)
-    model = p.agent("fixed", [], Result, p.actions, memory_tools=False, fix_output=False)
+class FixedPath(Workflow):
+    def agent_prompts(self) -> dict[str, str]:
+        return {"fixed": self.prompts["fixed"]}
 
-    async def answer(state: State):
-        data = await case_data(
-            tools, state.get("case_tools") or [], p.workflow.tools(), settings.budget.tool_calls
-        )
-        blocks = "".join(f"\n\n### {pid}\n{text}{marked(pid, text)}" for pid, text in data.items())
-        result, messages = await ask(model, state["request"] + blocks)
-        # The input keeps `case_tools` on the thread; clear it, so a later request without
-        # case tools gets no old case data.
-        return {"result": result, "messages": messages, "evidence": data, "case_tools": []}
+    def build(self, settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
+        p = parts(self, settings, models, tools)
+        model = p.agent("fixed", [], Result, p.actions, memory_tools=False, fix_output=False)
 
-    graph = StateGraph(State, input_schema=InputState)
-    graph.add_node("guard_input", p.guard_input)
-    graph.add_node("answer", answer)
-    graph.add_node("policy", p.policy)
-    graph.add_node("guard_output", p.guard_output, retry_policy=RETRY)
-    graph.add_node("review", p.review)
-    graph.add_node("act", p.act)
-    graph.add_node("episode", p.episode)
-    graph.add_node("reflect", p.reflect)
-    graph.add_node("memory_review", p.memory_review)
+        async def answer(state: State):
+            data = await case_data(
+                tools, state.get("case_tools") or [], self.tools(), settings.budget.tool_calls
+            )
+            blocks = "".join(
+                f"\n\n### {pid}\n{text}{marked(pid, text)}" for pid, text in data.items()
+            )
+            result, messages = await ask(model, state["request"] + blocks)
+            # The input keeps `case_tools` on the thread; clear it, so a later request without
+            # case tools gets no old case data.
+            return {"result": result, "messages": messages, "evidence": data, "case_tools": []}
 
-    graph.add_conditional_edges(START, p.start)
-    graph.add_conditional_edges("guard_input", p.stop_or("answer"), ["answer", END])
-    graph.add_edge("answer", "policy")
-    graph.add_conditional_edges("policy", p.after_policy)
-    graph.add_conditional_edges("guard_output", p.after_guard_output)
-    graph.add_edge("act", "episode")
-    graph.add_edge("episode", END)
-    graph.add_conditional_edges("reflect", p.after_reflect)
-    return graph
+        graph = StateGraph(State, input_schema=InputState)
+        graph.add_node("guard_input", p.guard_input)
+        graph.add_node("answer", answer)
+        graph.add_node("policy", p.policy)
+        graph.add_node("guard_output", p.guard_output, retry_policy=RETRY)
+        graph.add_node("review", p.review)
+        graph.add_node("act", p.act)
+        graph.add_node("episode", p.episode)
+        graph.add_node("reflect", p.reflect)
+        graph.add_node("memory_review", p.memory_review)
+
+        graph.add_conditional_edges(START, p.start)
+        graph.add_conditional_edges("guard_input", p.stop_or("answer"), ["answer", END])
+        graph.add_edge("answer", "policy")
+        graph.add_conditional_edges("policy", p.after_policy)
+        graph.add_conditional_edges("guard_output", p.after_guard_output)
+        graph.add_edge("act", "episode")
+        graph.add_edge("episode", END)
+        graph.add_conditional_edges("reflect", p.after_reflect)
+        return graph

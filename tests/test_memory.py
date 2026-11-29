@@ -198,9 +198,9 @@ async def test_eval_reflect_proposes_prompt_changes_from_failed_dev_cases(store,
         {"id": "d1", "passed": False, "failures": ["status"], "result": {"answer": "a"}},
         {"id": "d2", "passed": True, "failures": [], "result": {}},
     ]
-    assert await evaluation.reflect(settings(graph="supervisor"), model, rows, cases) == {
-        "critic": "Check."
-    }
+    assert await evaluation.reflect(
+        settings(workflow="conftest:Supervised"), model, rows, cases
+    ) == {"critic": "Check."}
     trajectories = model.received[0][-1].content
     assert "q1" in trajectories and "q2" not in trajectories
 

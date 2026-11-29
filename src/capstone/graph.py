@@ -1,13 +1,14 @@
-"""The shared parts of the LangGraph graphs. Each graph has its own file in `capstone.graphs`:
-- `c0` (`graph: fixed`): one model call on the case text. The model has no tools.
-- `c1` (`graph: single`): one agent with all the tools.
-- `c2` (`graph: supervisor`): specialists under a supervisor.
+"""The shared parts of the workflows' LangGraph graphs. Each workflow class builds its own
+graph (`capstone.workflows`):
+- `FixedPath` (C0): one model call on the case text. The model has no tools.
+- `SingleAgent` (C1): one agent with all the tools.
+- `Supervisor` (C2): specialists under a supervisor.
 
-Agents and prompts are code too (`capstone.workflow`). The JSON settings choose the graph, the
-workflow, the models, the MCP servers, the budgets, and the feature switches.
+The JSON settings choose the workflow, the models, the MCP servers, the budgets, and the
+feature switches.
 
 All graphs start and end with the same code nodes: START -> guard_input -> remember
--> ... -> policy -> guard_output -> review -> act -> episode -> END. Each graph file declares
+-> ... -> policy -> guard_output -> review -> act -> episode -> END. Each workflow declares
 its whole graph, with its model nodes between `remember` and `policy`. C1 puts one `work`
 node there. C2 puts plan -> work -> critique there.
 
@@ -82,6 +83,7 @@ from capstone.schemas import (
 from capstone.settings import Settings
 from capstone.skills import Skill, Skills, catalogue, loader
 from capstone.tools import OutputRetries, TokenBudget, middleware, session_memory_tools
+from capstone.workflow import Workflow
 
 ACTIONS = ("actions",)
 MEMORY_SKILL = Skill(
@@ -216,10 +218,11 @@ def memory_section(title: str, items) -> str:
     return section(title, f"{MEMORY_NOTE}\n{json.dumps(items, indent=1, default=str)}")
 
 
-def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNamespace:
-    """The nodes, routers, and agent factory that the graph files (`capstone.graphs`) use."""
+def parts(
+    workflow: Workflow, settings: Settings, models: Models, tools: list[BaseTool]
+) -> SimpleNamespace:
+    """The nodes, routers, and agent factory that every workflow (`capstone.workflows`) uses."""
     features, budget, keys = settings.features, settings.budget, settings.evidence
-    workflow = workflows.load(settings.workflow)
     prompts = workflow.prompts
     by_name = {t.name: t for t in tools}
     rules = policies.load(settings.policies)
@@ -254,7 +257,7 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         )
 
     remembering = session_memory_tools() if features.session_memory else []
-    defaults = workflow.agent_prompts(settings.graph)
+    defaults = workflow.agent_prompts()
 
     def agent(
         name: str,
@@ -789,7 +792,5 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
 
 
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
-    """The graph that `settings.graph` names. Each graph is in its own file (`capstone.graphs`)."""
-    from capstone.graphs import GRAPHS  # the graph files import this module
-
-    return GRAPHS[settings.graph](settings, models, tools)
+    """The graph of the workflow that `settings.workflow` names."""
+    return workflows.load(settings.workflow).build(settings, models, tools)

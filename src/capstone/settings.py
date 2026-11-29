@@ -1,7 +1,7 @@
 """Settings come from one versioned JSON file: model IDs, MCP servers, budgets, and switches.
 
-Agents and prompts are code (`capstone.workflow`); `workflow` names the workflow to use. The graph
-shape is code (`capstone.graph`).
+Workflows are code (`capstone.workflow`): their agents, prompts, and graph. `workflow` names
+the workflow to use.
 Unknown keys fail, so a typing error in the file is not ignored."""
 
 import json
@@ -174,10 +174,9 @@ class Memory(Strict):
 
 class Settings(Strict):
     version: str
-    graph: Literal["fixed", "single", "supervisor"] = "supervisor"
-    """C0 fixed workflow, C1 single agent, or C2 supervisor and specialists."""
-    workflow: str = "capstone.workflow:WORKFLOW"
-    """The agents and prompts, as `module:NAME` of a `capstone.workflow.Workflow` in code."""
+    workflow: str = "capstone.workflows.research:ResearchSupervisor"
+    """The workflow, as `module:Class` of a `capstone.workflow.Workflow` in code: its agents,
+    prompts, and graph (C0 `FixedPath`, C1 `SingleAgent`, or C2 `Supervisor`)."""
     database: str = "postgresql://capstone@localhost:1465/capstone"
     """The Postgres URL for checkpoints and the long-term store. Put no password here: libpq
     reads it from `PGPASSWORD` or the pgpass file."""

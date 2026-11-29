@@ -119,7 +119,7 @@ def configure(compiled, settings: Settings):
     return compiled.with_config(
         recursion_limit=RECURSION_LIMIT,
         callbacks=[*tracing.callbacks(settings), RunLog()],
-        metadata={"config_version": settings.version, "graph": settings.graph},
+        metadata={"config_version": settings.version, "workflow": settings.workflow},
     )
 
 
@@ -133,7 +133,7 @@ def thread(thread_id: str, callbacks: list | None = None) -> dict:
 
 def request(text: str, case_tools: list[dict] | None = None) -> dict:
     """The graph input of a new request. `case_tools` are C0's read tool calls
-    (`capstone.graphs.c0`)."""
+    (`capstone.workflows.fixed_path`)."""
     return {"request": text, "close": False, **({"case_tools": case_tools} if case_tools else {})}
 
 
@@ -185,7 +185,7 @@ async def open_graph(
         log.info(
             "graph_open",
             config=settings.version,
-            graph=settings.graph,
+            workflow=settings.workflow,
             servers=sorted(settings.servers),
             tools=[t.name for t in tools],
         )

@@ -39,13 +39,13 @@ def test_secrets_in_server_env_fail(tmp_path, key):
 
 def test_the_config_loads_with_all_features_on():
     settings = load_settings(CONFIG)
-    assert settings.graph == "supervisor"
+    assert settings.workflow.endswith(":ResearchSupervisor")
     assert all(settings.features.model_dump().values())
 
 
 def test_unknown_config_keys_fail(tmp_path):
     data = json.loads(CONFIG.read_text("utf-8"))
-    data["experiments"] = {"e1": {"graph": "fixed"}}
+    data["experiments"] = {"e1": {"workflow": "x:FixedPath"}}
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps(data), "utf-8")
     with pytest.raises(ValueError):

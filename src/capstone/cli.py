@@ -211,7 +211,7 @@ async def memory_review(graph, args) -> int:
 async def prompts_command(args) -> int:
     """Print the proposed prompt changes of a thread as a diff of the prompts in code."""
     settings = settings_of(args)
-    current = workflows.load(settings.workflow).agent_prompts(settings.graph)
+    current = workflows.load(settings.workflow).agent_prompts()
     async with open_graph(settings, tools=[]) as graph:
         proposed = (await runtime.status(graph, args.thread))["state"].get("proposed_prompts", {})
     for agent, text in sorted(proposed.items()):

@@ -127,6 +127,7 @@ To run only some cases, give their IDs with `--case`, for example
 `eval cases/held_out/ --case IMP-010 --case RAG-004`.
 
 
-To compare C0, C1, and C2, change `graph` in the config to `fixed`, `single`, or `supervisor`, and run
+To compare C0, C1, and C2, change `workflow` in the config to `...:CveFixedPath`,
+`...:CveSingleAgent`, or `...:CveSupervisor`, and run
 the same cases again. The output gives the pass rate, the blocks, the attacks, p50 and p95
 seconds, and the tokens. `--out` writes each case result to a file.

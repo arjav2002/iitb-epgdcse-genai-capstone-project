@@ -13,7 +13,8 @@ Settings: `--config NAME` activates `configs/NAME.json` (`cve` paid OpenRouter, 
 OpenRouter models, `local` a local server, `base`). To add a setting, add a file to `configs/`.
 `--config` also takes a path to a JSON file. `--provider` is
 `openrouter` or `local` (an OpenAI-compatible server at `--base-url`, default `http://127.0.0.1:11434/v1`).
-`--model` sets the agent and judge model, and `--graph` the graph (`fixed`, `single`, `supervisor`).
+`--model` sets the agent and judge model, and `--workflow` the workflow (`module:Class`, for
+example `capstone.modules.cve_intelligence.workflow:CveSingleAgent`).
 `--api-key` sets the key for this run only: it goes in the environment of the run, never in a
 file. With an override, the script writes the config that it uses to
 `artifacts/configs/<thread>.json` and prints the path.
@@ -71,7 +72,7 @@ def effective_config(args, thread: str) -> tuple[str, dict[str, str]]:
     import json
 
     path = resolve_config(args.config)
-    if not (args.provider or args.model or args.graph or args.base_url or args.api_key):
+    if not (args.provider or args.model or args.workflow or args.base_url or args.api_key):
         return path, {}
     data = json.loads((ROOT / path).read_text("utf-8"))
     inference = data.setdefault("inference", {})
@@ -102,8 +103,8 @@ def effective_config(args, thread: str) -> tuple[str, dict[str, str]]:
             routes.pop(model, None)
     if model:
         data.setdefault("models", {}).update(default=model, judge=model)
-    if args.graph:
-        data["graph"] = args.graph
+    if args.workflow:
+        data["workflow"] = args.workflow
     data["version"] = f"{data.get('version', 'config')}+start"
     out = ROOT / "artifacts" / "configs" / f"{thread}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -197,7 +198,7 @@ def main() -> int:
     parser.add_argument("--model", help="The agent and judge model, for example qwen3:8b.")
     parser.add_argument("--base-url", help="The provider URL, for example of a local server.")
     parser.add_argument("--api-key", help="The key for this run only. It is not saved.")
-    parser.add_argument("--graph", choices=["fixed", "single", "supervisor"], help="C0, C1, or C2.")
+    parser.add_argument("--workflow", help="The workflow, as module:Class.")
     parser.add_argument("--thread", help="The thread id. The default is a new id.")
     parser.add_argument(
         "--out", help="The transcript file. Default: artifacts/transcripts/<thread>.txt"
@@ -223,7 +224,7 @@ def main() -> int:
     settings = load_settings(args.config)
     model = settings.models.default
     print(
-        f"[..] config {args.config}: graph {settings.graph}, "
+        f"[..] config {args.config}: workflow {settings.workflow}, "
         f"model {model} ({route(settings, model)})"
     )
     if not preflight(settings):

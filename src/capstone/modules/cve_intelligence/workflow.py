@@ -7,11 +7,13 @@ Her contracts (`agent_contracts.py`) and prompts (`prompts/cve/*.txt`) are used 
   engine gives each agent a typed output (Report, Result, or Critique), so that section is
   replaced with `OUTPUT`.
 
-Graph roles: proposer and the four specialists are the workflow's agents. Her decider prompt is
+`CveTriage` holds the agents, prompts, and skills. `CveFixedPath` (C0), `CveSingleAgent` (C1),
+and `CveSupervisor` (C2) are the three workflows; they share `CveTriage`, so E1 compares only
+the graph shape. The proposer and the four specialists are the agents. Her decider prompt is
 added to the supervisor, and her critic is the `critique` node.
 
 Her TOML graph was plan -> retrieve -> proposer -> the four specialists -> critic -> decider
-(revise: back to retrieve) -> policy -> guardrails -> human -> action. The `supervisor` graph does
+(revise: back to retrieve) -> policy -> guardrails -> human -> action. `CveSupervisor` does
 the same work with a supervisor: it calls the proposer and the specialists as tools, and the
 critic sends the answer back to it.
 
@@ -24,7 +26,8 @@ from pathlib import Path
 
 from capstone.modules.cve_intelligence.agent_contracts import AGENT_CONTRACTS
 from capstone.skills import Skill
-from capstone.workflow import PROMPTS, Agent, Workflow
+from capstone.workflow import DEFAULT_PROMPTS, Agent, Workflow
+from capstone.workflows import FixedPath, SingleAgent, Supervisor
 
 HERE = Path(__file__).resolve().parent
 PROMPT_DIR = next(
@@ -164,17 +167,29 @@ def prompt(name: str) -> str:
     return text.split("OUTPUT REQUIREMENTS")[0].rstrip() + "\n\n" + OUTPUT
 
 
-WORKFLOW = Workflow(
-    agents={
+class CveTriage(Workflow):
+    """The agents, prompts, and skills that the three CVE workflows share."""
+
+    AGENTS = {
         name: Agent(AGENT_CONTRACTS[name].purpose, prompt(name), tools)
         for name, tools in TOOLS.items()
-    },
-    prompts={
-        **PROMPTS,
-        "single": PROMPTS["single"] + "\n\n" + US + "\n\n" + BRIEF,
-        "fixed": PROMPTS["fixed"] + "\n\n" + US + "\n\n" + BRIEF,
-        "supervisor": PROMPTS["supervisor"] + "\n\n" + prompt("decider") + "\n\n" + BRIEF,
+    }
+    PROMPTS = {
+        "single": DEFAULT_PROMPTS["single"] + "\n\n" + US + "\n\n" + BRIEF,
+        "fixed": DEFAULT_PROMPTS["fixed"] + "\n\n" + US + "\n\n" + BRIEF,
+        "supervisor": DEFAULT_PROMPTS["supervisor"] + "\n\n" + prompt("decider") + "\n\n" + BRIEF,
         "critic": prompt("critic"),
-    },
-    skills=SKILLS,
-)
+    }
+    SKILLS = SKILLS
+
+
+class CveFixedPath(CveTriage, FixedPath):
+    """C0."""
+
+
+class CveSingleAgent(CveTriage, SingleAgent):
+    """C1."""
+
+
+class CveSupervisor(CveTriage, Supervisor):
+    """C2."""

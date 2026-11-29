@@ -2,7 +2,7 @@ import dataclasses
 import json
 
 import pytest
-from conftest import PLAN, WORKFLOW, result
+from conftest import PLAN, Lookup, Single, result
 from langchain_core.tools import StructuredTool
 from langgraph.types import Command
 
@@ -15,16 +15,14 @@ DRAFT = {"tool": "create_assessment_draft", "arguments": {"finding_id": 7, "deci
 READ = {"call": "run_readonly_sql", "args": {"sql": "SELECT cve_id FROM app.exposure_finding"}}
 CITE = {"passage_id": "run_readonly_sql", "quote": "CVE-2021-44228"}
 """The agent reads the finding, and cites the reply: an action needs evidence."""
-READER = dataclasses.replace(
-    WORKFLOW,
-    agents={
-        **WORKFLOW.agents,
-        "researcher": dataclasses.replace(
-            WORKFLOW.agents["researcher"], tools=("run_readonly_sql",)
-        ),
-    },
-)
-"""The test workflow, whose researcher can read the finding."""
+
+
+class READER(Single):
+    """The C1 test workflow, whose agent can read the finding."""
+
+    AGENTS = {
+        "researcher": dataclasses.replace(Lookup.AGENTS["researcher"], tools=("run_readonly_sql",))
+    }
 
 
 def mcp_text(value) -> list[dict]:
@@ -129,7 +127,6 @@ async def test_approving_a_stored_draft_checks_the_draft_decision():
 
 def draft_graph(settings, scripted, tools):
     config = settings(
-        graph="single",
         features={"critic": False},
         policies=[RULE],
         workflow="test_cve_policy:READER",
@@ -177,7 +174,6 @@ async def test_the_write_gets_the_reviewer_of_the_approval_not_the_model_name(se
     tools = [*fake_tools([rule("pci", "NEEDS_APPROVAL")], [])[:2], write]
     action = {**DRAFT, "arguments": {**DRAFT["arguments"], "approved_by": "ciso"}}
     config = settings(
-        graph="single",
         features={"critic": False},
         policies=[RULE],
         workflow="test_cve_policy:READER",

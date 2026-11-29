@@ -113,8 +113,8 @@ class InputState(TypedDict):
     """True closes the session: reflect on it, and propose general memory for review."""
     case_tools: NotRequired[list[dict]]
     """C0 only: the read tool calls (`{"tool": ..., "args": {...}}`) whose outputs are the case
-    data of this request (`capstone.graphs.c0`). C1 and C2 find the case data with their own
-    tools, so they ignore it."""
+    data of this request (`capstone.workflows.fixed_path`). C1 and C2 find the case data with
+    their own tools, so they ignore it."""
 
 
 def merge(old: dict | None, new: dict | None) -> dict:

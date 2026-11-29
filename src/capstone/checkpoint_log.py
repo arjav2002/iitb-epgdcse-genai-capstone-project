@@ -28,6 +28,7 @@ from typing import Any
 
 from langchain_core.load import Serializable, dumpd
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from langgraph.types import Send
 from pydantic import BaseModel
 
 from capstone.guardrails import scrub
@@ -43,6 +44,8 @@ def plain(value: Any) -> Any:
         return {str(k): plain(v) for k, v in value.items()}
     if hasattr(value, "_asdict"):
         return plain(value._asdict())
+    if isinstance(value, Send):
+        return {"send": value.node, "arg": plain(value.arg)}
     if isinstance(value, list | tuple | set):
         return [plain(v) for v in value]
     if dataclasses.is_dataclass(value) and not isinstance(value, type):

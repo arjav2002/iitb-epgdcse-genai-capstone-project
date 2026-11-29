@@ -997,6 +997,8 @@ async def test_each_checkpoint_is_appended_to_the_thread_file_as_it_is_saved(
         {"name": c["name"], "args": c["args"]} for c in calls
     ]
     assert any(m.type == "tool" and m.name == "lookup" for m in messages)
+    raw = path.read_text("utf-8")
+    assert "Send(" not in raw and "object at 0x" not in raw  # no Python reprs
 
 
 async def test_no_checkpoint_file_without_the_setting(settings, scripted, local_tools):

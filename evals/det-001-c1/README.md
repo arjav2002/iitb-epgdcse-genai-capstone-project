@@ -13,6 +13,7 @@ Command: `capstone --config <config.json> --log-level INFO eval case.jsonl --rep
 | `nvidia/nemotron-3-ultra-550b-a55b:free` | `baidu/ernie-5.5-flash-preview:free` | 3 of 3 passed (6 of 6 over two sets) | 9.1k to 9.3k |
 | `qwen3:8b` (local llama-server) | `google/gemini-3.1-flash-lite` | failed: the budget stopped the run after a citation retry (an earlier run gave no facts in its answer) | 14.5k |
 | `qwen3:8b` (local Ollama, `run_tokens` 24000, later code) | `qwen3:8b` | failed by the judge only: the answer is complete and cited, but it leaves out the SSVC values | 16.5k |
+| `qwen3:8b` (local Ollama, `run_tokens` 24000, decision-brief prompt) | `qwen3:8b` | passed: every rubric fact, with no citation retry | 12.2k |
 | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | `baidu/ernie-5.5-flash-preview:free` | failed: with `run_tokens` 14000, the final-call gate came after `get_cve` only, and it answered "Not answerable" | 9.3k to 9.6k |
 | `liquid/lfm-3-1.7b:free` | `baidu/ernie-5.5-flash-preview:free` | failed: run 1 called 10 tools and stopped; run 2 answered `{}` | 7.7k to 8.9k |
 
@@ -39,3 +40,10 @@ Small models, after two fixes (the `qwen3-8b-ollama` folder):
 With these fixes, qwen3:8b recalled every fact except SSVC, and it named `records-service`. The
 nemotron-nano and lfm runs came before these fixes, and their reasoning tokens used the 14000
 budget after two calls. The free daily quota (50 requests) stopped more runs.
+
+
+The rubrics of all cases expect an analyst decision brief, but the requests do not say so. The
+CVE module prompt (`BRIEF` in `modules/cve_intelligence/team.py`) now says it for C0, C1, and C2.
+After this change, qwen3:8b passed (the `qwen3-8b-ollama-brief` folder, report only). The cases
+are split `static`, and we tuned the prompt on them. Treat them as dev cases, and add held-out
+cases for the final numbers.

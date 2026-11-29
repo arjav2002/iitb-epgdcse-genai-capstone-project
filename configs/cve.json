@@ -103,5 +103,6 @@
     "create_assessment_draft",
     "record_assessment"
   ],
-  "approval_argument": ""
+  "approval_argument": "",
+  "reviewer_argument": "approved_by"
 }

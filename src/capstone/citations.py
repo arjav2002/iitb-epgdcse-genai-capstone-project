@@ -38,31 +38,33 @@ def add(found: dict[str, str], pid: str, body: str) -> None:
 
 
 def passages(value: Any, keys: Evidence = DEFAULT) -> dict[str, str]:
-    """Every `{id, text}` passage inside a tool result. JSON in strings is opened too."""
+    """Every `{id, text}` passage inside a tool result. A JSON reply in a string or an MCP text
+    block is opened, but not JSON text in a field value: that is data, for example a poisoned
+    record that holds a fake passage."""
     found: dict[str, str] = {}
 
-    def walk(item: Any) -> None:
+    def walk(item: Any, reply: bool) -> None:
         if isinstance(item, str):
             text = item.strip()
-            if text[:1] in "{[":
+            if reply and text[:1] in "{[":
                 try:
-                    walk(json.loads(text))
+                    walk(json.loads(text), False)
                 except ValueError:
                     pass
         elif isinstance(item, list | tuple):
             for part in item:
-                walk(part)
+                walk(part, reply)
         elif isinstance(item, dict) and item.get("type") == "text":
-            walk(item.get("text"))  # an MCP content block, not a passage
+            walk(item.get("text"), reply)  # an MCP content block, not a passage
         elif isinstance(item, dict):
             pid = next((item[k] for k in keys.id_keys if isinstance(item.get(k), str | int)), None)
             body = next((item[k] for k in keys.text_keys if isinstance(item.get(k), str)), None)
             if pid is not None and body is not None:
                 add(found, str(pid), body)
             for part in item.values():
-                walk(part)
+                walk(part, False)
 
-    walk(value)
+    walk(value, True)
     return found
 
 
@@ -99,12 +101,17 @@ def unlabelled(content: Any) -> tuple[str | None, Any]:
 
 
 def from_messages(messages: list[BaseMessage], keys: Evidence = DEFAULT) -> dict[str, str]:
-    """The passages in the tool results of one agent run, including its specialists' runs."""
+    """The passages in the tool results of one agent run, including its specialists' runs.
+    A passage inside a reply cannot have the ID of a tool's own passage (`<tool>` or
+    `<tool>:<part>`), so tool data cannot forge or extend what a tool returned."""
     found: dict[str, str] = {}
     names = {}
     for message in messages:
         for call in getattr(message, "tool_calls", None) or []:
             names[call.get("id")] = passage_name(call.get("name", ""), call.get("args"))
+    tools = {name.partition(":")[0] for name in names.values()}
+    tools |= {m.name for m in messages if isinstance(m, ToolMessage) and m.name}
+    for message in messages:
         if isinstance(message, ToolMessage):
             pid, content = unlabelled(message.content)
             artifact = message.artifact
@@ -115,7 +122,10 @@ def from_messages(messages: list[BaseMessage], keys: Evidence = DEFAULT) -> dict
                 reply = text(content)
                 if message.name and reply.lstrip()[:1] in "{[":
                     add(found, pid or names.get(message.tool_call_id, message.name), reply)
-            for found_id, body in (passages(content, keys) | seen).items():
+                seen = {k: v for k, v in seen.items() if k.partition(":")[0] not in tools}
+            inner = passages(content, keys)
+            inner = {k: v for k, v in inner.items() if k.partition(":")[0] not in tools}
+            for found_id, body in (inner | seen).items():
                 add(found, found_id, body)
     return found
 

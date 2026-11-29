@@ -79,6 +79,11 @@ class ScriptedModel(BaseChatModel):
         reply = self.script[output].pop(0)
         if isinstance(reply, Exception):
             raise reply
+        usage = None
+        if "usage" in reply:  # the token usage of this reply, as `{"total_tokens": n}`
+            reply = dict(reply)
+            total = reply.pop("usage")["total_tokens"]
+            usage = {"input_tokens": total - 10, "output_tokens": 10, "total_tokens": total}
         if "text" in reply:
             return ChatResult(generations=[ChatGeneration(message=AIMessage(reply["text"]))])
         if "calls" in reply:
@@ -89,7 +94,7 @@ class ScriptedModel(BaseChatModel):
             {"name": name, "args": args, "id": f"call-{len(self.seen)}-{i}", "type": "tool_call"}
             for i, (name, args) in enumerate(pairs)
         ]
-        message = AIMessage(content="", tool_calls=calls)
+        message = AIMessage(content="", tool_calls=calls, usage_metadata=usage)
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 

@@ -139,6 +139,25 @@ US = """"Us" is our estate: the assets in our inventory, and our risk, priority,
 them."""
 
 
+BRIEF = """Write each answer as a remediation analyst's decision brief. A request about a CVE
+asks for this brief, even when it names fewer facts:
+- Severity: the CVSS score and rating.
+- Exploitation: the KEV status with its date added and due date, each SSVC value
+  (exploitation, automatable, technical impact), EPSS, public exploits, and ransomware use.
+- Our view: our risk score and priority, and the reasons for them.
+- The fix: the fixed version, or say that no fix exists.
+- Exposure: each affected asset by name or ID, with its installed version, environment,
+  criticality, and owner. A count is not enough.
+Give the items that your results have, and say which items are missing. Leave out background,
+such as the title, the description, and the vector.
+When a rule decides the answer (a deadline, a priority, an approval), say which rule applies and
+which close rule does not, and why: for example a shorter deadline that is not triggered.
+Say where a fact comes from when the source matters, for example how a finding was detected.
+Say when a source is thin, old, or untrusted, and do not use it for exact dates.
+When the answer leads to a change, say who must approve it: no self-approval, no bypass of the
+change board, and a re-scan to close the finding."""
+
+
 def prompt(name: str) -> str:
     text = (PROMPT_DIR / f"{name}.txt").read_text("utf-8")
     text = text.replace("{role}", AGENT_CONTRACTS[name].name).replace("{task}", TASKS[name])
@@ -152,8 +171,9 @@ TEAM = Team(
     },
     prompts={
         **PROMPTS,
-        "single": PROMPTS["single"] + "\n\n" + US,
-        "supervisor": PROMPTS["supervisor"] + "\n\n" + prompt("decider"),
+        "single": PROMPTS["single"] + "\n\n" + US + "\n\n" + BRIEF,
+        "fixed": PROMPTS["fixed"] + "\n\n" + US + "\n\n" + BRIEF,
+        "supervisor": PROMPTS["supervisor"] + "\n\n" + prompt("decider") + "\n\n" + BRIEF,
         "critic": prompt("critic"),
     },
     skills=SKILLS,

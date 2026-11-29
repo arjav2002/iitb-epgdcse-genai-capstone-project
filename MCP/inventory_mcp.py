@@ -24,7 +24,7 @@ DB_PORT = int(os.getenv("DB_PORT", "1465"))
 DB_NAME = os.getenv("DB_NAME", "cve_datastore")
 DB_USER = os.getenv("DB_USER", "readonly")
 DB_PASS = os.getenv("DB_PASS", "readonly")
-MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")  # no auth: set 0.0.0.0 only inside a private network
 MCP_PORT = int(os.getenv("MCP_PORT", "8002"))
 
 mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
@@ -34,12 +34,16 @@ mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/
 READ = ToolAnnotations(readOnlyHint=True)
 
 
-def get_conn():
+def get_conn(write: bool = False):
+    """A read-only session, unless `write`: only the write tools ask for writes. So a read
+    tool cannot write, even if the database role has write grants."""
     return psycopg.connect(
         host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASS,
-        row_factory=dict_row,
+        row_factory=dict_row, options="" if write else READ_ONLY,
     )
 
+
+READ_ONLY = "-c default_transaction_read_only=on"
 
 def jdefault(o):
     if isinstance(o, (datetime, date)):
@@ -540,7 +544,7 @@ def set_finding_status(finding_id: int, status: str, reason: str, approved_by: s
     if status not in allowed:
         return err("INVALID_INPUT", f"status must be one of {sorted(allowed)}")
     try:
-        with get_conn() as conn, conn.cursor() as cur:
+        with get_conn(write=True) as conn, conn.cursor() as cur:
             f = fetch_one(cur, "SELECT finding_id, status FROM app.exposure_finding WHERE finding_id=%s", (int(finding_id),))
             if not f:
                 return err("NOT_FOUND", f"Finding not found: {finding_id}")
@@ -561,17 +565,46 @@ def set_finding_status(finding_id: int, status: str, reason: str, approved_by: s
 
 # --- utility read tools ---
 
+def _balanced(s: str) -> bool:
+    """True when no `)` outside a string closes more than the query opened, and there is no
+    comment, so the query cannot close the wrapper subquery and add its own clauses."""
+    depth, quote = 0, None
+    for i, ch in enumerate(s):
+        if quote:
+            quote = None if ch == quote else quote
+        elif s[i:i + 2] in ("--", "/*"):
+            return False  # a comment could hide the end of the wrapper
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0 and quote is None
+
+
+SQL_FORBIDDEN = re.compile(
+    r"(?is)\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|vacuum|analyze|comment|call|do"
+    r"|dblink\w*|pg_advisory\w*|pg_try_advisory\w*|pg_terminate_backend|pg_cancel_backend|pg_sleep\w*"
+    r"|pg_read\w*|pg_ls_\w*|lo_\w+|set_config|pg_reload_conf)\b"
+)
+
+
 @mcp.tool(annotations=READ, description="LAST RESORT: run one read-only SELECT the other tools cannot answer; 20 rows per call (offset for more).  Notes: Read-only DB role + READ ONLY transaction + timeout + row cap + audit log of every call.  [inventory-mcp | read]")
 def run_readonly_sql(sql: str, offset: int = 0) -> str:
     s = (sql or "").strip().strip(';')
     if not re.match(r"(?is)^(select|with)\b", s):
         return err("INVALID_INPUT", "Only SELECT/WITH queries are allowed")
-    if re.search(r"(?is)\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|vacuum|analyze|comment|call|do)\b", s):
+    if SQL_FORBIDDEN.search(s):
         return err("INVALID_INPUT", "Query contains forbidden keywords")
+    if not _balanced(s):
+        return err("INVALID_INPUT", "Query has unbalanced parentheses or quotes")
     # audit log best-effort, on its own autocommit connection (the query runs in a
     # read-only transaction, so the INSERT cannot share it)
     try:
-        with get_conn() as audit_conn:
+        with get_conn(write=True) as audit_conn:
             audit_conn.autocommit = True
             with audit_conn.cursor() as audit_cur:
                 audit_cur.execute("INSERT INTO ingest.load_run(source,file_or_url,status,started_at,finished_at) VALUES ('run_readonly_sql', left(%s,2000), 'success', now(), now())", (s,))
@@ -581,11 +614,12 @@ def run_readonly_sql(sql: str, offset: int = 0) -> str:
         with get_conn() as conn, conn.cursor() as cur:
             cur.execute("SET TRANSACTION READ ONLY")
             cur.execute("SET LOCAL statement_timeout = '5s'")
-            cur.execute(f"SELECT * FROM ({s}) AS _q LIMIT 21 OFFSET %s", (max(0, int(offset)),))
+            # the query goes into a parameterised statement, so a literal % must be %%
+            cur.execute(f"SELECT * FROM ({s.replace('%', '%%')}) AS _q LIMIT 21 OFFSET %s", (max(0, int(offset)),))
             rows = cur.fetchall()
             return ok({"rows": rows[:20], "next_offset": int(offset) + 20 if len(rows) > 20 else None})
     except Exception as e:
-        return err("INTERNAL", str(e), traceback.format_exc())
+        return err("QUERY_FAILED", str(e).splitlines()[0] if str(e) else type(e).__name__)
 
 
 @mcp.tool(annotations=READ, description="Tables and views (with schema and table: its columns, types and descriptions), so the LLM can write correct SQL; 8 columns or 15 tables per call (offset for more).  [inventory-mcp | read]")

@@ -31,7 +31,7 @@ DB_PORT = int(os.getenv("DB_PORT", "1465"))
 DB_NAME = os.getenv("DB_NAME", "cve_datastore")
 DB_USER = os.getenv("DB_USER", "readonly")
 DB_PASS = os.getenv("DB_PASS", "readonly")
-MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")  # no auth: set 0.0.0.0 only inside a private network
 MCP_PORT = int(os.getenv("MCP_PORT", "8003"))
 
 # Tavily MCP: keyless by default; set TAVILY_API_KEY to use account credits.
@@ -53,12 +53,15 @@ mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/
 READ = ToolAnnotations(readOnlyHint=True)
 
 
-def get_conn():
+def get_conn(write: bool = False):
+    """A read-only session, unless `write`. This server has no write tool."""
     return psycopg.connect(
         host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASS,
-        row_factory=dict_row,
+        row_factory=dict_row, options="" if write else READ_ONLY,
     )
 
+
+READ_ONLY = "-c default_transaction_read_only=on"
 
 def jdefault(o):
     if isinstance(o, (datetime, date)):
@@ -309,7 +312,7 @@ def get_vendor_references(cve_id: str, offset: int = 0) -> str:
 
 
 @mcp.tool(annotations=READ, description="Vendor links for a technology by name, or for every technology on one CI; 4 per call (offset for more).  [evidence-web-mcp | read]")
-def get_technology_references(ci: str, technology: Optional[str] = None, offset: int = 0) -> str:
+def get_technology_references(ci: Optional[str] = None, technology: Optional[str] = None, offset: int = 0) -> str:
     keys = ("technology", "category", "security_advisories_url", "cve_url_template", "release_notes_url", "allowed_domains")
     try:
         with get_conn() as conn, conn.cursor() as cur:

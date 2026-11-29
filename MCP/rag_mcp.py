@@ -21,6 +21,7 @@ import re
 import sys
 import threading
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, date, timedelta
@@ -41,7 +42,7 @@ DB_PORT = int(os.getenv("DB_PORT", "1465"))
 DB_NAME = os.getenv("DB_NAME", "cve_datastore")
 DB_USER = os.getenv("DB_USER", "readonly")
 DB_PASS = os.getenv("DB_PASS", "readonly")
-MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")  # no auth: set 0.0.0.0 only inside a private network
 MCP_PORT = int(os.getenv("MCP_PORT", "8004"))
 
 # One DSN for every call (RAG chunks + CVE allow-list). RAG_DSN wins; otherwise
@@ -83,8 +84,10 @@ def log(message: str) -> None:
     print(f"[rag-mcp] {message}", file=sys.stderr, flush=True)
 
 
-def get_conn():
-    return psycopg.connect(RAG_DSN, row_factory=dict_row)
+def get_conn(write: bool = False):
+    """A read-only session, unless `write`: only `fetch_reference` asks for writes."""
+    options = "" if write else "-c default_transaction_read_only=on"
+    return psycopg.connect(RAG_DSN, row_factory=dict_row, options=options)
 
 
 def jdefault(o):
@@ -210,9 +213,22 @@ RETURNING chunk_id, source_type || ':' || source_id || ':' || chunk_index AS pas
 """
 
 
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect must stay on the host that the allow-list check passed."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        if new.scheme not in ("http", "https") or (new.hostname or "").lower() != (old.hostname or "").lower():
+            raise urllib.error.HTTPError(newurl, code, "redirect to another host is not allowed", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameHostRedirect)
+
+
 def _http_get(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+    with _OPENER.open(req, timeout=HTTP_TIMEOUT) as r:
         raw = r.read(HTTP_MAX_BYTES).decode("utf-8", "replace")
     raw = re.sub(r"(?is)<(script|style|head|nav|footer)[^>]*>.*?</\1>", " ", raw)
     text = re.sub(r"(?s)<[^>]+>", " ", raw)
@@ -294,7 +310,7 @@ def get_passage(passage_id: str, offset: int = 0) -> str:
 def fetch_reference(cve_id: str, url: str) -> str:
     cve_id = normalize_cve(cve_id)
     try:
-        with get_conn() as conn, conn.cursor() as cur:
+        with get_conn(write=True) as conn, conn.cursor() as cur:
             chk = fetch_all(cur, SQL_FETCH_REFERENCE_CHECK, {"cve_id": cve_id, "url": url})
             if not chk or not (chk[0].get("is_cve_link") or chk[0].get("allowed_by")):
                 return err("URL_NOT_ALLOWED", "URL is not one of the CVE's own links and its domain is on no allow-list", {"url": url, "cve_id": cve_id})

@@ -24,9 +24,12 @@ from langgraph.graph import END, START, StateGraph
 
 from capstone import guardrails, policies
 from capstone.graph import RETRY, Models, ask, parts
+from capstone.logs import get_logger
 from capstone.schemas import InputState, Result, State
 from capstone.settings import Settings
-from capstone.tools import is_write
+from capstone.tools import UNTRUSTED, is_write
+
+log = get_logger("capstone.graph")
 
 
 async def case_data(tools: list[BaseTool], calls: list[dict]) -> dict[str, str]:
@@ -47,13 +50,22 @@ async def case_data(tools: list[BaseTool], calls: list[dict]) -> dict[str, str]:
     return data
 
 
+def marked(pid: str, text: str) -> str:
+    """The `untrusted_data` line after a case block with instruction-like text, as C1 and C2
+    add it to such a tool result. The evidence keeps the block without the line."""
+    if not guardrails.INJECTION.search(guardrails.normal(text)):
+        return ""
+    log.warning("tool_output_instruction_like", agent="fixed", tool=pid)
+    return f"\n{UNTRUSTED}"
+
+
 def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
     p = parts(settings, models, tools)
     model = p.agent("fixed", [], Result, p.actions, memory_tools=False, fix_output=False)
 
     async def answer(state: State):
         data = await case_data(tools, state.get("case_tools") or [])
-        blocks = "".join(f"\n\n### {pid}\n{text}" for pid, text in data.items())
+        blocks = "".join(f"\n\n### {pid}\n{text}{marked(pid, text)}" for pid, text in data.items())
         result, messages = await ask(model, state["request"] + blocks)
         # The input keeps `case_tools` on the thread; clear it, so a later request without
         # case tools gets no old case data.

@@ -5,6 +5,7 @@ from conftest import ROOT
 
 from capstone import team
 from capstone.modules.cve_intelligence.agent_contracts import AGENT_CONTRACTS
+from capstone.modules.cve_intelligence.team import BRIEF
 from capstone.settings import load_settings
 
 
@@ -46,3 +47,5 @@ def test_riyas_cve_team_uses_her_contracts_and_prompts():
         assert "{role}" not in text and "{task}" not in text
         assert "OUTPUT REQUIREMENTS" not in text and "AgentTurn" not in text
     assert AGENT_CONTRACTS["decider"].name in cve.prompts["supervisor"]
+    for step in ("single", "fixed", "supervisor"):  # every graph's answer, so E1 is fair
+        assert cve.prompts[step].endswith(BRIEF)

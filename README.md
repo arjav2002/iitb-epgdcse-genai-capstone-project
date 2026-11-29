@@ -373,7 +373,7 @@ Select the settings in the same command:
 
 | Option | Values |
 |---|---|
-| `--config` | A preset, `cve` (the default) or `base`, or a JSON file |
+| `--config` | A preset, `cve` (the default), `base`, or `free` (the CVE team, C1, on free OpenRouter models), or a JSON file |
 | `--provider` | `openrouter`, or `local` (an OpenAI-compatible server, for example llama-server) |
 | `--base-url` | The provider URL. The default for `local` is `http://127.0.0.1:11434/v1` |
 | `--model` | The agent and judge model, for example `openai/gpt-4.1` or `qwen3:8b` |
@@ -382,6 +382,7 @@ Select the settings in the same command:
 
 
 ```
+uv run python scripts/start.py --config free "Your request"
 uv run python scripts/start.py --model openai/gpt-4.1 --api-key sk-or-... "Your request"
 uv run python scripts/start.py --provider local --model qwen3:8b --graph single "Your request"
 uv run python scripts/start.py --thread <thread> --refresh     # rewrite the same file, no run

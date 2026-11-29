@@ -9,8 +9,8 @@
     uv run python scripts/start.py --thread <id> --refresh   # rewrite that thread's file only
     uv run python scripts/start.py --api                     # then keep the LangGraph API running
 
-Settings: `--config` is a preset (`cve`, `base`) or a JSON file. `--provider` is `openrouter`
-or `local` (an OpenAI-compatible server at `--base-url`, default `http://127.0.0.1:11434/v1`).
+Settings: `--config` is a preset (`cve`, `base`, `free`) or a JSON file. `--provider` is
+`openrouter` or `local` (an OpenAI-compatible server at `--base-url`, default `http://127.0.0.1:11434/v1`).
 `--model` sets the agent and judge model, and `--graph` the graph (`fixed`, `single`, `team`).
 `--api-key` sets the key for this run only: it goes in the environment of the run, never in a
 file. With an override, the script writes the config that it uses to
@@ -43,7 +43,12 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = Path(sys.executable).parent
 DEFAULT_REQUEST = "Assess CVE-2021-44228 (Log4Shell) for our assets and propose a decision."
 WAIT = 90
-PRESETS = {"cve": "configs/cve.json", "base": "configs/base.json"}
+PRESETS = {
+    "cve": "configs/cve.json",
+    "base": "configs/base.json",
+    "free": "evals/det-001-c1/nemotron-free/config.json",
+}
+"""`free`: the CVE team (C1) on free OpenRouter models, the config of the DET-001 runs."""
 LOCAL_URL = "http://127.0.0.1:11434/v1"
 LOCAL_KEY_ENV = "LOCAL_API_KEY"
 
@@ -166,7 +171,9 @@ def capstone(config: str, *args: str) -> subprocess.CompletedProcess:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("request", nargs="?", default=DEFAULT_REQUEST)
-    parser.add_argument("--config", default="cve", help="A preset (cve, base) or a JSON file.")
+    parser.add_argument(
+        "--config", default="cve", help="A preset (cve, base, free) or a JSON file."
+    )
     parser.add_argument("--provider", choices=["openrouter", "local"])
     parser.add_argument("--model", help="The agent and judge model, for example qwen3:8b.")
     parser.add_argument("--base-url", help="The provider URL, for example of a local server.")

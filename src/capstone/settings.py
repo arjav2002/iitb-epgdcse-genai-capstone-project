@@ -222,4 +222,27 @@ SECRET_WORDS = ("KEY", "PASS", "TOKEN", "SECRET", "DSN")
 
 
 def load_settings(path: Path | str = "configs/cve.json") -> Settings:
-    return Settings.model_validate(json.loads(Path(path).read_text(encoding="utf-8")))
+    return Settings.model_validate(read_config(Path(path)))
+
+
+def read_config(path: Path, seen: tuple[Path, ...] = ()) -> dict:
+    """The JSON of a config file. `"extends": "<file>"` (relative to this file) starts from that
+    config: objects merge key by key, and every other value replaces the base value."""
+    path = path.resolve()
+    if path in seen:
+        raise ValueError(f"config extends itself: {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    base = data.pop("extends", None)
+    if base is None:
+        return data
+    return merge(read_config(path.parent / base, (*seen, path)), data)
+
+
+def merge(base: dict, changes: dict) -> dict:
+    out = dict(base)
+    for key, value in changes.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = merge(out[key], value)
+        else:
+            out[key] = value
+    return out

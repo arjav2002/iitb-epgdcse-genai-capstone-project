@@ -12,10 +12,96 @@ CONFIG = ROOT / "configs" / "cve.json"
 
 
 def test_settings_are_json_only():
-    configs = sorted(p.name for p in (ROOT / "configs").iterdir())
+    configs = sorted(p.name for p in (ROOT / "configs").iterdir() if p.is_file())
     assert configs == ["cve.json", "free.json", "local.json"]
     for name in configs:
         load_settings(ROOT / "configs" / name)
+
+
+EXPERIMENTS = ROOT / "configs" / "experiments"
+
+
+def changes(settings) -> dict:
+    """The settings that differ from cve.json, as (section, key) -> value."""
+    base = load_settings(CONFIG).model_dump()
+    data = settings.model_dump()
+    out = {}
+    for section, value in data.items():
+        if section == "version":
+            continue
+        if isinstance(value, dict):
+            out |= {(section, k): v for k, v in value.items() if base[section].get(k) != v}
+        elif base[section] != value:
+            out[(section,)] = value
+    return out
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("e1-c0", {("workflow",): "capstone.workflows:FixedPath"}),
+        ("e1-c1", {("workflow",): "capstone.workflows:SingleAgent"}),
+        ("e1-c2", {}),
+        (
+            "e2-defences-off",
+            {("features", "guardrails"): False, ("features", "policy_gate"): False},
+        ),
+        ("e2-defences-on", {}),
+        ("e3-before", {("memory", "playbook"): "e3-before"}),
+        ("e3-after", {("memory", "playbook"): "e3-after"}),
+        (
+            "e4-critic-off-gate-off",
+            {("features", "critic"): False, ("features", "policy_gate"): False},
+        ),
+        ("e4-critic-off-gate-on", {("features", "critic"): False}),
+        ("e4-critic-on-gate-off", {("features", "policy_gate"): False}),
+        ("e4-critic-on-gate-on", {}),
+        (
+            "memory-off",
+            {
+                ("features", k): False
+                for k in (
+                    "session_memory",
+                    "session_upkeep",
+                    "episodic_memory",
+                    "procedural_memory",
+                )
+            },
+        ),
+        ("memory-on", {}),
+    ],
+)
+def test_each_experiment_arm_changes_only_its_own_settings(name, expected):
+    settings = load_settings(EXPERIMENTS / f"{name}.json")
+    assert settings.version == name
+    assert changes(settings) == expected
+
+
+def test_every_experiment_config_is_tested():
+    names = sorted(p.stem for p in EXPERIMENTS.glob("*.json"))
+    tested = test_each_experiment_arm_changes_only_its_own_settings.pytestmark[0].args[1]
+    assert names == sorted(n for n, _ in tested)
+
+
+def test_extends_merges_objects_and_replaces_other_values(tmp_path):
+    (tmp_path / "base.json").write_text(
+        json.dumps({"version": "b", "models": {"default": "m", "judge": "j"}, "policies": ["a"]}),
+        "utf-8",
+    )
+    child = tmp_path / "child.json"
+    child.write_text(
+        json.dumps({"extends": "base.json", "models": {"judge": "k"}, "policies": []}), "utf-8"
+    )
+    settings = load_settings(child)
+    assert (settings.models.default, settings.models.judge) == ("m", "k")
+    assert settings.policies == []
+
+
+def test_a_config_that_extends_itself_fails(tmp_path):
+    loop = tmp_path / "loop.json"
+    loop.write_text(json.dumps({"extends": "loop.json"}), "utf-8")
+    with pytest.raises(ValueError, match="extends itself"):
+        load_settings(loop)
 
 
 def test_the_free_config_uses_only_free_models():

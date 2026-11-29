@@ -1,0 +1,7 @@
+{
+  "extends": "../cve.json",
+  "version": "e3-before",
+  "memory": {
+    "playbook": "e3-before"
+  }
+}

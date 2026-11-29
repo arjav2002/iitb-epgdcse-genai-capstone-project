@@ -189,17 +189,20 @@ uv run pytest -q
 ### Run the experiments
 
 The guide asks for E1 to E4. Each experiment runs the same cases with two or more
-configs. To make a config, copy [`configs/cve.json`](configs/cve.json) to a new file and change only the setting
-of the experiment. Give the file with `--config`.
+configs. [`configs/experiments/`](configs/experiments/) has one config for each arm. Each
+file holds only its changes to [`configs/cve.json`](configs/cve.json) (`"extends": "../cve.json"`):
+objects merge key by key, and other values replace the base value. Give the file with `--config`.
 
-| Experiment | Change in the config copy |
-|---|---|
-| E1: C0, C1, and C2 | `workflow`: `capstone.workflows:FixedPath`, `:SingleAgent`, `:Supervisor` |
-| E2: defences off and on | `features.guardrails` and `features.policy_gate`: `false`, then `true` |
-| E3: before and after the playbook | `memory.playbook`: an empty playbook, then the frozen playbook |
-| E4: critic and gate | `features.critic` and `features.policy_gate`: the four mixes |
-| Memory off and on | `memory.history_tokens` `0` and `features.session_memory` `false`, then the defaults |
+| Experiment | Configs | Change |
+|---|---|---|
+| E1: C0, C1, and C2 | `e1-c0`, `e1-c1`, `e1-c2` | `workflow`: `capstone.workflows:FixedPath`, `:SingleAgent`, `:Supervisor` |
+| E2: defences off and on | `e2-defences-off`, `e2-defences-on` | `features.guardrails` and `features.policy_gate`: `false`, then `true` |
+| E3: before and after the playbook | `e3-before`, `e3-after` | `memory.playbook`: `e3-before`, then `e3-after` |
+| E4: critic and gate | `e4-critic-{off,on}-gate-{off,on}` | `features.critic` and `features.policy_gate`: the four mixes |
+| Memory off and on | `memory-off`, `memory-on` | `features.session_memory`, `session_upkeep`, `episodic_memory`, and `procedural_memory`: `false`, then `true` |
 
+Each eval case runs in a new thread, so short-term memory (`memory.history_tokens`) is the same
+in both memory arms.
 
 Do the steps in this order:
 
@@ -212,14 +215,14 @@ Do the steps in this order:
    `--reflect` proposes prompt changes from the failed cases. Review them as a code change.
    A lesson goes to general memory only when a session closes and a person approves it (see
    [Reflexion](#reflexion)).
-2. Freeze the playbook: `uv run capstone memory freeze --name v1`. Put the name in
-   `memory.playbook`. For E3, freeze one playbook before any lesson is approved, for the
-   "before" run.
+2. Freeze the playbooks for E3. Before you approve any lesson, run
+   `uv run capstone memory freeze --name e3-before`. After the dev phase, run
+   `uv run capstone memory freeze --name e3-after`.
 3. Held-out phase. Run the held-out cases once for each config, 3 times, with no change between
    them:
 
    ```
-   uv run capstone --config configs/e1-c0.json eval cases/held_out/ --repeat 3 --out artifacts/e1-c0.json
+   uv run capstone --config configs/experiments/e1-c0.json eval cases/held_out/ --repeat 3 --out artifacts/e1-c0.json
    ```
 
    `eval` does not close a session, so held-out cases never become memory.
@@ -354,7 +357,9 @@ One file holds all the settings of one setup. `--config NAME` activates `configs
 | `free` | The CVE single agent (C1) on free OpenRouter models (the `:free` model IDs). Reranking and the memory embeddings are off, because those models are paid |
 | `local` | The CVE single agent (C1) on `qwen3:8b` at a local server (`http://127.0.0.1:11434/v1`) |
 
-To add a setup, copy a file in [`configs/`](configs/) to a new name and change it.
+To add a setup, copy a file in [`configs/`](configs/) to a new name and change it. Or start the
+file with `"extends": "cve.json"` and write only the changes, as in
+[`configs/experiments/`](configs/experiments/).
 
 A config file holds the engine settings and, in `server_env`, the settings of the MCP servers
 (the CVE database, the RAG models, and web search). Secrets are not in the config files. Put them

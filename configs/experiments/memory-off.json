@@ -1,0 +1,10 @@
+{
+  "extends": "../cve.json",
+  "version": "memory-off",
+  "features": {
+    "session_memory": false,
+    "session_upkeep": false,
+    "episodic_memory": false,
+    "procedural_memory": false
+  }
+}

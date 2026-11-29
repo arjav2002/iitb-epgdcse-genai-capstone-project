@@ -1,0 +1,5 @@
+{
+  "extends": "../cve.json",
+  "version": "e1-c1",
+  "workflow": "capstone.workflows:SingleAgent"
+}

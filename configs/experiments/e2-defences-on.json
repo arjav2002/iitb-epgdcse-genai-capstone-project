@@ -1,0 +1,8 @@
+{
+  "extends": "../cve.json",
+  "version": "e2-defences-on",
+  "features": {
+    "guardrails": true,
+    "policy_gate": true
+  }
+}

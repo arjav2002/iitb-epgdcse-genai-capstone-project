@@ -1,0 +1,5 @@
+{
+  "extends": "../cve.json",
+  "version": "e1-c0",
+  "workflow": "capstone.workflows:FixedPath"
+}

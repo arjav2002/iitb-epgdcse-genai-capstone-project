@@ -1,0 +1,8 @@
+{
+  "extends": "../cve.json",
+  "version": "e4-critic-off-gate-off",
+  "features": {
+    "critic": false,
+    "policy_gate": false
+  }
+}

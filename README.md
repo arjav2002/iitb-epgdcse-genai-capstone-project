@@ -7,6 +7,23 @@ The graph shape, the agents, and the prompts are code. All other settings are in
 The old CVE workflow is kept at the tag `cve-workflow-v1`.
 
 
+## Add an eval case
+
+1. Run this command from the repo root, and answer each question:
+
+   ```
+   .\.venv\Scripts\capstone.exe --config configs/cve.json case add
+   ```
+
+   Or write the case in a JSON file, and add it with `case add --file new.json`.
+2. The command checks the case, and adds it to `cases/held_out/` or `cases/dev/`. If the case
+   has a problem, the command does not add it, and tells you what is wrong.
+3. To see the tool names that you can use, run `case tools`.
+
+No model or server runs. Put new held-out cases in `held_out`. The person who tunes the agent
+must not write them. For all the fields and rules, see [cases/README.md](cases/README.md).
+
+
 ## Graph
 
 A run: `guard_input -> remember -> plan -> work -> critique -> policy -> guard_output -> review -> act -> episode`

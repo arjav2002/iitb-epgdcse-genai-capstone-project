@@ -366,7 +366,27 @@ uv run python scripts/start.py "Assess CVE-2021-44228 for our assets."
 The transcript file is `artifacts/transcripts/<thread>.txt`. The script prints the path at the
 start and at the end. Use `--out` to set another file. The file has every message of the graph
 and of each agent, the tool calls and results, the review requests and answers, and the end
-state.
+state. This file is for people to read.
+
+
+#### The checkpoint file (machine-readable)
+
+The checkpointer also writes `runs/<thread>.jsonl`, during the run. `checkpoint_log: "runs"` in
+the config turns this on, and all the files in `configs/` set it. Each time LangGraph saves a
+checkpoint in Postgres, the same data goes to one JSON line. Postgres keeps it as msgpack
+blobs, which only the saver can read.
+
+- `kind: "checkpoint"`: `thread_id`, `checkpoint_ns` (empty for the graph, `work:<task>` for an
+  agent run), `checkpoint_id`, `parent_checkpoint_id`, `ts`, `metadata`, and `channel_values`
+  (only the channels that changed).
+- `kind: "writes"`: `task_id` and `writes` (`channel` and `value`), for example a tool result,
+  a review request (`__interrupt__`), the reviewer answer (`__resume__`), or an error
+  (`__error__`).
+
+The messages use LangChain's own serialization. `langchain_core.load.load(m,
+allowed_objects="messages")` turns them back into message objects. The values are scrubbed
+of secrets. The LangGraph server (`langgraph dev`) uses its own checkpointer, so it does not
+write this file.
 
 
 Select the settings in the same command:

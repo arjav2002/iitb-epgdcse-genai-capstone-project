@@ -950,6 +950,66 @@ async def test_transcript_shows_a_run_from_its_checkpoints(settings, scripted, l
     assert text.index("--- review request ---") < text.index("--- reviewer answer ---")
 
 
+async def test_each_checkpoint_is_appended_to_the_thread_file_as_it_is_saved(
+    settings, scripted, local_tools, tmp_path
+):
+    import json
+
+    from langchain_core.load import load
+
+    tools, _ = local_tools
+    config = settings(
+        graph="single", features={"critic": False}, checkpoint_log=str(tmp_path / "runs")
+    )
+    models = scripted(
+        Plan=[PLAN],
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}},
+            result(citations=[CITE], action=ACTION),
+        ],
+    )
+    path = tmp_path / "runs" / "t1.jsonl"
+    async with open_graph(config, models, tools) as graph:
+        await awaiting_review(graph)
+        paused = path.read_text("utf-8").splitlines()
+        await runtime.run(graph, "t1", Command(resume={"decision": "reject", "reason": "not now"}))
+        rows = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+        stored = [t async for t in graph.checkpointer.alist({"configurable": {"thread_id": "t1"}})]
+
+    assert paused and len(rows) > len(paused)  # written during the run, then appended
+    checkpoints = [r for r in rows if r["kind"] == "checkpoint"]
+    assert {r["checkpoint_id"] for r in checkpoints} == {
+        t.config["configurable"]["checkpoint_id"] for t in stored
+    }
+    assert {r["checkpoint_ns"] for r in checkpoints} >= {""}
+    assert any(r["checkpoint_ns"].startswith("work:") for r in checkpoints)
+    writes = [w for r in rows if r["kind"] == "writes" for w in r["writes"]]
+    assert any(w["channel"] == "__interrupt__" for w in writes)
+    assert {"channel": "__resume__", "value": {"decision": "reject", "reason": "not now"}} in writes
+    messages = [
+        load(m, allowed_objects="messages")
+        for r in checkpoints
+        for m in r["channel_values"].get("messages", [])
+        if isinstance(m, dict) and m.get("lc")
+    ]
+    calls = [c for m in messages if m.type == "ai" for c in m.tool_calls]
+    assert {"name": "lookup", "args": {"query": "topic"}} in [
+        {"name": c["name"], "args": c["args"]} for c in calls
+    ]
+    assert any(m.type == "tool" and m.name == "lookup" for m in messages)
+
+
+async def test_no_checkpoint_file_without_the_setting(settings, scripted, local_tools):
+    tools, _ = local_tools
+    models = scripted(
+        Plan=[PLAN],
+        Result=[{"call": "lookup", "args": {"query": "topic"}}, result(citations=[CITE])],
+    )
+    async with open_graph(settings(graph="single", features={"critic": False}), models, tools) as g:
+        assert g.checkpointer.log_dir is None
+        await runtime.run(g, "t1", runtime.request("What does the evidence say?"))
+
+
 async def test_the_single_agent_gets_a_skill_s_tools_only_after_it_loads_the_skill(
     settings, scripted, local_tools
 ):

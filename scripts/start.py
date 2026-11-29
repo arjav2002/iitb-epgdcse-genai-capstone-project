@@ -26,7 +26,9 @@ Steps:
 4. Write the transcript (`capstone transcript`) to ONE file for the thread,
    `artifacts/transcripts/<thread>.txt` (or `--out`), and print it. The transcript shows every
    message of the graph and of each agent, the tool calls and results, the review requests and
-   answers, and the end state.
+   answers, and the end state. With `checkpoint_log` in the config (`runs` in all of
+   `configs/`), the checkpointer also writes `runs/<thread>.jsonl` during the run: each
+   checkpoint as it is saved, in JSON (`capstone.checkpoint_log`).
 5. With `--api`, start `langgraph dev` (API and Studio on port 2024) and wait.
 
 Ctrl+C stops what this script started."""
@@ -230,6 +232,9 @@ def main() -> int:
     out = Path(args.out).resolve() if args.out else default
     print(f"[..] thread {thread}")
     print(f"     transcript file: {out}")
+    if settings.checkpoint_log:
+        checkpoints = (ROOT / settings.checkpoint_log / f"{thread}.jsonl").resolve()
+        print(f"     checkpoint file (JSONL, written during the run): {checkpoints}")
     servers = None if args.refresh else start_servers(settings, args.config)
     try:
         failed = None

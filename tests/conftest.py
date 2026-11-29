@@ -147,6 +147,7 @@ def settings(database):
         data["features"]["reflexion"] = False
         data["features"]["session_upkeep"] = False
         data["memory"]["index"] = None
+        data["checkpoint_log"] = ""
         for key, value in changes.items():
             if isinstance(value, dict) and isinstance(data.get(key), dict):
                 data[key] = {**data[key], **value}

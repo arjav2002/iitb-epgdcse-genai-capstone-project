@@ -180,6 +180,9 @@ class Settings(Strict):
     database: str = "postgresql://capstone@localhost:1465/capstone"
     """The Postgres URL for checkpoints and the long-term store. Put no password here: libpq
     reads it from `PGPASSWORD` or the pgpass file."""
+    checkpoint_log: str = ""
+    """A folder. If set, each checkpoint is also appended, as it is saved, to
+    `<folder>/<thread_id>.jsonl` (`capstone.checkpoint_log`). Empty: Postgres only."""
     models: Models
     inference: Inference = Inference()
     """Where each model runs: a deployed provider with an API key, or a local server."""

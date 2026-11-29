@@ -7,6 +7,7 @@ import json
 import time
 from contextlib import asynccontextmanager
 from functools import partial
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -53,17 +54,20 @@ def store_index(
 
 
 @asynccontextmanager
-async def persistence(database: str, index: dict | None = None):
+async def persistence(database: str, index: dict | None = None, checkpoint_log: str = ""):
     """Postgres for the checkpoints and the long-term store, everywhere: development, tests, and
-    Docker. The URL has no password; libpq reads it from `PGPASSWORD` or the pgpass file."""
-    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    Docker. The URL has no password; libpq reads it from `PGPASSWORD` or the pgpass file. With
+    `checkpoint_log`, each checkpoint also goes to a JSONL file (`capstone.checkpoint_log`)."""
     from langgraph.store.postgres.aio import AsyncPostgresStore
+
+    from capstone.checkpoint_log import LoggedSaver
 
     if not database.startswith(("postgres://", "postgresql://")):
         raise ValueError("database must be a postgresql:// URL")
-    saver_cm = AsyncPostgresSaver.from_conn_string(database)
+    saver_cm = LoggedSaver.from_conn_string(database)
     store_cm = AsyncPostgresStore.from_conn_string(database, index=index)
     async with saver_cm as saver, store_cm as store:
+        saver.log_dir = Path(checkpoint_log) if checkpoint_log else None
         await saver.setup()
         await store.setup()
         yield saver, store
@@ -176,7 +180,7 @@ async def open_graph(
     """The compiled graph with the Postgres checkpointer and store, outside the LangGraph
     server: for the CLI and the tests."""
     index = store_index(settings.memory.index, embeddings, settings.inference)
-    async with persistence(settings.database, index) as (saver, store):
+    async with persistence(settings.database, index, settings.checkpoint_log) as (saver, store):
         tools = await load_tools(settings) if tools is None else tools
         log.info(
             "graph_open",

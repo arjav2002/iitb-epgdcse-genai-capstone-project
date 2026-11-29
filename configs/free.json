@@ -3,6 +3,7 @@
   "graph": "single",
   "team": "capstone.modules.cve_intelligence.team:TEAM",
   "database": "postgresql://capstone@localhost:1465/capstone",
+  "checkpoint_log": "runs",
   "models": {
     "default": "nvidia/nemotron-3-ultra-550b-a55b:free",
     "judge": "baidu/ernie-5.5-flash-preview:free",

@@ -1,0 +1,25 @@
+C2 reference run 21 | SNAPSHOT-EXPOSURE-03 | live Safeguard API rerun
+
+Evidence: local c2-safeguard-live-rubric.json and c2-safeguard-live-rubric.log
+The API capture recorded completed top-level nodes and aggregate model usage. Individual tool events and per-node timings were unavailable in that capture.
+Status: done | Codex rubric: pass
+Elapsed: 51.713s | provider tokens: 23,089 | provider cost: $0.00648138
+Shared case limit: 65,000 tokens | stream errors: 0 | missing expected nodes: 0
+
+Observed API node order
+01. guard_input | Safety and request scope
+02. remember | Seed or recall session memory
+03. plan | Prepare the evidence-gathering plan
+04. work | Supervisor delegates evidence gathering and builds the answer
+05. critique | Look for unsupported claims and openings for revision
+06. policy | Check policy and citation evidence
+07. guard_output | Check the proposed answer with Safeguard
+08. episode | Run-end session memory stage
+
+Saved answer evidence
+The answer cited one find_exposures passage from the inventory MCP. This identifies the citation's source in the saved result.
+
+Model usage (aggregate)
+openai/gpt-oss-safeguard-20b | 2 calls | 1,169 tokens
+openai/text-embedding-3-small | 9 calls | 356 tokens
+qwen/qwen3.7-plus | 10 calls | 21,564 tokens

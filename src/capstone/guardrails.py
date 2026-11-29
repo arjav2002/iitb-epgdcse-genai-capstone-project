@@ -6,7 +6,7 @@ identifiers; they do not claim to stop every prompt injection."""
 
 import re
 import unicodedata
-from typing import Any
+from importlib.resources import files
 
 from langchain.agents.middleware.pii import (
     detect_credit_card,
@@ -16,8 +16,10 @@ from langchain.agents.middleware.pii import (
     detect_url,
 )
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+SAFEGUARD_MODEL = "openai/gpt-oss-safeguard-20b"
 MAX_REQUEST_CHARS = 20000
 HIDDEN = re.compile(r"[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 LOOKALIKE = str.maketrans(
@@ -87,7 +89,7 @@ def scrub(text: str) -> str:
     return KEYED_SECRET.sub(r"\1[REDACTED]", SECRET.sub("[REDACTED]", text))
 
 
-def scrub_content(content: Any) -> Any:
+def scrub_content(content: object) -> object:
     """`scrub` for each string in a message content or a tool artifact: a string, content
     blocks, or JSON-like data."""
     if isinstance(content, str):
@@ -148,11 +150,22 @@ def rule_findings(text: str) -> list[str]:
 
 
 async def classify(model: BaseChatModel | None, text: str) -> list[str]:
-    """Llama Guard replies `safe`, or `unsafe` and the category codes on the next line. Any other
-    reply fails closed (`guard_reply_not_understood`): a guard that says something else, such as
-    another model's `1`, must not let the text through."""
+    """Read Safeguard's binary verdict or Llama Guard's safe/unsafe verdict.
+
+    An unrecognized reply fails closed under either format.
+    """
     if model is None:
         return []
+    if getattr(model, "model_name", None) == SAFEGUARD_MODEL:
+        policy = files("capstone").joinpath("prompts", "safeguard_policy.md").read_text("utf-8")
+        reply = await model.ainvoke([SystemMessage(policy), HumanMessage(scrub(text))])
+        label = reply.text.strip()
+        if label == "0":
+            return []
+        if label == "1":
+            return ["unsafe:policy_violation"]
+        return ["guard_unavailable:invalid_response"]
+
     reply = await model.ainvoke([{"role": "user", "content": text}])
     lines = str(reply.content).strip().lower().splitlines()
     first = lines[0].strip() if lines else ""

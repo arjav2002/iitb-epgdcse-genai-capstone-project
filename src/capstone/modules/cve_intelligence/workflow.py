@@ -171,7 +171,7 @@ class CveTriage(Workflow):
     """The agents, prompts, and skills that the three CVE workflows share."""
 
     AGENTS = {
-        name: Agent(AGENT_CONTRACTS[name].purpose, prompt(name), tools)
+        name: Agent(description=AGENT_CONTRACTS[name].purpose, prompt=prompt(name), tools=tools)
         for name, tools in TOOLS.items()
     }
     PROMPTS = {

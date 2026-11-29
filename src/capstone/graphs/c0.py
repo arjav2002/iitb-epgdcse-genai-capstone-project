@@ -1,4 +1,4 @@
-"""C0: a fixed workflow with one model call. There is no planner, critic, or tool for the model.
+"""C0: a fixed path with one model call. There is no planner, critic, or tool for the model.
 
 START -> guard_input -> answer -> policy -> guard_output -> review -> act -> episode -> END
 

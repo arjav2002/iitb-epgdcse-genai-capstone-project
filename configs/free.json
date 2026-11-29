@@ -1,0 +1,143 @@
+{
+  "version": "free",
+  "graph": "single",
+  "team": "capstone.modules.cve_intelligence.team:TEAM",
+  "database": "postgresql://capstone@localhost:1465/capstone",
+  "models": {
+    "default": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "judge": "baidu/ernie-5.5-flash-preview:free",
+    "judge_retries": 4,
+    "guard": "",
+    "max_tokens": 4000,
+    "timeout": 90
+  },
+  "inference": {
+    "provider": "openrouter",
+    "providers": {
+      "openrouter": {
+        "kind": "openrouter",
+        "base_url": "https://openrouter.ai/api/v1",
+        "api_key_env": "OPENROUTER_API_KEY"
+      },
+      "ollama": {
+        "kind": "openai",
+        "base_url": "http://127.0.0.1:11434/v1"
+      }
+    },
+    "models": {
+      "qwen3:8b": "ollama"
+    },
+    "params": {
+      "qwen3:8b": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0,
+        "parallel_tool_calls": true,
+        "presence_penalty": 1.5
+      }
+    }
+  },
+  "budget": {
+    "model_calls": 10,
+    "tool_calls": 6,
+    "revision_rounds": 2,
+    "replans": 1,
+    "run_tokens": 14000
+  },
+  "features": {
+    "critic": true,
+    "guardrails": true,
+    "session_memory": true,
+    "session_upkeep": true,
+    "episodic_memory": true,
+    "procedural_memory": true,
+    "reflexion": true,
+    "policy_gate": true
+  },
+  "guardrails": {
+    "mask": [
+      "email",
+      "credit_card"
+    ],
+    "scope": "questions about CVEs and other vulnerabilities, the affected assets, and their triage and remediation"
+  },
+  "memory": {
+    "history_tokens": 8000,
+    "trim_tool_tokens": 30000,
+    "summarize": false,
+    "seed_facts": 20,
+    "facts_in_prompt": 10,
+    "examples": 3,
+    "similar": 5,
+    "max_episodes": 200,
+    "optimizer": "prompt_memory",
+    "playbook": "",
+    "index": null
+  },
+  "evidence": {
+    "id_keys": [
+      "passage_id",
+      "id"
+    ],
+    "text_keys": [
+      "text",
+      "content"
+    ]
+  },
+  "tracing": {
+    "backend": "none",
+    "project": "capstone"
+  },
+  "servers": {
+    "cve": {
+      "url": "http://127.0.0.1:8001/mcp",
+      "transport": "streamable_http"
+    },
+    "inventory": {
+      "url": "http://127.0.0.1:8002/mcp",
+      "transport": "streamable_http"
+    },
+    "websearch": {
+      "url": "http://127.0.0.1:8003/mcp",
+      "transport": "streamable_http"
+    },
+    "rag": {
+      "url": "http://127.0.0.1:8004/mcp",
+      "transport": "streamable_http"
+    }
+  },
+  "policies": [
+    "capstone.modules.cve_intelligence.policy:governance"
+  ],
+  "action_tools": [
+    "create_assessment_draft",
+    "record_assessment"
+  ],
+  "approval_argument": "",
+  "server_env": {
+    "DB_HOST": "localhost",
+    "DB_PORT": "1465",
+    "DB_NAME": "cve_datastore",
+    "DB_USER": "readonly",
+    "MCP_HOST": "127.0.0.1",
+    "RAG_EMBED_MODEL": "sentence-transformers/all-mpnet-base-v2",
+    "RAG_RERANK_MODEL": "",
+    "RAG_LLM_MODEL": "nvidia/nemotron-3.5-lightning:free",
+    "RAG_CHUNK_SIZE": "1000",
+    "RAG_CHUNK_OVERLAP": "200",
+    "RAG_PER_TYPE": "10",
+    "RAG_MIN_RELEVANCE": "0.10",
+    "RAG_RESERVE_TYPES": "sops,policy",
+    "RAG_RESERVE": "2",
+    "RAG_TYPE_WEIGHTS": "sops=1.1,policy=1.05,lifecycle=1.0",
+    "RAG_PRELOAD": "1",
+    "EMBED_ENABLED": "false",
+    "HTTP_TIMEOUT": "20",
+    "HTTP_MAX_BYTES": "2000000",
+    "CHUNK_CHARS": "1500",
+    "USER_AGENT": "cve-intel-mcp/1.0",
+    "TAVILY_MCP_URL": "https://mcp.tavily.com/mcp/",
+    "TAVILY_ACCESS_MODE": "keyless"
+  }
+}

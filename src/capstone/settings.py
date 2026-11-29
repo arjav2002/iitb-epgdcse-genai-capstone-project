@@ -203,6 +203,19 @@ class Settings(Strict):
     reviewer_argument: str = ""
     """If set, the `act` node sends the reviewer of the approval in this argument of an action
     tool that has it, in place of what the model wrote. An approval with no reviewer is blocked."""
+    server_env: dict[str, str] = {}
+    """Settings of the MCP servers (`MCP/*.py`), for example `DB_HOST` or `RAG_RERANK_MODEL`.
+    `scripts/start_servers.py --config` sets them for the servers. Keep secrets in `.env`."""
+
+    @model_validator(mode="after")
+    def _no_secrets_in_server_env(self) -> "Settings":
+        secret = [k for k in self.server_env if any(w in k.upper() for w in SECRET_WORDS)]
+        if secret:
+            raise ValueError(f"put these in .env, not in server_env: {secret}")
+        return self
+
+
+SECRET_WORDS = ("KEY", "PASS", "TOKEN", "SECRET", "DSN")
 
 
 def load_settings(path: Path | str = "configs/base.json") -> Settings:

@@ -2,14 +2,16 @@
 
     uv run python scripts/start.py
     uv run python scripts/start.py "Assess CVE-2021-44228 for our assets."
-    uv run python scripts/start.py --config base "Your question"      # a preset: cve or base
+    uv run python scripts/start.py --config free "Your question"   # configs/free.json
+    uv run python scripts/start.py --config local "Your question"  # configs/local.json
     uv run python scripts/start.py --model openai/gpt-4.1 --api-key sk-or-...      # OpenRouter
-    uv run python scripts/start.py --provider local --model qwen3:8b               # llama-server
     uv run python scripts/start.py --provider local --base-url http://host:8000/v1 --model m
     uv run python scripts/start.py --thread <id> --refresh   # rewrite that thread's file only
     uv run python scripts/start.py --api                     # then keep the LangGraph API running
 
-Settings: `--config` is a preset (`cve`, `base`, `free`) or a JSON file. `--provider` is
+Settings: `--config NAME` activates `configs/NAME.json` (`cve` paid OpenRouter, `free` free
+OpenRouter models, `local` a local server, `base`). To add a setting, add a file to `configs/`.
+`--config` also takes a path to a JSON file. `--provider` is
 `openrouter` or `local` (an OpenAI-compatible server at `--base-url`, default `http://127.0.0.1:11434/v1`).
 `--model` sets the agent and judge model, and `--graph` the graph (`fixed`, `single`, `team`).
 `--api-key` sets the key for this run only: it goes in the environment of the run, never in a
@@ -43,21 +45,30 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = Path(sys.executable).parent
 DEFAULT_REQUEST = "Assess CVE-2021-44228 (Log4Shell) for our assets and propose a decision."
 WAIT = 90
-PRESETS = {
-    "cve": "configs/cve.json",
-    "base": "configs/base.json",
-    "free": "evals/det-001-c1/nemotron-free/config.json",
-}
-"""`free`: the CVE team (C1) on free OpenRouter models, the config of the DET-001 runs."""
+CONFIGS = ROOT / "configs"
 LOCAL_URL = "http://127.0.0.1:11434/v1"
 LOCAL_KEY_ENV = "LOCAL_API_KEY"
+
+
+def config_names() -> list[str]:
+    return sorted(p.stem for p in CONFIGS.glob("*.json"))
+
+
+def resolve_config(name: str) -> str:
+    """A name selects `configs/<name>.json`. A path selects that file."""
+    named = CONFIGS / f"{name}.json"
+    if named.is_file():
+        return str(named.relative_to(ROOT))
+    if (ROOT / name).is_file():
+        return name
+    raise SystemExit(f"[x] no config {name!r}. Use one of: {', '.join(config_names())}")
 
 
 def effective_config(args, thread: str) -> tuple[str, dict[str, str]]:
     """The config file to run, and the environment variables for the API key."""
     import json
 
-    path = PRESETS.get(args.config, args.config)
+    path = resolve_config(args.config)
     if not (args.provider or args.model or args.graph or args.base_url or args.api_key):
         return path, {}
     data = json.loads((ROOT / path).read_text("utf-8"))
@@ -135,13 +146,17 @@ def preflight(settings) -> bool:
     return True
 
 
-def start_servers(settings) -> subprocess.Popen | None:
+def start_servers(settings, config: str) -> subprocess.Popen | None:
     urls = [urlparse(s["url"]) for s in settings.servers.values() if s.get("url")]
     ports = [(u.hostname or "127.0.0.1", u.port) for u in urls if u.port]
     if all(listening(h, p) for h, p in ports):
+        if settings.server_env:
+            print("[!!] the MCP servers already run, so they keep their own settings, not the")
+            print("     server_env of this config. Stop them to use this config's settings.")
         return None
     print("[..] starting the MCP servers")
-    proc = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "start_servers.py")], cwd=ROOT)
+    command = [sys.executable, str(ROOT / "scripts" / "start_servers.py"), "--config", config]
+    proc = subprocess.Popen(command, cwd=ROOT)
     deadline = time.monotonic() + WAIT
     while time.monotonic() < deadline:
         if proc.poll() is not None:
@@ -150,7 +165,7 @@ def start_servers(settings) -> subprocess.Popen | None:
             print("[ok] MCP servers listen")
             return proc
         time.sleep(1)
-    proc.terminate()
+    stop_tree(proc)
     raise SystemExit(f"[x] the MCP servers did not listen after {WAIT}s")
 
 
@@ -172,7 +187,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("request", nargs="?", default=DEFAULT_REQUEST)
     parser.add_argument(
-        "--config", default="cve", help="A preset (cve, base, free) or a JSON file."
+        "--config",
+        default="cve",
+        help=f"A name in configs/ ({', '.join(config_names())}) or a JSON file path.",
     )
     parser.add_argument("--provider", choices=["openrouter", "local"])
     parser.add_argument("--model", help="The agent and judge model, for example qwen3:8b.")
@@ -213,7 +230,7 @@ def main() -> int:
     out = Path(args.out).resolve() if args.out else default
     print(f"[..] thread {thread}")
     print(f"     transcript file: {out}")
-    servers = None if args.refresh else start_servers(settings)
+    servers = None if args.refresh else start_servers(settings, args.config)
     try:
         failed = None
         if not args.refresh:
@@ -253,9 +270,21 @@ def main() -> int:
         pass
     finally:
         if servers is not None:
-            servers.terminate()
-            servers.wait(10)
+            stop_tree(servers)
     return 0
+
+
+def stop_tree(proc: subprocess.Popen) -> None:
+    """Stop the server launcher and its four servers. On Windows, `terminate()` stops only the
+    launcher, and the servers keep running."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
 
 
 if __name__ == "__main__":

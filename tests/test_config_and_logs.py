@@ -13,9 +13,28 @@ CONFIG = ROOT / "configs" / "base.json"
 
 def test_settings_are_json_only():
     configs = sorted(p.name for p in (ROOT / "configs").iterdir())
-    assert configs == ["base.json", "cve.json"]
+    assert configs == ["base.json", "cve.json", "free.json", "local.json"]
     for name in configs:
         load_settings(ROOT / "configs" / name)
+
+
+def test_the_free_config_uses_only_free_models():
+    settings = load_settings(ROOT / "configs" / "free.json")
+    used = [settings.models.default, settings.models.judge]
+    assert all(m.endswith(":free") for m in used)
+    assert settings.memory.index is None
+    assert settings.server_env["RAG_RERANK_MODEL"] == ""
+    assert settings.server_env["RAG_LLM_MODEL"].endswith(":free")
+
+
+@pytest.mark.parametrize("key", ["DB_PASS", "TAVILY_API_KEY", "RAG_DSN", "X_TOKEN"])
+def test_secrets_in_server_env_fail(tmp_path, key):
+    data = json.loads((ROOT / "configs" / "cve.json").read_text("utf-8"))
+    data["server_env"][key] = "x"
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps(data), "utf-8")
+    with pytest.raises(ValueError, match="put these in .env"):
+        load_settings(bad)
 
 
 def test_the_config_loads_with_all_features_on():

@@ -1,12 +1,15 @@
 """Start the four MCP servers of the CVE use case from this checkout, then wait.
 
     uv run python scripts/start_servers.py
+    uv run python scripts/start_servers.py --config configs/free.json   # its server_env
 
 The servers are `MCP/cve_mcp.py` (8001), `inventory_mcp.py` (8002), `websearch_mcp.py` (8003),
-and `rag_mcp.py` (8004). They use the Python of this environment, and the variables in `.env`
-(for example `OPENROUTER_API_KEY` and the `DB_*` settings). They listen on 127.0.0.1 only,
-unless `MCP_HOST` is set. Ctrl+C stops all of them."""
+and `rag_mcp.py` (8004). They use the Python of this environment, the variables in `.env`
+(the secrets, for example `OPENROUTER_API_KEY` and `DB_PASS`), and the `server_env` of
+`--config` (the other settings, for example `DB_HOST` and `RAG_RERANK_MODEL`; these win over
+`.env`). They listen on 127.0.0.1 only, unless `MCP_HOST` is set. Ctrl+C stops all of them."""
 
+import argparse
 import os
 import socket
 import subprocess
@@ -28,14 +31,25 @@ def listening(port: int) -> bool:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--config", help="A config JSON. Its `server_env` sets the servers.")
+    args = parser.parse_args()
     load_dotenv(ROOT / ".env")
     if busy := [f"{name}:{port}" for name, port in SERVERS.items() if listening(port)]:
         print(f"ports already in use: {', '.join(busy)}. Stop those servers first.")
         return 1
+    server_env = {}
+    if args.config:
+        sys.path.insert(0, str(ROOT / "src"))
+        from capstone.settings import load_settings
+
+        server_env = load_settings(args.config).server_env
     env = {
         **os.environ,
         "MCP_HOST": os.environ.get("MCP_HOST", "127.0.0.1"),
         "RAG_DIR": str(ROOT / "rag"),
+        **server_env,
+        **({"CAPSTONE_CONFIG": args.config} if args.config else {}),
         "PYTHONUNBUFFERED": "1",
     }
     procs = {

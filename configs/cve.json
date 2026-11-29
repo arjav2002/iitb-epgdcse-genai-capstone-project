@@ -104,5 +104,30 @@
     "record_assessment"
   ],
   "approval_argument": "",
-  "reviewer_argument": "approved_by"
+  "reviewer_argument": "approved_by",
+  "server_env": {
+    "DB_HOST": "localhost",
+    "DB_PORT": "1465",
+    "DB_NAME": "cve_datastore",
+    "DB_USER": "readonly",
+    "MCP_HOST": "127.0.0.1",
+    "RAG_EMBED_MODEL": "sentence-transformers/all-mpnet-base-v2",
+    "RAG_RERANK_MODEL": "cohere/rerank-v3.5",
+    "RAG_LLM_MODEL": "nvidia/nemotron-3.5-lightning:free",
+    "RAG_CHUNK_SIZE": "1000",
+    "RAG_CHUNK_OVERLAP": "200",
+    "RAG_PER_TYPE": "10",
+    "RAG_MIN_RELEVANCE": "0.10",
+    "RAG_RESERVE_TYPES": "sops,policy",
+    "RAG_RESERVE": "2",
+    "RAG_TYPE_WEIGHTS": "sops=1.1,policy=1.05,lifecycle=1.0",
+    "RAG_PRELOAD": "1",
+    "EMBED_ENABLED": "false",
+    "HTTP_TIMEOUT": "20",
+    "HTTP_MAX_BYTES": "2000000",
+    "CHUNK_CHARS": "1500",
+    "USER_AGENT": "cve-intel-mcp/1.0",
+    "TAVILY_MCP_URL": "https://mcp.tavily.com/mcp/",
+    "TAVILY_ACCESS_MODE": "keyless"
+  }
 }

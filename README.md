@@ -373,7 +373,7 @@ Select the settings in the same command:
 
 | Option | Values |
 |---|---|
-| `--config` | A preset, `cve` (the default), `base`, or `free` (the CVE team, C1, on free OpenRouter models), or a JSON file |
+| `--config` | A name in `configs/`, or a path to a JSON file. The name `free` activates `configs/free.json` |
 | `--provider` | `openrouter`, or `local` (an OpenAI-compatible server, for example llama-server) |
 | `--base-url` | The provider URL. The default for `local` is `http://127.0.0.1:11434/v1` |
 | `--model` | The agent and judge model, for example `openai/gpt-4.1` or `qwen3:8b` |
@@ -381,10 +381,35 @@ Select the settings in the same command:
 | `--graph` | `fixed` (C0), `single` (C1), or `team` (C2) |
 
 
+#### The configs
+
+One file holds all the settings of one setup. `--config NAME` activates `configs/NAME.json`:
+
+| Name | Setup |
+|---|---|
+| `cve` (the default) | The CVE team (C2) on paid OpenRouter models (`openai/gpt-4.1-mini`) |
+| `free` | The CVE single agent (C1) on free OpenRouter models (the `:free` model IDs). Reranking and the memory embeddings are off, because those models are paid |
+| `local` | The CVE single agent (C1) on `qwen3:8b` at a local server (`http://127.0.0.1:11434/v1`) |
+| `base` | The generic engine, with no CVE servers |
+
+To add a setup, copy a file in `configs/` to a new name and change it.
+
+A config file holds the engine settings and, in `server_env`, the settings of the MCP servers
+(the CVE database, the RAG models, and web search). Secrets are not in the config files. Put them
+in `.env`: `OPENROUTER_API_KEY`, `DB_PASS`, `TAVILY_API_KEY`, and the `CAPSTONE_*` tokens. A
+config with a key, password, token, or DSN in `server_env` fails to load.
+
+`server_env` applies only when the script starts the servers. If the servers already run, the
+script prints a warning. Stop them to use the settings of the new config.
+
+OpenRouter sets the price by the model ID, not by the key. One key works for all models. A
+model ID that ends in `:free` costs nothing.
+
+
 ```
 uv run python scripts/start.py --config free "Your request"
+uv run python scripts/start.py --config local "Your request"
 uv run python scripts/start.py --model openai/gpt-4.1 --api-key sk-or-... "Your request"
-uv run python scripts/start.py --provider local --model qwen3:8b --graph single "Your request"
 uv run python scripts/start.py --thread <thread> --refresh     # rewrite the same file, no run
 uv run python scripts/start.py --api "Your request"            # then keep langgraph dev running
 ```

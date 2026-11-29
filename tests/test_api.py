@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from langgraph.store.memory import InMemoryStore
@@ -104,3 +107,12 @@ async def test_only_a_reviewer_answers_a_review_and_the_server_names_the_reviewe
         with pytest.raises(Auth.exceptions.HTTPException):
             await on_store(ctx(user, "put"), {})
         await on_store(ctx(user, "get"), {})
+
+
+def test_the_langgraph_server_mounts_metrics_behind_the_token():
+    """`langgraph dev` and `langgraph build` serve `capstone.api:app` with our auth, so
+    Prometheus scrapes `/metrics` on the server port with the operator bearer token."""
+    config = json.loads((Path(__file__).parents[1] / "langgraph.json").read_text("utf-8"))
+    assert config["http"] == {"app": "capstone.api:app", "enable_custom_route_auth": True}
+    assert config["auth"]["path"] == "capstone.auth:auth"
+    assert "/metrics" in {route.path for route in app.routes}

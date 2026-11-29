@@ -597,7 +597,20 @@ def eol_status(product: str, version: str) -> str:
 
 # --- write tools ---
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False), description="Store a draft decision for a finding (pending approval) together with its deliberation run.  Notes: Write credential. Returns the payload hash that the human approves.  [cve-mcp | write]")
+def payload_hash_of(payload: dict) -> str:
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=jdefault).encode()).hexdigest()
+
+
+def draft_content(decision, priority, risk_score, lens_scores, fix_target, rationale, due_date) -> dict:
+    """The fields of a draft that the human approves, without its run."""
+    return {
+        "decision": decision, "priority": priority,
+        "risk_score": float(risk_score) if risk_score is not None else None,
+        "lens_scores": lens_scores, "fix_target": fix_target, "rationale": rationale, "due_date": due_date,
+    }
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False), description="Store a draft decision for a finding (pending approval) together with its deliberation run.  Notes: Write credential. Returns the payload hash that the human approves. A repeat of a pending draft with the same content returns DUPLICATE with the first draft's assessment_id and payload_hash.  [cve-mcp | write]")
 def create_assessment_draft(finding_id: int, decision: Decision, priority: str, risk_score: float, lens_scores: str,
                             fix_target: str, rationale: str, due_date: str, specialists: str, models: str, rounds: int) -> str:
     try:
@@ -618,6 +631,21 @@ def create_assessment_draft(finding_id: int, decision: Decision, priority: str, 
             md = parse_jsonish(models)
             # hash the due date as record_assessment reads it back: ISO date or None
             due = date.fromisoformat(due_date).isoformat() if due_date else None
+            # One pending draft per content: a repeat from any client gets DUPLICATE and the
+            # first draft's id and hash. The lock stops two calls from both missing the other.
+            cur.execute("SELECT pg_advisory_xact_lock(%s)", (int(finding_id),))
+            content = draft_content(decision, priority, risk_score, ls, fix_target, rationale, due)
+            for row in fetch_all(cur, """
+                SELECT assessment_id, run_id, finding_id, decision, priority, risk_score, lens_scores,
+                       fix_target, rationale, due_date
+                FROM app.assessment WHERE finding_id=%s AND approval_status='pending'
+            """, (int(finding_id),)):
+                due_row = row["due_date"].isoformat() if row.get("due_date") else None
+                if draft_content(row["decision"], row["priority"], row["risk_score"], row["lens_scores"],
+                                 row["fix_target"], row["rationale"], due_row) == content:
+                    payload = {"run_id": str(row["run_id"]), "finding_id": int(row["finding_id"]), **content}
+                    return err("DUPLICATE", "A pending draft with the same content exists for this finding",
+                               {"assessment_id": row["assessment_id"], "payload_hash": payload_hash_of(payload)})
             cur.execute("INSERT INTO app.deliberation_run (run_id, finding_id, specialists, models, rounds, status, started_at) VALUES (gen_random_uuid(), %s, %s::text[], %s::jsonb, %s, 'decided', now()) RETURNING run_id, finding_id",
                         (int(finding_id), sp if isinstance(sp, list) else [str(sp)], json.dumps(md) if not isinstance(md, str) else md, int(rounds)))
             run = cur.fetchone()
@@ -627,7 +655,7 @@ def create_assessment_draft(finding_id: int, decision: Decision, priority: str, 
                 "priority": priority, "risk_score": float(risk_score), "lens_scores": ls,
                 "fix_target": fix_target, "rationale": rationale, "due_date": due,
             }
-            payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, default=jdefault).encode()).hexdigest()
+            payload_hash = payload_hash_of(payload)
             cur.execute("""
                 INSERT INTO app.assessment (run_id, finding_id, decision, priority, risk_score, lens_scores, fix_target, rationale, due_date, approval_status)
                 VALUES (%s::uuid, %s, %s, %s, %s, %s::jsonb, %s, %s, %s::date, 'pending')
@@ -657,7 +685,7 @@ def record_assessment(assessment_id: int, status: str, approved_by: str, payload
                 "lens_scores": row.get("lens_scores"), "fix_target": row.get("fix_target"),
                 "rationale": row.get("rationale"), "due_date": row.get("due_date").isoformat() if row.get("due_date") else None,
             }
-            current_hash = hashlib.sha256(json.dumps(payload, sort_keys=True, default=jdefault).encode()).hexdigest()
+            current_hash = payload_hash_of(payload)
             if current_hash != payload_hash:
                 return err("APPROVAL_MISMATCH", "Record changed after approval (payload hash mismatch)")
             cur.execute("""

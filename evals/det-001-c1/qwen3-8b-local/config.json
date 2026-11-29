@@ -1,7 +1,7 @@
 {
   "version": "cve-18",
   "graph": "single",
-  "team": "capstone.modules.cve_intelligence.team:TEAM",
+  "workflow": "capstone.modules.cve_intelligence.workflow:WORKFLOW",
   "database": "postgresql://capstone@localhost:1465/capstone",
   "models": {
     "default": "qwen3:8b",

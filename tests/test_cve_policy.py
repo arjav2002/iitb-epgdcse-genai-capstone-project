@@ -196,3 +196,10 @@ async def test_the_write_gets_the_reviewer_of_the_approval_not_the_model_name(se
                 assert done["status"] == "blocked"
                 assert done["state"]["violations"] == ["approval_has_no_reviewer"]
     assert calls == [("write", "alice")]
+
+
+@pytest.mark.parametrize("outcome", ["DENY", "triggered", None])
+async def test_an_unknown_rule_effect_or_no_outcome_blocks(outcome):
+    rules = [{"rule_id": 1, "name": "new", "effect": outcome, "outcome": outcome}]
+    verdict = await governance({"result": {"action": DRAFT}}, by_name(fake_tools(rules, [])))
+    assert verdict.violations == [f"governance:new:{outcome}"]

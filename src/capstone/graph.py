@@ -478,8 +478,12 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
                 log.warning(
                     "guardrail_block", thread_id=thread(), stage="output", findings=findings
                 )
-                return {"status": "blocked", "guardrail_findings": findings}
+                # The caller reads `result`, so a blocked answer must not stay in it.
+                withheld = {**result, "answer": "", "action": None}
+                return {"status": "blocked", "guardrail_findings": findings, "result": withheld}
             result["answer"] = guardrails.scrub(result["answer"])
+            if result.get("action"):
+                result["action"] = guardrails.scrub_content(result["action"])
         return {"result": result, "status": "running" if result.get("action") else "done"}
 
     def stop_or(next_node: str):
@@ -508,11 +512,13 @@ def parts(settings: Settings, models: Models, tools: list[BaseTool]) -> SimpleNa
         if store is None:
             return {}
         review_ = state.get("review") or {}
+        # A run that the policy blocked did not pass the output scrub, so scrub here: memory
+        # must not keep a secret.
         outcome = {
             "plan": state.get("plan"),
             "status": state.get("status"),
-            "answer": (state.get("result", {}).get("answer") or "")[:1000],
-            "action": state.get("result", {}).get("action"),
+            "answer": guardrails.scrub(state.get("result", {}).get("answer") or "")[:1000],
+            "action": guardrails.scrub_content(state.get("result", {}).get("action")),
             "action_result": state.get("action_result"),
             "critic_objections": state.get("critique", {}).get("objections", []),
             "policy_violations": state.get("violations", []),

@@ -5,8 +5,9 @@ The agents can call `check_policy` too, but they can skip it. This rule runs in 
 so the model cannot skip it. It checks the action that would be written, not the answer text:
 
 - `BLOCK` blocks the run. `NEEDS_EVIDENCE` blocks the run if the answer cites no evidence.
-- `NEEDS_APPROVAL` and other matched effects are notes for the reviewer. Every action goes to
-  human review already.
+- `NEEDS_APPROVAL` is a note for the reviewer. Every action goes to human review already.
+- Any other matched effect (for example a new `DENY` rule), or a rule with no outcome, blocks
+  the run (fail closed). The engine does not know what such a rule allows.
 - If the check cannot run, the run is blocked (fail closed): `governance_check_failed`. With no
   active rules, the run is blocked too: `governance_no_active_rules`.
 
@@ -69,9 +70,10 @@ async def governance(state: dict, tools: dict[str, BaseTool]) -> Verdict:
         return Verdict(["governance_no_active_rules"])  # fail closed: no rules, no write
     for rule in rules:
         outcome = rule.get("outcome")
-        if not outcome or outcome == "pass":  # "pass": the rule did not match
+        if outcome == "pass":  # the rule did not match
             continue
         name = f"governance:{rule.get('name') or rule.get('rule_id')}:{outcome}"
-        blocks = outcome == "BLOCK" or (outcome == "NEEDS_EVIDENCE" and not cited)
+        # fail closed: only a known note does not block; an unknown effect or no outcome blocks
+        blocks = outcome != "NEEDS_APPROVAL" and (outcome != "NEEDS_EVIDENCE" or not cited)
         (verdict.violations if blocks else verdict.notes).append(name)
     return verdict

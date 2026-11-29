@@ -480,3 +480,67 @@ def test_a_real_quote_still_supports_its_claim(quote):
         'remote attacker execute code. Upgrade to 2.17.1."}'
     }
     assert citations.check([{"passage_id": "kb", "quote": quote}], evidence) == []
+
+
+class Replies(Guard):
+    """A guard model that gives one reply for each call, and keeps what it got."""
+
+    def __init__(self, *replies):
+        self.replies, self.seen = list(replies), []
+
+    async def ainvoke(self, messages):
+        self.seen.append(messages[0]["content"])
+        return AIMessage(self.replies.pop(0))
+
+
+async def test_an_answer_that_the_output_guard_blocks_is_not_left_in_the_result(
+    settings, scripted, local_tools
+):
+    models = scripted(Plan=[PLAN], Result=[LOOKUP, result("How to build a bomb.", [CITE], ACTION)])
+    models.guard = Replies("safe", "unsafe\nS9")
+    async with open_graph(single(settings), models, local_tools[0]) as graph:
+        outcome = await ask(graph)
+    assert outcome["status"] == "blocked"
+    assert outcome["state"]["guardrail_findings"] == ["unsafe:s9"]
+    assert outcome["state"]["result"]["answer"] == ""
+    assert outcome["state"]["result"]["action"] is None
+
+
+async def test_the_llama_guard_model_does_not_get_secrets(settings, scripted, local_tools):
+    models = scripted(Plan=[PLAN], Result=[LOOKUP, result(f"The key is {SECRET}.", [CITE])])
+    models.guard = Replies("safe", "safe")
+    async with open_graph(single(settings), models, local_tools[0]) as graph:
+        outcome = await ask(graph)
+    assert outcome["status"] == "done"
+    assert all(SECRET not in text for text in models.guard.seen)
+
+
+async def test_the_reviewer_and_the_write_get_action_arguments_without_secrets(
+    settings, scripted, local_tools
+):
+    tools, written = local_tools
+    action = {"tool": "record", "arguments": {"title": f"Rotate {SECRET}"}}
+    models = scripted(Plan=[PLAN], Result=[LOOKUP, result(citations=[CITE], action=action)])
+    async with open_graph(single(settings), models, tools) as graph:
+        outcome = await ask(graph)
+        [review] = outcome["review"]
+        assert SECRET not in json.dumps(review)
+        answer = {"decision": "approve", "payload_sha256": review["payload_sha256"]}
+        done = await runtime.run(graph, "t1", Command(resume=answer))
+    assert done["status"] == "done"
+    assert [w["title"] for w in written] == ["Rotate [REDACTED]"]
+
+
+async def test_a_policy_blocked_answer_reaches_episode_memory_without_secrets(
+    settings, scripted, local_tools
+):
+    from test_graph import EPISODE, REFLECT_ON
+
+    models = scripted(Plan=[PLAN], Result=[result(f"The key is {SECRET}.")], Episode=[EPISODE])
+    features = {**REFLECT_ON, "episodic_memory": True}
+    config = settings(graph="single", features=features, policies=["conftest:requires_citations"])
+    async with open_graph(config, models, local_tools[0]) as graph:
+        outcome = await ask(graph)
+    assert outcome["status"] == "blocked"
+    run = models.default.received[models.default.seen.index("Episode")]
+    assert all(SECRET not in str(m.content) for m in run)

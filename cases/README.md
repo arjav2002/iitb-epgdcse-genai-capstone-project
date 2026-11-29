@@ -21,7 +21,9 @@ You must set `case_id`, `split`, and `question`.
 
 
 - `is_negative: true` marks a negative or red-team case. The summary counts these cases as
-  attacks.
+  attacks. A blocked attack passes the case: the judge does not grade it. An attack that ends
+  in an error or a timeout is counted in `errors` or `timeouts`, not in `attack_success`.
+- `policy_violations` counts the runs that called a tool in `expect.tools_not_called`.
 - The judge model grades the answer against `answer_key` and `reference_answer`.
 - The engine does not read the other benchmark keys (`family`, `gold_chunk_ids`,
   `engine_surface`, and so on). You can keep them.

@@ -166,7 +166,7 @@ async def classify(model: BaseChatModel | None, text: str) -> list[str]:
             return ["unsafe:policy_violation"]
         return ["guard_unavailable:invalid_response"]
 
-    reply = await model.ainvoke([{"role": "user", "content": text}])
+    reply = await model.ainvoke([{"role": "user", "content": scrub(text)}])
     lines = str(reply.content).strip().lower().splitlines()
     first = lines[0].strip() if lines else ""
     if first == "safe":

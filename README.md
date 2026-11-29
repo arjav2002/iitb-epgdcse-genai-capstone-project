@@ -19,7 +19,8 @@ A close (`{"close": true}`): `reflect`
   PII detectors) first, so the guard and scope models get only the masked text. The rules first
   normalise the text: NFKC, no zero-width characters, decoded JSON escapes (`\u0049`, `\n`), and
   Latin letters in place of Cyrillic and Greek look-alikes. So these cannot hide a phrase. The
-  text itself does not change. A guard reply that is not `safe`
+  text itself does not change. The output guard also gets the answer after the secret scrub.
+  A guard reply that is not `safe`
   or `unsafe` blocks the text (`guard_reply_not_understood`).
 - Each tool result goes through the same secret scrub, in each text block and in the artifact. An
   error result and the text of a tool exception get the scrub too. A tool result with
@@ -39,7 +40,11 @@ A close (`{"close": true}`): `reflect`
   reviewer also gets the `open_objections` of the critic when the revision budget ends.
 - A write tool reply with `ok: false`, or an exception from the write tool, blocks the run
   (`action_failed`). The engine does not save that reply, so the same approval can run the write
-  again.- With `reviewer_argument` (`approved_by` in `cve.json`), the `act` node puts the reviewer of
+  again.
+- `guard_output` removes secrets from the answer and from the action arguments before review,
+  so the reviewer and the write get the same scrubbed payload. A blocked answer is removed from
+  `result`, with its action. The episode of a blocked run gets the scrub too.
+- With `reviewer_argument` (`approved_by` in `cve.json`), the `act` node puts the reviewer of
   the approval in that argument of the write, in place of the model's value. An approval with no
   reviewer is blocked (`approval_has_no_reviewer`).
 - An action with no citations is blocked before review (`action_without_citations`). Set
@@ -63,7 +68,8 @@ as `rule(state, tools)`. A rule can be async, and `tools` has only the read tool
   `create_assessment_draft` action, it finds the CVE of the finding and calls `check_policy`
   with the decision. For a `record_assessment` approval, it checks the decision of the stored
   draft in the same way. `BLOCK` blocks the run. `NEEDS_EVIDENCE` blocks the run if the answer
-  cites no evidence. `NEEDS_APPROVAL` is a note. If the check cannot run, the run is blocked.
+  cites no evidence. `NEEDS_APPROVAL` is a note. Any other matched effect, or a rule with no
+  outcome, blocks the run. If the check cannot run, the run is blocked.
 - The decision must be `patch`, `mitigate`, `defer`, or `accept_risk`. The MCP tool schema
   enforces this list, so the agents see it.
 - The rules are in `MCP/governance_rules.json`. Load them into `app.governance_rule` with a

@@ -1,0 +1,73 @@
+C2 dev case 15/20 | SNAPSHOT-KEV-01
+Trace conventions: 00-index.txt.
+
+Original dev run
+----------------
+Evidence: local c2-full-dev.log and saved case record
+Started (UTC): 2026-11-28T08:39:12.745+00:00
+Limits: 65,000 shared case tokens
+Status: done | delivered answer: yes | structured answer: yes
+Deterministic checks: pass | preliminary Codex rubric: pass | combined evaluation: pass
+Elapsed: 97.722s | provider tokens: 47,572 | provider cost: $0.01209029
+Tool starts recorded by evaluator: 8 | citation count: 3 | action proposed: no
+Error or budget denial: none | guardrail codes: none recorded | policy finding count: 0
+
+Time UTC      Recorded event
+ 08:39:12.745  guard_input | chat meta-llama/llama-guard-4-12b | 226 in + 3 out tokens | 1.052s
+ 08:39:15.756  model (node unlogged) | chat qwen/qwen3.7-plus | 357 in + 86 out tokens | 3.008s
+ 08:39:16.528  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.769s
+ 08:39:16.534  remember | session memory seeded, 0 facts
+ 08:39:17.285  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.749s
+ 08:39:17.953  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.659s
+ 08:39:20.588  model (node unlogged) | chat qwen/qwen3.7-plus | 891 in + 55 out tokens | 2.616s
+ 08:39:20.600  plan | 1 steps, replan count 0
+ 08:39:21.349  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.746s
+ 08:39:22.082  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.722s
+ 08:39:24.519  model (node unlogged) | chat qwen/qwen3.7-plus | 2,823 in + 51 out tokens | 2.415s
+ 08:39:27.593  model (node unlogged) | chat qwen/qwen3.7-plus | 3,483 in + 47 out tokens | 3.047s
+ 08:39:27.682  work | threat_intel -> get_cve [cve MCP] | success, 0.061s
+ 08:39:27.687  agent budget | request final answer | used 3,530, next input 4,010, limit 14,000
+ 08:39:34.345  model (node unlogged) | chat qwen/qwen3.7-plus | 1,625 in + 303 out tokens | 6.656s
+ 08:39:34.377  work | supervisor -> threat_intel [specialist delegation] | success, 9.838s
+ 08:39:40.121  model (node unlogged) | chat qwen/qwen3.7-plus | 3,176 in + 186 out tokens | 5.738s
+ 08:39:40.906  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.768s
+ 08:39:41.729  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.812s
+ 08:39:45.087  model (node unlogged) | chat qwen/qwen3.7-plus | 1,764 in + 52 out tokens | 3.336s
+ 08:39:45.804  model (node unlogged) | embedding openai/text-embedding-3-small | 15 in + 0 out tokens | 0.707s
+ 08:39:45.813  critique | critic -> search_memory [session memory] | success, 0.716s
+ 08:39:52.067  model (node unlogged) | chat qwen/qwen3.7-plus | 1,845 in + 297 out tokens | 6.249s
+ 08:39:52.081  critique | 3 objections, round 1
+ 08:39:53.088  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 1.005s
+ 08:39:53.777  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.680s
+ 08:39:56.980  model (node unlogged) | chat qwen/qwen3.7-plus | 3,316 in + 82 out tokens | 3.184s
+ 08:39:59.336  model (node unlogged) | chat qwen/qwen3.7-plus | 3,514 in + 47 out tokens | 2.326s
+ 08:39:59.411  work | threat_intel -> get_cve [cve MCP] | success, 0.048s
+ 08:39:59.415  agent budget | request final answer | used 3,561, next input 4,041, limit 14,000
+ 08:40:06.289  model (node unlogged) | chat qwen/qwen3.7-plus | 1,656 in + 302 out tokens | 6.873s
+ 08:40:06.310  work | supervisor -> threat_intel [specialist delegation] | success, 9.308s
+ 08:40:06.314  agent budget | request final answer | used 3,398, next input 3,657, limit 14,000
+ 08:40:11.723  model (node unlogged) | chat qwen/qwen3.7-plus | 2,793 in + 210 out tokens | 5.407s
+ 08:40:12.540  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.787s
+ 08:40:13.220  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.673s
+ 08:40:19.007  model (node unlogged) | chat qwen/qwen3.7-plus | 1,764 in + 255 out tokens | 5.761s
+ 08:40:19.018  critique | 3 objections, round 2
+ 08:40:19.815  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.795s
+ 08:40:20.558  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.734s
+ 08:40:23.550  model (node unlogged) | chat qwen/qwen3.7-plus | 3,274 in + 86 out tokens | 2.977s
+ 08:40:25.514  model (node unlogged) | chat qwen/qwen3.7-plus | 3,518 in + 47 out tokens | 1.941s
+ 08:40:25.582  work | threat_intel -> get_cve [cve MCP] | success, 0.044s
+ 08:40:25.587  agent budget | request final answer | used 3,565, next input 4,045, limit 14,000
+ 08:40:31.593  model (node unlogged) | chat qwen/qwen3.7-plus | 1,660 in + 274 out tokens | 6.005s
+ 08:40:31.626  work | supervisor -> threat_intel [specialist delegation] | success, 8.063s
+ 08:40:31.630  agent budget | request final answer | used 3,360, next input 3,581, limit 14,000
+ 08:40:37.127  model (node unlogged) | chat qwen/qwen3.7-plus | 2,727 in + 210 out tokens | 5.495s
+ 08:40:37.855  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.707s
+ 08:40:38.663  model (node unlogged) | embedding openai/text-embedding-3-small | 22 in + 0 out tokens | 0.797s
+ 08:40:41.522  model (node unlogged) | chat qwen/qwen3.7-plus | 1,764 in + 52 out tokens | 2.840s
+ 08:40:42.212  model (node unlogged) | embedding openai/text-embedding-3-small | 15 in + 0 out tokens | 0.680s
+ 08:40:42.223  critique | critic -> search_memory [session memory] | success, 0.692s
+ 08:40:48.703  model (node unlogged) | chat qwen/qwen3.7-plus | 1,845 in + 286 out tokens | 6.472s
+ 08:40:48.716  critique | 3 objections, round 3
+ 08:40:49.404  guard_output | chat meta-llama/llama-guard-4-12b | 257 in + 3 out tokens | 0.681s
+ 08:40:49.411  run_end | done | none
+ 08:40:49.413  eval_case | done | deterministic pass: yes

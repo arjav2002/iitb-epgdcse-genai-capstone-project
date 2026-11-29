@@ -7,7 +7,7 @@
     "default": "openai/gpt-4.1-mini",
     "judge": "google/gemini-3.1-flash-lite",
     "judge_retries": 4,
-    "guard": "",
+    "guard": "openai/gpt-oss-safeguard-20b",
     "max_tokens": 4000,
     "timeout": 90
   },

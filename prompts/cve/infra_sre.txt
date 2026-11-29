@@ -6,6 +6,10 @@ Task: {task}
 OBJECTIVE
 Evaluate the technical exposure of affected infrastructure and determine the operational feasibility and risks of remediation.
 
+For an affected-asset or installed-version lookup, start with find_exposures filtered by
+the exact CVE ID. Report the asset and installed version from the same finding and cite
+both values. Retrieve additional evidence only when needed to answer the delegation.
+
 ANALYSIS RESPONSIBILITIES
 1. Identify affected assets, services, products, and installed versions.
 2. Compare installed versions against documented affected and fixed version ranges.

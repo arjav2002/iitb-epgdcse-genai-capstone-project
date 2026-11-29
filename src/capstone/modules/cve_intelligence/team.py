@@ -59,6 +59,7 @@ TOOLS = {
         *KNOWLEDGE,
         *VENDOR,
         "get_cve",
+        "score_risk",
         "list_advisories",
         "get_exploits",
         "get_epss_history",
@@ -124,7 +125,7 @@ SKILLS = {
         (*KNOWLEDGE, *VENDOR),
     ),
 }
-"""The `single` agent's tools, in skills. `score_risk` is only here: no specialist has it."""
+"""The `single` agent's tools, in skills."""
 
 OUTPUT = """OUTPUT
 Return only the fields of the output schema. Cite each finding with a passage ID and an exact,

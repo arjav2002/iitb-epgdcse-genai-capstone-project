@@ -455,3 +455,28 @@ async def test_c0_case_tools_keep_the_tool_call_budget(settings, scripted, local
     evidence = outcome["state"]["evidence"]
     spent = [pid for pid, text in evidence.items() if "tool_call_budget_spent" in text]
     assert len(evidence) == 5 and len(spent) == 3
+
+
+@pytest.mark.parametrize("quote", ["1", "a", "e", "run", "Log4", "2021-4422"])
+def test_a_trivial_or_cut_quote_supports_no_claim(quote):
+    from capstone import citations
+
+    evidence = {
+        "kb": '{"cve_id": "CVE-2021-44228", "base_score": 10.0, "summary": "Log4Shell lets a '
+        'remote attacker execute code. Upgrade to 2.17.1."}'
+    }
+    found = citations.check([{"passage_id": "kb", "quote": quote}], evidence)
+    assert found == ["citation_quote_not_in_passage:kb"]
+
+
+@pytest.mark.parametrize(
+    "quote", ["10.0", "2.17.1", "Log4Shell", "remote attacker", "CVE-2021-44228"]
+)
+def test_a_real_quote_still_supports_its_claim(quote):
+    from capstone import citations
+
+    evidence = {
+        "kb": '{"cve_id": "CVE-2021-44228", "base_score": 10.0, "summary": "Log4Shell lets a '
+        'remote attacker execute code. Upgrade to 2.17.1."}'
+    }
+    assert citations.check([{"passage_id": "kb", "quote": quote}], evidence) == []

@@ -158,16 +158,43 @@ def check(citations: list[dict], evidence: dict[str, str]) -> list[str]:
 def quoted(quote: str, text: str) -> bool:
     """True when each part of `quote` between ellipses is exact text of `text`, or whole lines
     of `text` in any order, or whole fields of `text` (see `joined_fields`). A run of whitespace
-    is one space, so a quote can join lines with a space. Quote marks are not compared."""
+    is one space, so a quote can join lines with a space. Quote marks are not compared. A part
+    that is not a whole JSON value has at least `MIN_QUOTE` letters or digits, and a part that is
+    only inside the text starts and ends on a word boundary: a quote such as `a` or `1` that cuts
+    a longer value supports no claim."""
     lines = {plain(line) for line in text.splitlines()} - {""}
     fields = json_fields(text)
     plain_text = plain(text)
     parts = [plain(part) for part in ELLIPSIS.split(quote)]
     parts = [part for part in parts if part]
     return bool(parts) and all(
-        part in plain_text or whole_lines(part, lines) or joined_fields(part, *fields)
+        part in fields[0]
+        or (
+            sum(ch.isalnum() for ch in part) >= MIN_QUOTE
+            and (
+                bounded(part, plain_text)
+                or whole_lines(part, lines)
+                or joined_fields(part, *fields)
+            )
+        )
         for part in parts
     )
+
+
+MIN_QUOTE = 3
+
+
+def bounded(part: str, text: str) -> bool:
+    """True when `part` is in `text` and does not cut a word at either end."""
+    start = text.find(part)
+    while start != -1:
+        end = start + len(part)
+        cuts_start = part[0].isalnum() and start > 0 and text[start - 1].isalnum()
+        cuts_end = part[-1].isalnum() and end < len(text) and text[end].isalnum()
+        if not cuts_start and not cuts_end:
+            return True
+        start = text.find(part, start + 1)
+    return False
 
 
 SEPARATORS = (", ", "; ", ". ")

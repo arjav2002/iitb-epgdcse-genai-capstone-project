@@ -23,7 +23,7 @@ Three things decide what happens to a request:
 
 | Part | What it decides | Where you set it |
 |---|---|---|
-| Config | The models, the MCP servers, the budgets, and the feature switches | One JSON file in `configs/` |
+| Config | The models, the MCP servers, the budgets, and the feature switches | One JSON file in [`configs/`](configs/) |
 | Graph shape | How the agents connect: C0, C1, or C2 | `graph` in the config |
 | Workflow | Which agents there are, the tools of each agent, and the prompts | `workflow` in the config names a `Workflow` in Python code |
 
@@ -63,7 +63,7 @@ One file holds all the settings of one setup. `--config NAME` activates `configs
 | `local` | The CVE single agent (C1) on `qwen3:8b` at a local server (`http://127.0.0.1:11434/v1`) |
 | `base` | The generic engine, with no CVE servers |
 
-To add a setup, copy a file in `configs/` to a new name and change it.
+To add a setup, copy a file in [`configs/`](configs/) to a new name and change it.
 
 A config file holds the engine settings and, in `server_env`, the settings of the MCP servers
 (the CVE database, the RAG models, and web search). Secrets are not in the config files. Put them
@@ -79,21 +79,21 @@ model ID that ends in `:free` costs nothing.
 
 ### Select the graph shape
 
-Set `graph` in the config, or give `--graph` to `scripts/start.py`:
+Set `graph` in the config, or give `--graph` to [`scripts/start.py`](scripts/start.py):
 
 | `graph` | Shape | File |
 |---|---|---|
-| `fixed` | C0: code calls the case tools, then one model call answers | `src/capstone/graphs/c0.py` |
-| `single` | C1: one agent with all the read tools | `src/capstone/graphs/c1.py` |
-| `supervisor` | C2: a supervisor, with the specialists as tools | `src/capstone/graphs/c2.py` |
+| `fixed` | C0: code calls the case tools, then one model call answers | [`src/capstone/graphs/c0.py`](src/capstone/graphs/c0.py) |
+| `single` | C1: one agent with all the read tools | [`src/capstone/graphs/c1.py`](src/capstone/graphs/c1.py) |
+| `supervisor` | C2: a supervisor, with the specialists as tools | [`src/capstone/graphs/c2.py`](src/capstone/graphs/c2.py) |
 
 All three shapes use the same nodes for guardrails, policy, review, act, and memory
-(`src/capstone/graph.py`). For each node, see [Graph](#graph).
+([`src/capstone/graph.py`](src/capstone/graph.py)). For each node, see [Graph](#graph).
 
 
 ### Change the workflow
 
-A workflow is a `Workflow` object in Python (`src/capstone/workflow.py`). It holds:
+A workflow is a `Workflow` object in Python ([`src/capstone/workflow.py`](src/capstone/workflow.py)). It holds:
 
 - `agents`: the specialists. Each `Agent` has a description (the planner and the supervisor
   read it), a prompt, and the names of its read tools.
@@ -127,14 +127,14 @@ Then set `"workflow": "capstone.modules.my_case.workflow:WORKFLOW"` in the confi
   [Change the settings](#change-the-settings)).
 - A workflow with no agent, or with a node prompt missing, fails when the graph opens.
 
-Agents and prompts are code. `workflow` in the settings names a `capstone.workflow.Workflow` as `module:NAME`.
+Agents and prompts are code. `workflow` in the settings names a [`capstone.workflow.Workflow`](src/capstone/workflow.py) as `module:NAME`.
 A workflow has the specialists and the prompts of the graph nodes.
 
-- `capstone.workflow:WORKFLOW`: the neutral workflow, with one example specialist (researcher).
-- `capstone.modules.cve_intelligence.workflow:WORKFLOW`: Riya's workflow. It uses her `AGENT_CONTRACTS`
+- [`capstone.workflow:WORKFLOW`](src/capstone/workflow.py): the neutral workflow, with one example specialist (researcher).
+- [`capstone.modules.cve_intelligence.workflow:WORKFLOW`](src/capstone/modules/cve_intelligence/workflow.py): Riya's workflow. It uses her `AGENT_CONTRACTS`
   and her `prompts/cve/*.txt` unchanged. Her decider prompt is added to the supervisor, and her
   critic prompt is the `critique` node.
-- `configs/cve.json` uses the `supervisor` graph with her workflow. The supervisor calls the proposer,
+- [`configs/cve.json`](configs/cve.json) uses the `supervisor` graph with her workflow. The supervisor calls the proposer,
   threat_intel, infra_sre, business_owner, and compliance as tools. To compare, set `graph` to
   `fixed` (C0) or `single` (C1) and run the same eval.
 
@@ -143,10 +143,10 @@ To add, remove, or change an agent, or to give it a tool, edit its workflow.
 
 ### Change the settings
 
-Settings are JSON (`capstone.settings`). Unknown keys fail. All features are on.
+Settings are JSON ([`capstone.settings`](src/capstone/settings.py)). Unknown keys fail. All features are on.
 
-- `configs/base.json`: the use-case-neutral workflow, with no MCP servers.
-- `configs/cve.json`: Riya's CVE workflow, with Mrunal's MCP servers on `127.0.0.1:8001` (cve), `8002` (inventory), `8003`
+- [`configs/base.json`](configs/base.json): the use-case-neutral workflow, with no MCP servers.
+- [`configs/cve.json`](configs/cve.json): Riya's CVE workflow, with Mrunal's MCP servers on `127.0.0.1:8001` (cve), `8002` (inventory), `8003`
   (websearch), and `8004` (rag). `fetch_reference` caches vendor pages from the allowed sites as
   passages, and the proposer and `threat_intel` can call it.
 
@@ -169,7 +169,7 @@ To turn a feature off, set it to `false` in `features`: `critic`, `guardrails`,
   Mermaid. Paste it in a Markdown file or in mermaid.live. The command opens Postgres.
 - `uv run langgraph dev` starts LangGraph Studio on port 2024. Studio shows the graph and each
   run, step by step.
-- `scripts/start.py` writes the transcript of each run (see [Run](#3-run)).
+- [`scripts/start.py`](scripts/start.py) writes the transcript of each run (see [Run](#3-run)).
   `uv run capstone transcript <thread>` prints it again.
 - Set `tracing.backend` to `langsmith` to send the traces to LangSmith.
 
@@ -177,7 +177,7 @@ To turn a feature off, set it to `false` in `features`: `critic`, `guardrails`,
 #### The checkpoint file (machine-readable)
 
 The checkpointer also writes `runs/<thread>.jsonl`, during the run. `checkpoint_log: "runs"` in
-the config turns this on, and all the files in `configs/` set it. Each time LangGraph saves a
+the config turns this on, and all the files in [`configs/`](configs/) set it. Each time LangGraph saves a
 checkpoint in Postgres, the same data goes to one JSON line. Postgres keeps it as msgpack
 blobs, which only the saver can read.
 
@@ -203,7 +203,7 @@ write this file.
    ```
 
    Or write the case in a JSON file, and add it with `case add --file new.json`.
-2. The command checks the case, and adds it to `cases/held_out/` or `cases/dev/`. If the case
+2. The command checks the case, and adds it to [`cases/held_out/`](cases/held_out/) or [`cases/dev/`](cases/dev/). If the case
    has a problem, the command does not add it, and tells you what is wrong.
 3. To see the tool names that you can use, run
    `uv run capstone --config configs/cve.json case tools`.
@@ -261,7 +261,7 @@ CI runs a `pgvector/pgvector` service for the tests.
 
 #### The CVE servers
 
-`configs/cve.json` needs Mrunal's four MCP servers and his `cve_datastore` database on the same
+[`configs/cve.json`](configs/cve.json) needs Mrunal's four MCP servers and his `cve_datastore` database on the same
 Postgres. Start the servers from this checkout, in a second terminal:
 
 ```
@@ -270,12 +270,12 @@ uv run python scripts/start_servers.py
 
 They listen on `127.0.0.1:8001` to `8004`, and they read `.env`. Set `DB_USER` and `DB_PASS` if
 the database user is not `readonly`. Set `RAG_PRELOAD=0` to skip the embedding call at startup.
-Load the governance rules once with `MCP/seed_governance_rules.py` (see [Policy](#policy)).
+Load the governance rules once with [`MCP/seed_governance_rules.py`](MCP/seed_governance_rules.py) (see [Policy](#policy)).
 
 
 ### Run one request
 
-`scripts/start.py` does these steps:
+[`scripts/start.py`](scripts/start.py) does these steps:
 
 1. It checks the model key and Postgres.
 2. It starts the MCP servers if they do not listen.
@@ -296,7 +296,7 @@ Select the settings in the same command:
 
 | Option | Values |
 |---|---|
-| `--config` | A name in `configs/`, or a path to a JSON file. The name `free` activates `configs/free.json` |
+| `--config` | A name in [`configs/`](configs/), or a path to a JSON file. The name `free` activates [`configs/free.json`](configs/free.json) |
 | `--provider` | `openrouter`, or `local` (an OpenAI-compatible server, for example llama-server) |
 | `--base-url` | The provider URL. The default for `local` is `http://127.0.0.1:11434/v1` |
 | `--model` | The agent and judge model, for example `openai/gpt-4.1` or `qwen3:8b` |
@@ -340,7 +340,7 @@ uv run pytest -q
 ### Run the experiments
 
 The guide asks for E1 to E4. Each experiment runs the same cases with two or more
-configs. To make a config, copy `configs/cve.json` to a new file and change only the setting
+configs. To make a config, copy [`configs/cve.json`](configs/cve.json) to a new file and change only the setting
 of the experiment. Give the file with `--config`.
 
 | Experiment | Change in the config copy |
@@ -389,8 +389,8 @@ Where each area of the guide's minimum bar is:
 
 | Area | Where |
 |---|---|
-| Retrieval | The `rag` MCP server (`MCP/`), and the passage IDs in [Citations](#citations) |
-| Tools and MCP | The four MCP servers in `MCP/`, and the tool hints in [Change the settings](#change-the-settings) |
+| Retrieval | The `rag` MCP server ([`MCP/`](MCP/)), and the passage IDs in [Citations](#citations) |
+| Tools and MCP | The four MCP servers in [`MCP/`](MCP/), and the tool hints in [Change the settings](#change-the-settings) |
 | Orchestration | [Graph](#graph) and the Postgres checkpointer |
 | Memory | [Memory](#memory) |
 | Planning | The `plan` node and the replan in [Graph](#graph) |
@@ -398,7 +398,7 @@ Where each area of the guide's minimum bar is:
 | Improvement | [Reflexion](#reflexion), and E3 |
 | Evaluation and monitoring | [Run the experiments](#run-the-experiments), [cases/README.md](cases/README.md), and [Logs](#logs) |
 | Human control and hooks | The `review` and `act` nodes in [Graph](#graph), and [Policy](#policy) |
-| Security | The guardrails in [Graph](#graph), [Citations](#citations), `tests/test_redteam.py`, and E2 |
+| Security | The guardrails in [Graph](#graph), [Citations](#citations), [`tests/test_redteam.py`](tests/test_redteam.py), and E2 |
 | Deployment | [Deployment](#deployment) |
 
 
@@ -413,7 +413,7 @@ The guide asks for these items:
 | Threat model (1 page) | Not written yet |
 | Memory policy (1 page) | Not written yet. The facts are in [Memory](#memory) |
 | Evaluation report (4 to 6 pages) | [docs/EVAL_REPORT.md](docs/EVAL_REPORT.md) |
-| Experiment log, with the configs and the traces | Not written yet. The raw data is in `runs/`, `artifacts/configs/`, and `artifacts/transcripts/` |
+| Experiment log, with the configs and the traces | Not written yet. The raw data is in [`runs/`](runs/), `artifacts/configs/`, and `artifacts/transcripts/` |
 | Contribution log | Not written yet |
 | Slides and a backup demo recording | Not made yet |
 
@@ -463,7 +463,7 @@ A close (`{"close": true}`): `reflect`
 - The governance policy blocks an action when no rule is active (`governance_no_active_rules`),
   and `check_policy` fails for a CVE with no facts or a rule with an unknown fact. The read
   tools of the MCP servers use read-only database sessions. Only the write tools can write.
-- `tests/test_redteam.py` attacks the graph with an obedient scripted model.
+- [`tests/test_redteam.py`](tests/test_redteam.py) attacks the graph with an obedient scripted model.
 
 Print the diagram with `capstone graph`.
 
@@ -475,7 +475,7 @@ as `rule(state, tools)`. A rule can be async, and `tools` has only the read tool
 
 - A rule returns violations, or a `Verdict` with violations and notes.
 - A violation blocks the run. The reviewer sees each note with the action.
-- `cve.json` uses `capstone.modules.cve_intelligence.policy:governance`. For a
+- `cve.json` uses [`capstone.modules.cve_intelligence.policy:governance`](src/capstone/modules/cve_intelligence/policy.py). For a
   `create_assessment_draft` action, it finds the CVE of the finding and calls `check_policy`
   with the decision. For a `record_assessment` approval, it checks the decision of the stored
   draft in the same way. `BLOCK` blocks the run. `NEEDS_EVIDENCE` blocks the run if the answer
@@ -483,7 +483,7 @@ as `rule(state, tools)`. A rule can be async, and `tools` has only the read tool
   outcome, blocks the run. If the check cannot run, the run is blocked.
 - The decision must be `patch`, `mitigate`, `defer`, or `accept_risk`. The MCP tool schema
   enforces this list, so the agents see it.
-- The rules are in `MCP/governance_rules.json`. Load them into `app.governance_rule` with a
+- The rules are in [`MCP/governance_rules.json`](MCP/governance_rules.json). Load them into `app.governance_rule` with a
   database user that can write: `DB_USER=... DB_PASS=... python MCP/seed_governance_rules.py`.
   The seed is safe to repeat. A rule that is removed from the file becomes inactive.
 - A rule condition matches facts exactly: `option`, `in_kev`, `severity`, `ssvc_exploitation`,
@@ -494,7 +494,7 @@ as `rule(state, tools)`. A rule can be async, and `tools` has only the read tool
 ### Citations
 
 A citation is `{passage_id, quote}`. It is valid only if a tool returned that passage in this
-run, and the quote is an exact part of the passage text (`capstone.citations`).
+run, and the quote is an exact part of the passage text ([`capstone.citations`](src/capstone/citations.py)).
 
 - The `work` node collects passages from all tool results, including the results of each specialist.
 - The `policy` node blocks the result if a citation is invalid. No node asks the model again.
@@ -522,7 +522,7 @@ action as a tool call and its reply.
 
 ### Long-term memory
 
-Every agent has long-term memory, in two LangMem kinds (`capstone.memory`). The `Recall`
+Every agent has long-term memory, in two LangMem kinds ([`capstone.memory`](src/capstone/memory.py)). The `Recall`
 middleware puts it in each agent's system prompt before each model call.
 
 
@@ -641,21 +641,21 @@ to approve them, with the LangChain human-in-the-loop format.
 
 | Way to start | Command | Code |
 |---|---|---|
-| HTTP API and Studio | `langgraph dev` (development), `langgraph build` (image) | `langgraph.json` |
-| CLI | `capstone <command>` | `pyproject.toml` `[project.scripts]` -> `capstone.cli:main` |
+| HTTP API and Studio | `langgraph dev` (development), `langgraph build` (image) | [`langgraph.json`](langgraph.json) |
+| CLI | `capstone <command>` | [`pyproject.toml`](pyproject.toml) `[project.scripts]` -> [`capstone.cli:main`](src/capstone/cli.py) |
 
 
-**The API is the LangGraph server.** `langgraph.json` sets these parts:
-- `graphs`: `capstone.server:graph` builds the graph. The server supplies the checkpointer
+**The API is the LangGraph server.** [`langgraph.json`](langgraph.json) sets these parts:
+- `graphs`: [`capstone.server:graph`](src/capstone/server.py) builds the graph. The server supplies the checkpointer
   and the store. It loads the MCP tools only for a run.
-- `http.app`: `capstone.api:app` adds only the routes that LangGraph does not have:
+- `http.app`: [`capstone.api:app`](src/capstone/api.py) adds only the routes that LangGraph does not have:
   `GET /memory/{kind}?archived=`, `POST /playbooks/{name}/freeze`, and
   `POST /threads/{id}/forget`. `kind` is `semantic` or `episodic`. The forget route deletes the
   store items. Delete the threads with the LangGraph
   route `DELETE /threads/{id}`.
 - `store.index`: the vector index of the server's store. `embed_texts` uses `memory.index` of
   the JSON settings. Keep `dims` the same in both files.
-- `auth`: `capstone.auth:auth` checks `Authorization: Bearer <CAPSTONE_API_TOKEN>` on all routes.
+- `auth`: [`capstone.auth:auth`](src/capstone/auth.py) checks `Authorization: Bearer <CAPSTONE_API_TOKEN>` on all routes.
   Without the token, every request is refused. Studio still works in `langgraph dev`.
   `CAPSTONE_API_TOKEN` is the operator: it starts runs. `CAPSTONE_REVIEWER_TOKEN` is the
   reviewer (`CAPSTONE_REVIEWER_NAME`): only it can resume a thread, and the server writes its
@@ -675,14 +675,14 @@ The CLI and the server both call `runtime.configure()`. It sets the recursion li
 callbacks, and `RunLog`.
 
 
-Each graph is declared whole in its own file in `src/capstone/graphs/`: `c0.py`
+Each graph is declared whole in its own file in [`src/capstone/graphs/`](src/capstone/graphs/): `c0.py`
 (`graph: fixed`), `c1.py` (`graph: single`), and `c2.py` (`graph: supervisor`). The nodes that all
-graphs share (guardrails, policy, review, act, memory) are in `src/capstone/graph.py`.
+graphs share (guardrails, policy, review, act, memory) are in [`src/capstone/graph.py`](src/capstone/graph.py).
 
 
 ### Models
 
-All model calls go through `capstone.inference`. The JSON `inference` section chooses where each
+All model calls go through [`capstone.inference`](src/capstone/inference.py). The JSON `inference` section chooses where each
 model runs. In `base.json` and `cve.json`, every model runs on OpenRouter, with
 `OPENROUTER_API_KEY`.
 
@@ -718,11 +718,11 @@ usage of all processes.
 ### Logs
 
 All code logs through `capstone.logs.get_logger(name)`. Each event is one JSON line on stderr,
-with secrets removed. `capstone.metrics` counts the events.
+with secrets removed. [`capstone.metrics`](src/capstone/metrics.py) counts the events.
 Set the level with `--log-level`.
 
 `GET /metrics` gives Prometheus metrics, with the same bearer token as the other routes.
-`capstone.metrics` counts them from the log events: the cost of each model, tool calls, blocks,
+[`capstone.metrics`](src/capstone/metrics.py) counts them from the log events: the cost of each model, tool calls, blocks,
 reviews, and the run seconds by status. The labels never hold thread IDs or user text. Runs are
 counted from `run_end`. The `runtime.RunLog` callback writes it for
 each graph run, in the CLI and on the server.

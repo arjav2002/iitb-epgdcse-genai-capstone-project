@@ -430,7 +430,7 @@ def test_a_tool_cannot_label_its_reply_as_another_tools_passage():
     assert set(citations.from_messages(messages)) == {"lookup"}
 
 
-async def test_c0_case_tools_run_only_the_read_tools_of_the_team(settings, scripted, local_tools):
+async def test_c0_case_tools_run_only_the_read_tools_of_the_workflow(settings, scripted, local_tools):
     calls = []
 
     def secret_read() -> str:

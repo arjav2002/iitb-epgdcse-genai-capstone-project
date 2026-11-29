@@ -1,0 +1,255 @@
+"""One command to start the system, run one request, and write its full transcript to one file.
+
+    uv run python scripts/start.py
+    uv run python scripts/start.py "Assess CVE-2021-44228 for our assets."
+    uv run python scripts/start.py --config base "Your question"      # a preset: cve or base
+    uv run python scripts/start.py --model openai/gpt-4.1 --api-key sk-or-...      # OpenRouter
+    uv run python scripts/start.py --provider local --model qwen3:8b               # llama-server
+    uv run python scripts/start.py --provider local --base-url http://host:8000/v1 --model m
+    uv run python scripts/start.py --thread <id> --refresh   # rewrite that thread's file only
+    uv run python scripts/start.py --api                     # then keep the LangGraph API running
+
+Settings: `--config` is a preset (`cve`, `base`) or a JSON file. `--provider` is `openrouter`
+or `local` (an OpenAI-compatible server at `--base-url`, default `http://127.0.0.1:11434/v1`).
+`--model` sets the agent and judge model, and `--graph` the graph (`fixed`, `single`, `team`).
+`--api-key` sets the key for this run only: it goes in the environment of the run, never in a
+file. With an override, the script writes the config that it uses to
+`artifacts/configs/<thread>.json` and prints the path.
+
+Steps:
+
+1. Read `.env`. Check the model API key and Postgres (`database` in the config).
+2. If the config has MCP `servers` that do not listen, start them (`scripts/start_servers.py`).
+3. Run the request with the CLI (`capstone run`).
+4. Write the transcript (`capstone transcript`) to ONE file for the thread,
+   `artifacts/transcripts/<thread>.txt` (or `--out`), and print it. The transcript shows every
+   message of the graph and of each agent, the tool calls and results, the review requests and
+   answers, and the end state.
+5. With `--api`, start `langgraph dev` (API and Studio on port 2024) and wait.
+
+Ctrl+C stops what this script started."""
+
+import argparse
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = Path(sys.executable).parent
+DEFAULT_REQUEST = "Assess CVE-2021-44228 (Log4Shell) for our assets and propose a decision."
+WAIT = 90
+PRESETS = {"cve": "configs/cve.json", "base": "configs/base.json"}
+LOCAL_URL = "http://127.0.0.1:11434/v1"
+LOCAL_KEY_ENV = "LOCAL_API_KEY"
+
+
+def effective_config(args, thread: str) -> tuple[str, dict[str, str]]:
+    """The config file to run, and the environment variables for the API key."""
+    import json
+
+    path = PRESETS.get(args.config, args.config)
+    if not (args.provider or args.model or args.graph or args.base_url or args.api_key):
+        return path, {}
+    data = json.loads((ROOT / path).read_text("utf-8"))
+    inference = data.setdefault("inference", {})
+    providers = inference.setdefault("providers", {})
+    routes = inference.setdefault("models", {})
+    provider = args.provider or inference.get("provider", "openrouter")
+    if provider == "local":
+        local = providers.setdefault("local", {"kind": "openai", "base_url": LOCAL_URL})
+        local["base_url"] = args.base_url or local.get("base_url", LOCAL_URL)
+        if args.api_key:
+            local["api_key_env"] = LOCAL_KEY_ENV
+        model = args.model or data.get("models", {}).get("default")
+        routes[model] = "local"
+    else:
+        entry = providers.setdefault(
+            provider,
+            {
+                "kind": "openrouter",
+                "base_url": "https://openrouter.ai/api/v1",
+                "api_key_env": "OPENROUTER_API_KEY",
+            },
+        )
+        if args.base_url:
+            entry["base_url"] = args.base_url
+        inference["provider"] = provider
+        model = args.model
+        if model:
+            routes.pop(model, None)
+    if model:
+        data.setdefault("models", {}).update(default=model, judge=model)
+    if args.graph:
+        data["graph"] = args.graph
+    data["version"] = f"{data.get('version', 'config')}+start"
+    out = ROOT / "artifacts" / "configs" / f"{thread}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, indent=2), "utf-8")
+    env = {}
+    if args.api_key:
+        name = LOCAL_KEY_ENV if provider == "local" else providers[provider].get("api_key_env")
+        env[name or "OPENROUTER_API_KEY"] = args.api_key
+    return str(out.relative_to(ROOT)), env
+
+
+def listening(host: str, port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex((host, port)) == 0
+
+
+def route(settings, model: str) -> str:
+    return settings.inference.models.get(model, settings.inference.provider)
+
+
+def preflight(settings) -> bool:
+    used = [settings.models.default, settings.models.judge, settings.models.guard]
+    if settings.memory.index is not None:
+        used.append(settings.memory.index.embedding)
+    for name in sorted({route(settings, m) for m in used if m}):
+        provider = settings.inference.providers.get(name)
+        key = getattr(provider, "api_key_env", "") if provider else ""
+        if key and not os.environ.get(key):
+            print(f"[x] {key} is not set (provider {name}). Use --api-key or put it in .env.")
+            return False
+    import psycopg
+
+    try:
+        with psycopg.connect(settings.database, connect_timeout=5) as conn:
+            conn.execute("SELECT 1")
+    except Exception as error:  # noqa: BLE001 - print the setup hint, not a stack trace
+        print(f"[x] Postgres {settings.database}: {str(error).strip()}")
+        print("    See README.md, Run > Postgres, for the one-time setup.")
+        return False
+    print(f"[ok] model key and Postgres {settings.database}")
+    return True
+
+
+def start_servers(settings) -> subprocess.Popen | None:
+    urls = [urlparse(s["url"]) for s in settings.servers.values() if s.get("url")]
+    ports = [(u.hostname or "127.0.0.1", u.port) for u in urls if u.port]
+    if all(listening(h, p) for h, p in ports):
+        return None
+    print("[..] starting the MCP servers")
+    proc = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "start_servers.py")], cwd=ROOT)
+    deadline = time.monotonic() + WAIT
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise SystemExit(f"[x] the MCP servers stopped with code {proc.returncode}")
+        if all(listening(h, p) for h, p in ports):
+            print("[ok] MCP servers listen")
+            return proc
+        time.sleep(1)
+    proc.terminate()
+    raise SystemExit(f"[x] the MCP servers did not listen after {WAIT}s")
+
+
+def capstone(config: str, *args: str) -> subprocess.CompletedProcess:
+    command = [sys.executable, "-m", "capstone.cli", "--config", config, "--log-level", "WARNING"]
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    return subprocess.run(
+        [*command, *args],
+        cwd=ROOT,
+        env=env,
+        check=True,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("request", nargs="?", default=DEFAULT_REQUEST)
+    parser.add_argument("--config", default="cve", help="A preset (cve, base) or a JSON file.")
+    parser.add_argument("--provider", choices=["openrouter", "local"])
+    parser.add_argument("--model", help="The agent and judge model, for example qwen3:8b.")
+    parser.add_argument("--base-url", help="The provider URL, for example of a local server.")
+    parser.add_argument("--api-key", help="The key for this run only. It is not saved.")
+    parser.add_argument("--graph", choices=["fixed", "single", "team"], help="C0, C1, or C2.")
+    parser.add_argument("--thread", help="The thread id. The default is a new id.")
+    parser.add_argument(
+        "--out", help="The transcript file. Default: artifacts/transcripts/<thread>.txt"
+    )
+    parser.add_argument(
+        "--refresh", action="store_true", help="Only rewrite the transcript of --thread (no run)."
+    )
+    parser.add_argument("--api", action="store_true", help="Then run `langgraph dev` and wait.")
+    args = parser.parse_args()
+    if args.refresh and not args.thread:
+        parser.error("--refresh needs --thread")
+
+    os.chdir(ROOT)
+    sys.path.insert(0, str(ROOT / "src"))
+    from dotenv import load_dotenv
+
+    from capstone.settings import load_settings
+
+    load_dotenv(ROOT / ".env")
+    thread = args.thread or uuid4().hex
+    args.config, key_env = effective_config(args, thread)
+    os.environ.update(key_env)
+    settings = load_settings(args.config)
+    model = settings.models.default
+    print(
+        f"[..] config {args.config}: graph {settings.graph}, "
+        f"model {model} ({route(settings, model)})"
+    )
+    if not preflight(settings):
+        return 1
+    default = ROOT / "artifacts" / "transcripts" / f"{thread}.txt"
+    out = Path(args.out).resolve() if args.out else default
+    print(f"[..] thread {thread}")
+    print(f"     transcript file: {out}")
+    servers = None if args.refresh else start_servers(settings)
+    try:
+        failed = None
+        if not args.refresh:
+            print(f"[..] running: {args.request}")
+            try:
+                capstone(args.config, "run", args.request, "--thread", thread)
+            except subprocess.CalledProcessError as error:
+                # Keep going: the transcript shows the run up to the failure.
+                failed = error
+        text = capstone(args.config, "transcript", thread).stdout
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, "utf-8")
+        print(text)
+        print(f"[ok] transcript of thread {thread} written to one file: {out}")
+        if "--- review request ---" in text and "--- reviewer answer ---" not in text:
+            print(
+                f"     review: uv run capstone --config {args.config} review {thread} approve "
+                "--sha <payload_sha256> --reviewer you"
+            )
+        print(
+            f"     update the same file later: uv run python scripts/start.py "
+            f"--config {args.config} --thread {thread} --refresh"
+        )
+        if failed is not None:
+            tail = "\n".join((failed.stderr or "").strip().splitlines()[-5:])
+            print(f"[x] capstone run failed with code {failed.returncode}. The last lines:\n{tail}")
+            return 1
+        if args.api:
+            env = {**os.environ, "CAPSTONE_CONFIG": args.config}
+            print("[..] langgraph dev: API and Studio on http://127.0.0.1:2024. Ctrl+C stops it.")
+            subprocess.run([str(BIN / "langgraph"), "dev", "--no-browser"], cwd=ROOT, env=env)
+    except subprocess.CalledProcessError as error:
+        print(f"[x] capstone {error.cmd[7]} failed with code {error.returncode}")
+        print(error.stderr or error.stdout or "")
+        return 1
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if servers is not None:
+            servers.terminate()
+            servers.wait(10)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

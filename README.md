@@ -350,6 +350,50 @@ graphs share (guardrails, policy, review, act, memory) are in `src/capstone/grap
 Put `OPENROUTER_API_KEY` and `CAPSTONE_API_TOKEN` in `.env` (git-ignored) or in the environment.
 
 
+### Start and run with one command
+
+`scripts/start.py` does these steps:
+
+1. It checks the model key and Postgres.
+2. It starts the MCP servers if they do not listen.
+3. It runs one request.
+4. It writes the full transcript of the thread to one file.
+
+```
+uv run python scripts/start.py "Assess CVE-2021-44228 for our assets."
+```
+
+The transcript file is `artifacts/transcripts/<thread>.txt`. The script prints the path at the
+start and at the end. Use `--out` to set another file. The file has every message of the graph
+and of each agent, the tool calls and results, the review requests and answers, and the end
+state.
+
+
+Select the settings in the same command:
+
+| Option | Values |
+|---|---|
+| `--config` | A preset, `cve` (the default) or `base`, or a JSON file |
+| `--provider` | `openrouter`, or `local` (an OpenAI-compatible server, for example llama-server) |
+| `--base-url` | The provider URL. The default for `local` is `http://127.0.0.1:11434/v1` |
+| `--model` | The agent and judge model, for example `openai/gpt-4.1` or `qwen3:8b` |
+| `--api-key` | The key for this run only. It goes in the environment of the run, not in a file |
+| `--graph` | `fixed` (C0), `single` (C1), or `team` (C2) |
+
+
+```
+uv run python scripts/start.py --model openai/gpt-4.1 --api-key sk-or-... "Your request"
+uv run python scripts/start.py --provider local --model qwen3:8b --graph single "Your request"
+uv run python scripts/start.py --thread <thread> --refresh     # rewrite the same file, no run
+uv run python scripts/start.py --api "Your request"            # then keep langgraph dev running
+```
+
+With an override, the script writes the config that it uses to `artifacts/configs/<thread>.json`.
+A run that waits for a review prints the `capstone review` command. After the review, run
+`--refresh` to update the same transcript file. With `--provider local`, the embeddings of
+`memory.index` still use OpenRouter, so they need `OPENROUTER_API_KEY`.
+
+
 ### Postgres
 
 The engine and the tests use Postgres only. The default is the same server as Mrunal's CVE data

@@ -491,7 +491,7 @@ uv run capstone memory review --thread <thread> --all approve
 uv run capstone memory list --kind semantic --archived
 uv run capstone prompts diff <thread>
 uv run capstone forget <thread>
-uv run capstone eval cases/ --split dev --min-pass-rate 0.8
+uv run capstone eval cases/dev/ --min-pass-rate 0.8
 uv run pytest -q
 ```
 

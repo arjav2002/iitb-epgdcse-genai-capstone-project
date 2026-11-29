@@ -1,6 +1,6 @@
 """The evaluation harness.
 
-A case is one JSON line in Mrunal's benchmark format (`cases/cases.jsonl`):
+A case is one JSON line in Mrunal's benchmark format (`cases/dev/`, `cases/held_out/`):
     {"case_id": "...", "split": "...", "is_negative": false, "question": "...",
      "reference_answer": "...",
      "answer_key": {"required_points": [...], "forbidden_points": [...]},

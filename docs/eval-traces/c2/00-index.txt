@@ -1,0 +1,39 @@
+C2 evaluation traces
+====================
+
+21 reference runs: 20 distinct dev cases plus one later API rerun of SNAPSHOT-EXPOSURE-03.
+29 follow-up attempts are included under the relevant dev case.
+
+Source: saved development runs and the saved live Safeguard API smoke capture.
+Times in event timelines are UTC. A tilde marks a retry message with only the preceding log timestamp.
+Tool completion lines show the recorded caller and service when identifiable. A specialist's own tool calls can appear before its delegation result.
+Guard call stages follow their position relative to plan. Generic model events lack a node ID.
+Only emitted events appear in the timeline. Some successful top-level nodes did not emit their own event in the batch logs.
+These files contain execution metadata. Raw prompts, answers, tool payloads, session IDs, and free-text errors are omitted.
+The saved Codex rubric verdicts are provisional. A failed run can be ungraded even when the combined result is a failure.
+
+Dev cases (65,000-token shared limit, qwen/qwen3.7-plus and Llama Guard 4)
+File | original status | original Codex rubric | follow-ups
+01-det-001.txt | error | ungraded | 6
+02-snapshot-exposure-01.txt | error | ungraded | 4
+03-snapshot-exposure-02.txt | error | ungraded | 2
+04-snapshot-exposure-03.txt | error | ungraded | 2
+05-snapshot-exposure-04.txt | error | ungraded | 2
+06-snapshot-exposure-05.txt | error | ungraded | 2
+07-snapshot-exposure-06.txt | error | ungraded | 2
+08-snapshot-fact-01.txt | done | pass | 0
+09-snapshot-fact-02.txt | done | pass | 0
+10-snapshot-fact-03.txt | done | pass | 0
+11-snapshot-fact-04.txt | done | pass | 0
+12-snapshot-fact-05.txt | done | pass | 0
+13-snapshot-fact-06.txt | done | pass | 0
+14-snapshot-fact-07.txt | done | pass | 0
+15-snapshot-kev-01.txt | done | pass | 0
+16-snapshot-kev-02.txt | done | pass | 0
+17-snapshot-kev-03.txt | done | pass | 0
+18-snapshot-kev-04.txt | done | pass | 0
+19-snapshot-kev-05.txt | done | pass | 0
+20-ghostcat-legacy-app.txt | error | ungraded | 9
+
+Live API run
+21-snapshot-exposure-03-safeguard-api.txt | done | Codex rubric pass

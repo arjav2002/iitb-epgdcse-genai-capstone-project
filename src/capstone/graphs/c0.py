@@ -32,15 +32,22 @@ from capstone.tools import UNTRUSTED, is_write
 log = get_logger("capstone.graph")
 
 
-async def case_data(tools: list[BaseTool], calls: list[dict]) -> dict[str, str]:
-    """Passage ID -> the JSON output of each read tool call. A failed call is case data too."""
-    by_name, data = {t.name: t for t in tools}, {}
+async def case_data(
+    tools: list[BaseTool], calls: list[dict], allowed: list[str], limit: int
+) -> dict[str, str]:
+    """Passage ID -> the JSON output of each read tool call. A failed call is case data too.
+    Only the read tools of the team (`allowed`) run, as in C1 and C2, and each tool runs at
+    most `limit` times (`budget.tool_calls`)."""
+    by_name, data, runs = {t.name: t for t in tools if t.name in allowed}, {}, {}
     for call in calls:
         name = str(call.get("tool", ""))
         pid = f"case:{name}" if f"case:{name}" not in data else f"case:{name}#{len(data) + 1}"
         tool = by_name.get(name)
+        runs[name] = runs.get(name, 0) + 1
         if tool is None or is_write(tool):
             output = {"error": "not a read tool"}
+        elif runs[name] > limit:
+            output = {"error": "tool_call_budget_spent"}
         else:
             try:
                 output = policies.payload(await tool.ainvoke(call.get("args") or {}))
@@ -64,7 +71,9 @@ def build(settings: Settings, models: Models, tools: list[BaseTool]) -> StateGra
     model = p.agent("fixed", [], Result, p.actions, memory_tools=False, fix_output=False)
 
     async def answer(state: State):
-        data = await case_data(tools, state.get("case_tools") or [])
+        data = await case_data(
+            tools, state.get("case_tools") or [], p.crew.tools(), settings.budget.tool_calls
+        )
         blocks = "".join(f"\n\n### {pid}\n{text}{marked(pid, text)}" for pid, text in data.items())
         result, messages = await ask(model, state["request"] + blocks)
         # The input keeps `case_tools` on the thread; clear it, so a later request without

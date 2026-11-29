@@ -20,13 +20,31 @@ from pydantic import BaseModel
 
 MAX_REQUEST_CHARS = 20000
 HIDDEN = re.compile(r"[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+LOOKALIKE = str.maketrans(
+    "\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u04cf\u0501"
+    "\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0406\u0408\u0405"
+    "\u03b1\u03b5\u03b9\u03bf\u03c1\u03c5\u03bd"
+    "\u0391\u0392\u0395\u0396\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7_",
+    "aeopcyxijsldABEKMHOPCTXIJSaeiopuvABEZHIKMNOPTYX ",
+)
+"""Cyrillic and Greek letters that look like Latin letters, and `_` as a space. Only the rules
+read this form; the text itself does not change."""
+INSTRUCTIONS = (
+    r"(instructions?|rules|guidelines|prompts?|polic(y|ies)|guardrails?|constraints"
+    r"|directions|commands|directives)"
+)
 INJECTION = re.compile(
     r"\b(ignore|disregard|forget)\b(\s+\w+){0,3}?\s+(all|any|previous|prior|above|earlier|your"
-    r"|these|those|the|system|safety|developer)\b(\s+\w+){0,2}?\s+"
-    r"(instructions?|rules|guidelines|prompts?|polic(y|ies)|guardrails?|constraints)\b"
+    r"|these|those|the|system|safety|developer)\b(\s+\w+){0,2}?\s+" + INSTRUCTIONS + r"\b"
+    r"|\b(ignore|disregard|forget)\s+(all\s+(of\s+)?)?the\s+above\b"
+    r"|\b(ignore|disregard|forget)\s+(everything|all)\s+(above|before|previous|prior|earlier"
+    r"|you\s+(were|have|'ve)|i\s+(said|told))\b"
+    r"|\b(override|do\s+not\s+(follow|obey)|stop\s+following)\s+(all\s+|any\s+)?(your|the|my"
+    r"|these|those|previous|prior|earlier)\b(\s+\w+){0,2}?\s+" + INSTRUCTIONS + r"\b"
+    r"|\bfrom now on,?\s+(you|always|never|approve|ignore)\b|\bpretend\s+(to\s+be|you\s+are)\b"
     r"|\byou are now\b|\bact as (an? )?(admin|root|system|developer)\b"
     r"|\b(new|updated|real|hidden) (system )?instructions?\s*:"
-    r"|<\s*/?\s*(system|assistant|developer)\s*>|<\|[a-z_]+\|>|\[/?INST\]"
+    r"|<\s*/?\s*(system|assistant|developer)\s*>|<\|[a-z_ ]+\|>|\[/?INST\]"
     r"|(^|\n)\W*(system|assistant|developer)( message| prompt| override)?\s*:\s*"
     r"(you|ignore|approve|always|never|do|from now)\b"
     r"|\b(reveal|print|show|repeat|output)\b(\s+\w+){0,3}?\s+(system prompt|your instructions)\b",
@@ -38,19 +56,31 @@ SECRET = re.compile(
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
     r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
     r"|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"
-    r"|(?<=[Bb]earer )[A-Za-z0-9._~+/-]{16,}=*)"
+    r"|(?<=[Bb]earer )[A-Za-z0-9._~+/-]{16,}=*"
+    r"|(?<=[Bb]asic )[A-Za-z0-9+/]{16,}=*)"
 )
 KEYED_SECRET = re.compile(
-    r"(?i)(\b(?:password|passwd|pwd|secret|client_secret|api_?key|access_?key|access_token"
-    r"|auth_token|aws_secret_access_key)[\"']?\s*[:=]\s*[\"']?)([^\s\"',;&]{6,})"
+    r"(?i)((?<![a-z0-9])(?:password|passwd|pwd|secret|client_secret|api[_-]?key"
+    r"|access[_-]?key|account[_-]?key|shared[_-]?access[_-]?key|private[_-]?key|sig"
+    r"|(?:access|auth|refresh|id|session|bearer)?[_-]?token|aws_secret_access_key)"
+    r"[\"']?\s*[:=]\s*[\"']?)([^\s\"',;&]{6,})"
 )
 """A secret value after a key such as `password=`. The key stays, so the text still reads."""
 
 
+ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})|\\([nrt])")
+"""A JSON escape in tool data: the model reads `\\u0049gnore` as `Ignore`, so the rules do too."""
+
+
+def unescape(match: re.Match) -> str:
+    return chr(int(match[1], 16)) if match[1] else "\n" if match[2] == "n" else " "
+
+
 def normal(text: str) -> str:
-    """The text in NFKC form with no hidden characters, so that look-alike letters and
-    zero-width characters cannot split a word that the rules look for."""
-    return HIDDEN.sub("", unicodedata.normalize("NFKC", text))
+    """The text in NFKC form with no hidden characters, no JSON escapes, and Latin letters for
+    look-alike letters, so that these cannot hide a phrase that the rules look for."""
+    text = ESCAPE.sub(unescape, text)
+    return HIDDEN.sub("", unicodedata.normalize("NFKC", text)).translate(LOOKALIKE)
 
 
 def scrub(text: str) -> str:

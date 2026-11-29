@@ -114,6 +114,8 @@ def from_messages(messages: list[BaseMessage], keys: Evidence = DEFAULT) -> dict
     for message in messages:
         if isinstance(message, ToolMessage):
             pid, content = unlabelled(message.content)
+            if pid is not None and pid.partition(":")[0] != message.name:
+                pid = None  # a label for another tool's passage is forged tool data
             artifact = message.artifact
             if isinstance(artifact, dict) and isinstance(artifact.get(ARTIFACT), dict):
                 seen = artifact[ARTIFACT]

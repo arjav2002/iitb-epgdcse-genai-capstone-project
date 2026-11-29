@@ -22,8 +22,8 @@ class Agent:
 @dataclass(frozen=True)
 class Workflow:
     agents: dict[str, Agent]
-    prompts: dict[str, str]
-    """Prompts of the graph nodes (`STEPS`)."""
+    prompts: dict[str, str] = field(default_factory=lambda: dict(PROMPTS))
+    """Prompts of the graph nodes (`STEPS`). The default is `PROMPTS`."""
     skills: dict[str, Skill] = field(default_factory=dict)
     """The skills of the `single` agent: its tools in groups that it loads when it needs them
     (`capstone.skills`). With no skills, the agent sees all its tools at once."""

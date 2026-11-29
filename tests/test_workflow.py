@@ -51,3 +51,11 @@ def test_riyas_cve_team_uses_her_contracts_and_prompts():
     assert AGENT_CONTRACTS["decider"].name in cve.prompts["supervisor"]
     for step in ("single", "fixed", "supervisor"):  # every graph's answer, so E1 is fair
         assert cve.prompts[step].endswith(BRIEF)
+
+
+def test_a_workflow_with_only_agents_gets_the_default_prompts(monkeypatch):
+    import conftest
+
+    only = workflow.Workflow(agents={"a": workflow.Agent("d", "p")})
+    monkeypatch.setattr(conftest, "ONLY", only, raising=False)
+    assert workflow.load("conftest:ONLY").prompts == workflow.PROMPTS

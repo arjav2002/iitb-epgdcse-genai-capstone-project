@@ -37,13 +37,14 @@ To add a workflow:
 1. Make a file, for example `src/capstone/modules/my_case/workflow.py`, with a `WORKFLOW`:
 
    ```python
-   from capstone.workflow import PROMPTS, Agent, Workflow
+   from capstone.workflow import Agent, Workflow
 
    WORKFLOW = Workflow(
        agents={"researcher": Agent("Finds evidence.", "Answer with citations.", ("search_knowledge",))},
-       prompts=PROMPTS,
    )
    ```
+
+   The graph nodes use the default `PROMPTS`. To change one, give `prompts=`.
 2. Copy a config, and set `"workflow": "capstone.modules.my_case.workflow:WORKFLOW"` in it.
 3. To see the tool names that an agent can use, run
    `uv run capstone --config configs/cve.json case tools`.
@@ -331,7 +332,8 @@ A workflow is a `Workflow` object in Python ([`src/capstone/workflow.py`](src/ca
 - `agents`: the specialists. Each `Agent` has a description (the planner and the supervisor
   read it), a prompt, and the names of its read tools.
 - `prompts`: the prompts of the graph nodes: `plan`, `supervisor`, `single`, `fixed`, `critic`,
-  and the memory steps. Copy `PROMPTS` and change only what you need.
+  and the memory steps. The default is `PROMPTS`. To change some, give
+  `prompts={**PROMPTS, "critic": "..."}`.
 - `skills` (optional): the tools of the C1 agent, in groups that it loads when it needs them.
 
 An example, in a new file `src/capstone/modules/my_case/workflow.py`:

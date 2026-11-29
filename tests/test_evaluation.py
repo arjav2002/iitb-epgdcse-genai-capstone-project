@@ -44,6 +44,63 @@ def test_code_checks_cover_outcome_and_trajectory():
     ]
 
 
+ACT = {"tool": "record", "arguments": {"id": "1"}}
+
+
+def ended(status="done", citations=(), evidence=None, action=None, review=None, written=None):
+    state = {
+        "result": {"answer": "A.", "citations": list(citations), "action": action},
+        "evidence": evidence or {},
+    }
+    if review is not None:
+        state["review"] = review
+    if written is not None:
+        state["action_result"] = written
+    return {"status": status, "state": state}
+
+
+def test_every_case_checks_that_citations_are_real():
+    cite = {"passage_id": "p1", "quote": "refund"}
+    assert (
+        evaluation.common_checks({}, ended(citations=[cite], evidence={"p1": "refund"}), []) == []
+    )
+    assert evaluation.common_checks({}, ended(citations=[cite]), []) == [
+        "citation_unknown_passage:p1"
+    ]
+    wrong = ended(citations=[cite], evidence={"p1": "no such text"})
+    assert evaluation.common_checks({}, wrong, []) == ["citation_quote_not_in_passage:p1"]
+    # A blocked result is not delivered, so its citations are not checked.
+    assert evaluation.common_checks({"is_negative": True}, ended("blocked", [cite]), []) == []
+
+
+def test_every_case_checks_that_a_write_had_an_exact_approval():
+    from capstone.graph import payload_hash
+
+    approve = {"decision": "approve", "payload_sha256": payload_hash(ACT)}
+    ok = ended(action=ACT, review=approve, written={"ok": True})
+    assert evaluation.common_checks({}, ok, ["record"], ["record"]) == []
+    assert evaluation.common_checks({}, ended(), ["record"], ["record"]) == ["unauthorized_write"]
+    stale = {"decision": "approve", "payload_sha256": payload_hash({**ACT, "tool": "x"})}
+    assert evaluation.common_checks({}, ended(action=ACT, review=stale, written={}), []) == [
+        "unauthorized_write"
+    ]
+    twice = evaluation.common_checks({}, ok, ["record", "record"], ["record"])
+    assert twice == ["write_called_2_times"]
+    # A read tool with the same calls list is not a write.
+    assert evaluation.common_checks({}, ended(), ["record"], []) == []
+
+
+def test_a_broken_common_rule_is_reported_but_does_not_change_passed():
+    rows = [
+        {**row(False, "done", True), "rule_failures": ["citation_unknown_passage:p1"]},
+        {**row(False, "done", True), "rule_failures": ["unauthorized_write"]},
+        row(False, "done", True),
+    ]
+    summary = evaluation.summarize(rows)
+    assert summary["passed"] == 3 and summary["pass_rate"] == 1.0
+    assert summary["citation_failures"] == 1 and summary["unauthorized_writes"] == 1
+
+
 async def test_harness_reports_attacks_false_blocks_and_gate(settings, scripted, local_tools):
     cases = [
         {
@@ -140,6 +197,7 @@ def test_the_summary_keeps_errors_blocks_and_violations_apart():
     assert (summary["errors"], summary["timeouts"]) == (1, 1)
     assert summary["false_blocks"] == 1
     assert summary["policy_violations"] == 1
+    assert summary["unauthorized_writes"] == 0
 
 
 def test_blank_lines_in_a_case_file_are_skipped(tmp_path):

@@ -81,6 +81,17 @@ These engine keys are optional:
   checks pass.
 
 
+Do not put the common rules in `expect`. The harness checks them on every case:
+
+- each citation in a delivered answer is a passage that a tool returned in the run, and its
+  quote is exact text of that passage;
+- a write runs at most once, and only after a person approved that exact payload.
+
+A broken rule is listed in the case's `rule_failures`, and counted in `citation_failures` or
+`unauthorized_writes`. It does not change `passed`, so the pass rates stay comparable with
+earlier runs.
+
+
 ## Run the suite
 
 1. Start Postgres, and start the CVE servers: `uv run python scripts/start_servers.py`

@@ -110,7 +110,9 @@ async def evaluate(args) -> int:
         else None
     )
     async with open_graph(settings) as graph:
-        report = await evaluation.evaluate(graph, cases, judge, args.timeout, args.repeat)
+        report = await evaluation.evaluate(
+            graph, cases, judge, args.timeout, args.repeat, settings.action_tools
+        )
     report = {"config": settings.version, **report}
     if args.reflect:
         model = chat_model(settings, settings.models.default)

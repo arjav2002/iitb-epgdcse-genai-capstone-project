@@ -37,7 +37,7 @@
     "episodic_memory": true,
     "procedural_memory": true,
     "reflexion": true,
-    "policy_gate": false
+    "policy_gate": true
   },
   "guardrails": {
     "mask": [

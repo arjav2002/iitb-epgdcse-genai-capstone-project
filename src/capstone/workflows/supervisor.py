@@ -30,7 +30,14 @@ def specialist(name: str, description: str, agent, keys: Evidence | None = None)
     async def call(task: str) -> tuple[str, dict]:
         report, messages = await ask(agent, Handoff(task=task).model_dump_json())
         seen = citations.from_messages(messages, keys or Evidence())
-        return json.dumps(report), {citations.ARTIFACT: seen}
+        # Give the supervisor the exact ids AND the exact citations to copy, so it
+        # reuses them verbatim instead of citing this agent's name or paraphrasing.
+        enriched = {
+            **report,
+            "usable_passage_ids": sorted(seen),
+            "usable_citations": report.get("citations", []),
+        }
+        return json.dumps(enriched), {citations.ARTIFACT: seen}
 
     return StructuredTool.from_function(
         coroutine=call,

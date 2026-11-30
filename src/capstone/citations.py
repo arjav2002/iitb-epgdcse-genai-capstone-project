@@ -17,7 +17,7 @@ example `get_cve` with the quote `"base_score": 10.0`. Quote marks do not count,
 must escape them to put a JSON quote into its JSON tool call: `base_score: 10.0` is the same
 quote. A quote can also join whole fields of one reply, for example
 `risk_score: 90.0, priority: P1` (see `joined_fields`)."""
-
+import unicodedata
 import json
 import re
 from typing import Any
@@ -29,7 +29,12 @@ from capstone.settings import Evidence
 DEFAULT = Evidence()
 ELLIPSIS = re.compile(r"\.{3,}|…")
 SPACE = re.compile(r"\s+")
-
+_SMART = str.maketrans({
+    "\u201c": '"', "\u201d": '"', "\u201e": '"', "\u2033": '"',   # “ ” „ ″
+    "\u2018": "'", "\u2019": "'", "\u201a": "'", "\u2032": "'",   # ‘ ’ ‚ ′
+    "\u2013": "-", "\u2014": "-", "\u2011": "-", "\u2012": "-",   # – — ‑ ‒
+    "\u2015": "-", "\u2212": "-", "\u00a0": " ",                  # ― − NBSP
+})
 
 def add(found: dict[str, str], pid: str, body: str) -> None:
     """A tool can return a long passage in pages: each page adds its text to the passage."""
@@ -259,8 +264,10 @@ def joined_fields(quote: str, atoms: set[str], prose: list[str]) -> bool:
     return False
 
 
+
 def plain(text: str) -> str:
-    return SPACE.sub(" ", text.replace('"', "")).strip()
+    text = unicodedata.normalize("NFKC", text).translate(_SMART)
+    return SPACE.sub(" ", text.replace('"', "")).strip().casefold()
 
 
 def whole_lines(quote: str, lines: set[str]) -> bool:

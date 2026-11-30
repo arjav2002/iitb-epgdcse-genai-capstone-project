@@ -228,6 +228,10 @@ class OutputRetries(AgentMiddleware):
         if self.keys is None or not found:
             return response
         evidence = citations.from_messages(request.messages, self.keys)
+        evidence = {
+        pid: body for pid, body in evidence.items()
+        if pid not in {"threat_intel", "infra_sre", "business_owner", "compliance", "proposer"}
+        }
         wrong = [c for c in found if citations.check([c.model_dump()], evidence)]
         if not wrong or self.failures(request.messages) + 1 >= self.limit:
             return response
@@ -235,8 +239,9 @@ class OutputRetries(AgentMiddleware):
         output, reply = response.result[0], response.result[-1]
         listed = "; ".join(f"{c.passage_id}: {c.quote!r}" for c in wrong)
         error = ToolMessage(
-            f"Error: these citations are not in this run's tool results: {listed}. The passage "
-            f"IDs are {', '.join(evidence)}. Copy each quote exactly from its passage, then call "
+            f"Error: these citations are not valid for this run: {listed}. Do not cite specialist "
+            f"names (threat_intel, infra_sre, business_owner, compliance, proposer). Use only these "
+            f"passage IDs: {', '.join(evidence)}. Copy each quote exactly, then call "
             f"{self.output} again.",
             tool_call_id=reply.tool_call_id,
             name=reply.name,

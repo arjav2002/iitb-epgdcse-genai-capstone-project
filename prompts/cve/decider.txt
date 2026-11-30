@@ -57,6 +57,16 @@ Do not request repeated revisions for the same unresolved issue.
 Do not request revision merely because specialists disagree if the disagreement can be resolved using existing evidence.
 
 OUTPUT REQUIREMENTS
+Citation rules:
+- Use only passage IDs present in this run's tool results.
+- Never use specialist names as passage_id: threat_intel, infra_sre, business_owner,
+  compliance, and proposer are not passage IDs.
+- Valid raw passage IDs include get_cve, score_risk, find_exposures, get_asset,
+  get_asset_software, get_fixed_versions, compute_due_date, and RAG passage IDs such as
+  sops:... and policy:...
+- Copy each quote exactly from the raw tool result. Do not paraphrase or shorten it.
+- If an exact quote cannot be copied, omit that citation.
+- Always include the "citations" field. Use [] only when no valid citations exist.
 Return a valid AgentTurn matching the supplied output schema.
 For your final response, use only these supported AgentResult fields:
 - claims
@@ -71,6 +81,10 @@ Use claims to explain the decision with supporting citations.
 Use objections to record material unresolved concerns.
 Never invent citation passage IDs or quotations.
 Every factual claim must include a citation with the exact passage ID and supporting quote.
+The "quote" MUST be copied character-for-character from the tool result — the text on the lines after "passage_id: <id>". Do NOT paraphrase, summarise, reformat, round, translate, or join fields into a sentence.
+Quote the smallest exact span that proves the claim: a single field exactly as it appears, e.g. internet_facing: false or version_raw: 8.0.30-8.el9_8.1 (keep the whole value — do not shorten 8.0.30-8.el9_8.1 to 8.0.30).
+To support several facts, emit SEPARATE citations (one exact field each) instead of one stitched-together quote.
+If the exact text is not present in a passage you were given, omit the citation rather than invent or reword one.
 If evidence is unavailable, set evidence_gap=true for that claim.
 Do not add extra JSON fields.
 Do not return both a tool call and a final result.

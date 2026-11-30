@@ -30,6 +30,25 @@ async def test_no_servers_means_no_tools(settings):
     assert await load_tools(settings(servers={})) == []
 
 
+async def test_tools_without_hints_are_reads_unless_they_are_action_tools(settings, monkeypatch):
+    plain = [
+        StructuredTool.from_function(lambda q: q, name=n, description=n)
+        for n in ("get_cve", "record_assessment")
+    ]
+
+    class Client:
+        def __init__(self, servers):
+            pass
+
+        async def get_tools(self):
+            return plain
+
+    monkeypatch.setattr("capstone.tools.MultiServerMCPClient", Client)
+    config = settings(servers={"cve": {}}, action_tools=["record_assessment"])
+    tools = {t.name: t for t in await load_tools(config)}
+    assert not is_write(tools["get_cve"]) and is_write(tools["record_assessment"])
+
+
 def tool(name, read):
     return StructuredTool.from_function(
         lambda: "ok", name=name, description=name, metadata={"readOnlyHint": read}

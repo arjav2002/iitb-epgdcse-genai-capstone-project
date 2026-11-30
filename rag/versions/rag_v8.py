@@ -37,10 +37,11 @@ from collections import defaultdict
 from pathlib import Path
 
 # --- hardcoded config (sandbox; read-only DB credentials) ------------------
-os.environ.setdefault("HF_HOME", "D:/Mrunal/ePGD/genai/capstone/rag/models")
+if Path("D:/Mrunal/ePGD/genai/capstone/rag/models").is_dir():   # his machine; else the HF cache
+    os.environ.setdefault("HF_HOME", "D:/Mrunal/ePGD/genai/capstone/rag/models")
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
-RAG_DSN = "postgresql://postgres:postgres@localhost:1465/cve_datastore"
+RAG_DSN = os.getenv("RAG_DSN") or "postgresql://postgres:postgres@localhost:1465/cve_datastore"   # rag_mcp.py sets RAG_DSN from DB_*
 # ---------------------------------------------------------------------------
 
 import psycopg

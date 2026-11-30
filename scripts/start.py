@@ -47,7 +47,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parent.parent
 BIN = Path(sys.executable).parent
 DEFAULT_REQUEST = "Assess CVE-2021-44228 (Log4Shell) for our assets and propose a decision."
-WAIT = 90
+WAIT = 300  # rag_mcp loads two local models on the CPU first
 CONFIGS = ROOT / "configs"
 LOCAL_URL = "http://127.0.0.1:11434/v1"
 LOCAL_KEY_ENV = "LOCAL_API_KEY"

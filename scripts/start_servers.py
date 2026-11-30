@@ -21,7 +21,7 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVERS = {"cve_mcp": 8001, "inventory_mcp": 8002, "websearch_mcp": 8003, "rag_mcp": 8004}
-TIMEOUT = 60
+TIMEOUT = 300  # rag_mcp loads two local models on the CPU first
 
 
 def listening(port: int) -> bool:

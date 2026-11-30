@@ -26,8 +26,9 @@ a person reviews it as a code change (`capstone prompts diff <thread>`).
 ## When it is saved
 
 - **Short-term:** at each checkpoint of a run.
-- **Session facts:** when an agent calls `manage_memory`, and after each run, when LangMem
-  corrects the facts that the run contradicts (`features.session_upkeep`).
+- **Session facts:** after each run, when LangMem's store manager adds the facts that later
+  turns need and corrects the facts that the run contradicts (`features.session_upkeep`). The
+  agents have no memory tools.
 - **Session episodes:** at the end of each run that no guardrail blocked (`episode` node).
 - **General items:** only when a session closes (`capstone close <thread>`) and a person approves,
   edits, or rejects each proposed change (`memory_review`).
@@ -49,7 +50,8 @@ a person reviews it as a code change (`capstone prompts diff <thread>`).
 
 ## How to correct or delete it
 
-- **A session:** the agents can add, change, or delete their session facts. `capstone forget
+- **A session:** LangMem corrects or removes a session fact after a run that contradicts it.
+  `capstone forget
   <thread>` (or `POST /threads/{id}/forget`) deletes the checkpoints and the session memory of
   the thread.
 - **A general item:** close a session that changes it. Then approve the `update` or `delete`

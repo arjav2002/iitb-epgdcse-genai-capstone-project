@@ -547,7 +547,7 @@ middleware puts it in each agent's system prompt before each model call.
 
 | Kind | What it holds | How an agent uses it |
 |---|---|---|
-| Semantic | Facts, as `Triple`s (subject, predicate, object, context). No user profile. | The facts of its session memory are in its prompt. It has the LangMem tools to manage them. |
+| Semantic | Facts, as `Triple`s (subject, predicate, object, context). No user profile. | The facts of its session memory are in its prompt. It has no memory tools: LangMem keeps the facts after each run. |
 | Episodic | One `Episode` for each run (observation, thoughts, action, result). | General episodes that match the request are few-shot examples in its prompt. |
 
 
@@ -557,7 +557,7 @@ three places:
 
 | Place | Namespace | Who writes it |
 |---|---|---|
-| Session | `("session", thread_id, kind)` | The agents and LangMem, with no approval. Only that thread uses it. |
+| Session | `("session", thread_id, kind)` | LangMem, after each run, with no approval. Only that thread uses it. |
 | General | `("general", kind)` | Only an approved request (see Reflexion). Every session uses it. |
 | Archive | `("archive", kind)` | The old version of each changed, removed, or capped general item. It is not indexed, and no agent or tool reads it. |
 
@@ -575,17 +575,22 @@ three places:
 
 ### Session memory
 
-A session is one thread. Every agent has the LangMem tools `manage_memory` and `search_memory`
-for the session's own facts, `("session", thread_id, "semantic")`.
+A session is one thread. Its facts are in `("session", thread_id, "semantic")`. The agents have
+no memory tools. This is LangMem's background pattern: the graph writes the memory after a run,
+and `Recall` puts it in the prompt before each model call. In each run, the agents also see the
+earlier turns of the thread in its messages (the checkpointer).
 
 
 - The `remember` node (C1 and C2) runs once for each thread. It copies the newest general facts
   (at most `memory.seed_facts`) into the session. C0 has no `remember` node, because its agent
   reads no session facts.
-- Each agent sees at most `memory.facts_in_prompt` facts in its prompt. It can search for more.
-- The agents can add, change, and delete session facts. They cannot change the general facts.
-- After each run, LangMem's `create_memory_store_manager` changes or removes the session facts
-  that the run shows are no longer true (`features.session_upkeep`). It needs no approval.
+- Each agent sees at most `memory.facts_in_prompt` facts in its prompt.
+- After each run, the `episode` node calls LangMem's `create_memory_store_manager`
+  (`features.session_upkeep`). It adds the facts that the user states and that later turns
+  need, and it changes or removes the facts that the run shows are no longer true. It needs no
+  approval. It does not change the general facts.
+- `capstone eval` turns session upkeep off: each case is one turn, so no later turn reads a
+  session fact.
 - There is no user. Session memory belongs to the thread, and it is only for that session.
 - With `memory.summarize`, LangMem's `SummarizationNode` gives the agents a summary of the
   older messages instead of the trimmed history.
@@ -617,7 +622,7 @@ to approve them, with the LangChain human-in-the-loop format.
 
 
 - Facts: LangMem's `create_memory_store_manager` edits draft copies of similar general facts, in
-  `("drafts", thread_id, kind)`. Its input is what the agents did to the session facts, and the
+  `("drafts", thread_id, kind)`. Its input is what the session did to its facts, and the
   new episodes. A new draft is a `create`, a changed draft is an `update`, and a removed draft
   is a `delete`. The drafts are then removed.
 - Episodes: the same store manager compares the new episodes with similar general episodes

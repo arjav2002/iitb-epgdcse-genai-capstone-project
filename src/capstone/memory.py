@@ -2,8 +2,9 @@
 
 Every item has the same LangMem format, `{"kind": "Triple", "content": ...}`, in three places:
 
-- session: `("session", thread, kind)`. Only one thread uses it. The agents keep facts there
-  with the LangMem tools, and each run is kept there as one episode.
+- session: `("session", thread, kind)`. Only one thread uses it. After each run, LangMem's
+  store manager keeps the facts there (the agents have no memory tools), and each run is kept
+  there as one episode.
 - general: `("general", kind)`. Every session uses it. A change goes in only after a person
   approves it.
 - archive: `("archive", kind)`. The old version of each changed, removed, or capped
@@ -31,8 +32,6 @@ from capstone.schemas import Episode, Triple
 
 Kind = Literal["semantic", "episodic"]
 KINDS: dict[str, type[BaseModel]] = {"semantic": Triple, "episodic": Episode}
-SESSION_FACTS = ("session", "{thread_id}", "semantic")
-"""The LangMem namespace template of the agents' tools. LangMem fills it from the config."""
 DRAFT_LIMIT = 10
 PAGE = 1000
 
@@ -176,15 +175,14 @@ def rebase(baseline: dict[str, dict], now_: dict) -> dict[str, dict]:
 async def upkeep(
     store: BaseStore, model: BaseChatModel, thread: str, run: list[AnyMessage], instructions: str
 ) -> None:
-    """After a run, LangMem's store manager corrects or removes the session facts that the run
-    contradicts. It writes directly: session memory needs no approval."""
+    """After a run, LangMem's store manager adds the facts that later turns of the session need,
+    and corrects or removes the facts that the run contradicts. This is LangMem's background
+    memory: the agents do not call a memory tool. It writes directly: session memory needs no
+    approval."""
     from langmem import create_memory_store_manager
 
     namespace = session_namespace(thread)
     await normalize(store, namespace, "semantic")
-    before = {i.key for i in await items(store, namespace)}
-    # Inserts stay on: trustcall loops without end when they are off. The agents add the facts,
-    # so a new item from this manager is removed.
     manager = create_memory_store_manager(
         model,
         schemas=[Triple],
@@ -196,9 +194,6 @@ async def upkeep(
         query_limit=DRAFT_LIMIT,
     )
     await manager.ainvoke({"messages": run})
-    for item in await items(store, namespace):
-        if item.key not in before:
-            await store.adelete(namespace, item.key)
 
 
 # Episodic memory in the session

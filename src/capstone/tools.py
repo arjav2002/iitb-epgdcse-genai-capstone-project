@@ -1,8 +1,7 @@
 """MCP tools and the hooks around every tool call.
 
 Before a call, the hook checks the agent's permission. Write tools are never given to an
-agent; only the `act` node calls them, after approval. The one exception is the LangMem
-session memory tools: they write only to the session's own namespace in our store. After a
+agent; only the `act` node calls them, after approval. Agents have no memory tools. After a
 call, the hook removes secrets from the result and its artifact, marks a result with
 instruction-like text as untrusted data, and logs the call. A tool that fails gives the model an
 error result, and the run goes on. A call that is the same as an earlier call of the run (same tool,
@@ -36,10 +35,6 @@ from capstone.settings import Evidence, Settings
 log = get_logger("capstone.tools")
 
 
-SESSION_MEMORY = "capstone_session_memory"
-"""Metadata key that marks a LangMem session memory tool."""
-
-
 def is_write(tool: BaseTool) -> bool:
     """A write tool needs human approval. The server's MCP hints decide. A tool is safe for an
     agent if it is read-only, or if it only adds data and is safe to repeat (`destructiveHint`
@@ -48,27 +43,6 @@ def is_write(tool: BaseTool) -> bool:
     if hints.get("readOnlyHint"):
         return False
     return not (hints.get("destructiveHint") is False and hints.get("idempotentHint") is True)
-
-
-def is_session_memory(tool: BaseTool) -> bool:
-    return bool((tool.metadata or {}).get(SESSION_MEMORY))
-
-
-def session_memory_tools() -> list[BaseTool]:
-    """LangMem tools for the session memory of `{thread_id}`. A memory is a fact, as a
-    `Triple`. There is no user and no user profile."""
-    from langmem import create_manage_memory_tool, create_search_memory_tool
-
-    from capstone.memory import SESSION_FACTS
-    from capstone.schemas import Triple
-
-    tools = [
-        create_manage_memory_tool(namespace=SESSION_FACTS, schema=Triple),
-        create_search_memory_tool(namespace=SESSION_FACTS),
-    ]
-    for tool in tools:
-        tool.metadata = {**(tool.metadata or {}), SESSION_MEMORY: True}
-    return tools
 
 
 async def load_tools(settings: Settings) -> list[BaseTool]:
@@ -135,7 +109,7 @@ class ToolHooks(AgentMiddleware):
 
     async def awrap_tool_call(self, request, handler):
         call, tool = request.tool_call, request.tool
-        writes = tool is not None and is_write(tool) and not is_session_memory(tool)
+        writes = tool is not None and is_write(tool)
         if tool is not None and (call["name"] not in self.allowed or writes):
             log.warning("tool_denied", agent=self.agent, tool=call["name"])
             return refusal(call, "tool_not_permitted_for_agent")

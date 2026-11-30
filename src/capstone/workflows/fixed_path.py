@@ -74,7 +74,7 @@ class FixedPath(Workflow):
 
     def build(self, settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
         p = parts(self, settings, models, tools)
-        model = p.agent("fixed", [], Result, p.actions, memory_tools=False, fix_output=False)
+        model = p.agent("fixed", [], Result, p.actions, fix_output=False)
 
         async def answer(state: State):
             data = await case_data(

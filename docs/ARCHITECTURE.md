@@ -107,7 +107,8 @@ It runs on C2 (`capstone.workflows:Supervisor`).
    approves, edits, or rejects. An edit needs a new approval.
 10. **`act`.** The node checks that the approval matches the hash of the action. Then it calls the
     write tool once, and puts the name of the reviewer in `approved_by`.
-11. **`episode`.** The node saves the run as one episode in the session memory.
+11. **`episode`.** LangMem updates the session facts from the run. Then the node saves the run as
+    one episode in the session memory. The agents have no memory tools.
 12. **Close (later).** `capstone close <thread>` runs `reflect`. This node proposes changes to the
     general memory. `memory_review` asks a person to approve each change.
 

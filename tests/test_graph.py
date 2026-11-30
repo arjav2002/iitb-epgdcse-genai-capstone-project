@@ -575,14 +575,21 @@ def asked(outcome) -> list[dict]:
     return review["action_requests"]
 
 
-async def test_agents_keep_session_memory_with_langmem(settings, scripted, local_tools):
-    models = scripted(Plan=[PLAN], Result=[remember(OWNER), result()])
-    config = settings(workflow="conftest:Single", features={"critic": False})
+UPKEEP_ON = {"critic": False, "session_upkeep": True}
+
+
+async def test_after_a_run_langmem_saves_the_session_facts_in_the_background(
+    settings, scripted, local_tools
+):
+    models = scripted(Plan=[PLAN], Result=[result()], Triple=[{"calls": [("Triple", OWNER)]}])
+    config = settings(workflow="conftest:Single", features=UPKEEP_ON)
     async with open_graph(config, models, local_tools[0]) as graph:
-        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+        outcome = await runtime.run(graph, "t1", runtime.request("Team A owns host-7."))
         saved = await memory.snapshot(graph.store, memory.session_namespace("t1"))
     assert outcome["status"] == "done"
     assert list(saved.values()) == [OWNER]  # a fact, as a Triple
+    run = models.default.received[models.default.seen.index("Triple")]
+    assert any("Team A owns host-7." in str(m.content) for m in run)
 
 
 async def test_a_new_session_starts_with_a_copy_of_the_general_facts(
@@ -600,16 +607,28 @@ async def test_a_new_session_starts_with_a_copy_of_the_general_facts(
     assert item.key == key and item.value == {"kind": "Triple", "content": FACT}  # seeded once
 
 
-async def test_session_memory_off_gives_no_memory_tools(settings, scripted, local_tools):
+async def test_agents_have_no_memory_tools(settings, scripted, local_tools):
     models = scripted(Plan=[PLAN], Result=[remember(OWNER), result()])
-    config = settings(
-        workflow="conftest:Single", features={"critic": False, "session_memory": False}
-    )
+    config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         outcome = await runtime.run(graph, "t1", runtime.request("Question"))
-    assert "baseline" not in outcome["state"]
+        saved = await memory.snapshot(graph.store, memory.session_namespace("t1"))
+    assert not any("manage_memory" in offered for offered in models.default.offered)
     replies = [m for m in outcome["state"]["messages"] if isinstance(m, ToolMessage)]
     assert replies and replies[0].status == "error"  # an unknown tool
+    assert saved == {}
+
+
+async def test_session_memory_off_keeps_no_session_facts(settings, scripted, local_tools):
+    models = scripted(Plan=[PLAN], Result=[result()])
+    features = {**UPKEEP_ON, "session_memory": False}
+    config = settings(workflow="conftest:Single", features=features)
+    async with open_graph(config, models, local_tools[0]) as graph:
+        await general(graph.store)
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+        saved = await memory.snapshot(graph.store, memory.session_namespace("t1"))
+    assert "baseline" not in outcome["state"] and saved == {}
+    assert "Triple" not in models.default.seen
 
 
 async def test_every_agent_gets_the_code_prompt_examples_and_facts(settings, scripted, local_tools):
@@ -634,15 +653,13 @@ async def test_after_a_run_langmem_corrects_the_session_facts_without_approval(
     settings, scripted, local_tools, monkeypatch
 ):
     city = {"subject": "team A", "predicate": "is based in", "object": "Mumbai", "context": None}
-    models = scripted(Plan=[PLAN], Result=[remember(city), result()])
-    config = settings(
-        workflow="conftest:Single", features={"critic": False, "session_upkeep": True}
-    )
+    models = scripted(Plan=[PLAN], Result=[result()])
+    config = settings(workflow="conftest:Single", features=UPKEEP_ON)
     namespace = memory.session_namespace("t1")
     original = memory.upkeep
 
     async def upkeep(store, *args):
-        # The key of the fact is known only after the agent saved it.
+        # The key of the copy is known only after the session started.
         [item] = await memory.items(store, namespace)
         fix = patch(namespace, item.key, "object", "Bengaluru")
         models.default.script["Triple"] = [{"calls": [fix]}]
@@ -650,6 +667,7 @@ async def test_after_a_run_langmem_corrects_the_session_facts_without_approval(
 
     monkeypatch.setattr(memory, "upkeep", upkeep)
     async with open_graph(config, models, local_tools[0]) as graph:
+        await general(graph.store, content=city)
         outcome = await runtime.run(
             graph, "t1", runtime.request("Team A moved to Bengaluru. Where is it?")
         )
@@ -690,10 +708,11 @@ async def test_closing_a_session_asks_for_approval_and_writes_only_what_is_appro
         Plan=[PLAN, PLAN, PLAN],
         Result=[result(), result(action=ACTION), result()],
         Episode=[EPISODE, EPISODE],
+        Triple=[{"calls": []}],  # the first run changes no session fact
     )
     config = (
         settings(  # C2: many prompts. The test is about memory, not the evidence of the action.
-            features={**REFLECT_ON, "episodic_memory": True},
+            features={**REFLECT_ON, "episodic_memory": True, "session_upkeep": True},
             evidence={"action_needs_citation": False},
         )
     )
@@ -701,17 +720,19 @@ async def test_closing_a_session_asks_for_approval_and_writes_only_what_is_appro
         general_id = await general(graph.store)
         first = await runtime.run(graph, "t1", runtime.request("Question"))
         [copy_key] = first["state"]["baseline"]
-        models.default.script["Result"][0:0] = [
-            remember(CORRECTED, "update", copy_key),
-            remember(OWNER),
-        ]
+        session_ns = memory.session_namespace("t1")
+        fix_copy = patch(session_ns, copy_key, "predicate", CORRECTED["predicate"])
+        models.default.script["Triple"] = [{"calls": [fix_copy, ("Triple", OWNER)]}]
         await awaiting_review(graph)
         await runtime.run(
             graph, "t1", Command(resume={"decision": "reject", "reason": "wrong owner"})
         )
         drafts = memory.draft_namespace("t1", "semantic")
         fix = patch(drafts, general_id, "predicate", CORRECTED["predicate"])
-        models.default.script["Triple"] = [{"calls": [("Triple", GENERAL), fix]}]
+        models.default.script["Triple"] = [
+            {"calls": [("Triple", GENERAL), fix]},  # the close
+            {"calls": []},  # the session facts after "Question again"
+        ]
         models.default.script["Episode"] = [{"calls": [("Episode", NEW_EPISODE)]}]
         models.default.script["Classify"] = [{"reasoning": "No owner check.", "which": ["planner"]}]
         models.default.script["GeneralResponse"] = [
@@ -740,7 +761,9 @@ async def test_closing_a_session_asks_for_approval_and_writes_only_what_is_appro
         episodes = await memory.listed(graph.store, "episodic")
         await runtime.run(graph, "t1", runtime.request("Question again"))
         left = await memory.namespaces(graph.store, ("drafts",))
-    session = models.default.received[models.default.seen.index("Triple")][-1].content
+    # The Triple calls: the session facts after the two runs, then the close.
+    close = [i for i, seen in enumerate(models.default.seen) if seen == "Triple"][2]
+    session = models.default.received[close][-1].content
     assert "host-7" in session and "wrong owner" in session
     assert closed["status"] == "awaiting_review" and len(requests) == 3
     assert change["args"] == {
@@ -764,9 +787,12 @@ async def test_closing_a_session_asks_for_approval_and_writes_only_what_is_appro
 async def test_an_invalid_review_reply_writes_nothing_and_asks_again(
     settings, scripted, local_tools
 ):
-    models = scripted(Plan=[PLAN], Result=[remember(OWNER), result()])
-    models.default.script["Triple"] = [{"calls": [("Triple", GENERAL)]}]
-    features = {**REFLECT_ON, "procedural_memory": False}
+    models = scripted(Plan=[PLAN], Result=[result()])
+    models.default.script["Triple"] = [
+        {"calls": [("Triple", OWNER)]},  # the session fact, after the run
+        {"calls": [("Triple", GENERAL)]},  # the general request, at the close
+    ]
+    features = {**REFLECT_ON, "procedural_memory": False, "session_upkeep": True}
     async with open_graph(
         settings(workflow="conftest:Single", features=features), models, local_tools[0]
     ) as graph:
@@ -793,15 +819,19 @@ async def test_a_known_episode_makes_no_approval_request(settings, scripted, loc
 
 
 async def test_a_deleted_copy_asks_to_remove_its_general_fact(settings, scripted, local_tools):
-    models = scripted(Plan=[PLAN, PLAN], Result=[result(), result()])
-    features = {**REFLECT_ON, "procedural_memory": False}
+    models = scripted(Plan=[PLAN, PLAN], Result=[result(), result()], Triple=[{"calls": []}])
+    features = {**REFLECT_ON, "procedural_memory": False, "session_upkeep": True}
     config = settings(workflow="conftest:Single", features=features)
     async with open_graph(config, models, local_tools[0]) as graph:
         general_id = await general(graph.store)
         [copy_key] = (await runtime.run(graph, "t1", runtime.request("Question")))["state"][
             "baseline"
         ]
-        models.default.script["Result"].insert(0, remember(None, "delete", copy_key))
+        forget = (
+            "RemoveDoc",
+            {"json_doc_id": langmem_id(memory.session_namespace("t1"), copy_key)},
+        )
+        models.default.script["Triple"] = [{"calls": [forget]}]
         await runtime.run(graph, "t1", runtime.request("Question again"))
         drafts = memory.draft_namespace("t1", "semantic")
         remove = ("RemoveDoc", {"json_doc_id": langmem_id(drafts, general_id)})
@@ -845,13 +875,15 @@ async def test_a_failed_reflection_keeps_the_session_for_a_retry(settings, scrip
 async def test_a_failed_close_makes_no_request_so_a_retry_has_no_duplicates(
     settings, scripted, local_tools
 ):
-    models = scripted(Plan=[PLAN], Result=[remember(OWNER), result()])
-    models.default.script["Triple"] = [{"calls": [("Triple", GENERAL)]}] * 2
+    models = scripted(Plan=[PLAN], Result=[result()])
+    models.default.script["Triple"] = [{"calls": [("Triple", OWNER)]}] + [
+        {"calls": [("Triple", GENERAL)]}
+    ] * 2
     models.default.script["Classify"] = [
         ValueError("model down"),
         {"reasoning": "Nothing to change.", "which": []},
     ]
-    config = settings(features=REFLECT_ON)
+    config = settings(features={**REFLECT_ON, "session_upkeep": True})
     async with open_graph(config, models, local_tools[0]) as graph:
         await runtime.run(graph, "t1", runtime.request("Question"))
         failed = await runtime.run(graph, "t1", runtime.CLOSE)
@@ -904,7 +936,7 @@ async def test_a_close_that_fails_outside_the_model_does_not_eat_the_next_reques
 
 
 async def test_forget_a_thread_deletes_it_and_keeps_general_memory(settings, scripted, local_tools):
-    models = scripted(Plan=[PLAN, PLAN], Result=[remember(OWNER), result(), result()])
+    models = scripted(Plan=[PLAN, PLAN], Result=[result(), result()])
     config = settings(workflow="conftest:Single", features={"critic": False})
     async with open_graph(config, models, local_tools[0]) as graph:
         kept = await general(graph.store)

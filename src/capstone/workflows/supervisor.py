@@ -52,9 +52,7 @@ class Supervisor(Workflow):
 
     def build(self, settings: Settings, models: Models, tools: list[BaseTool]) -> StateGraph:
         p = parts(self, settings, models, tools)
-        planner = p.agent(
-            "planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}", memory_tools=False
-        )
+        planner = p.agent("planner", [], Plan, f"\n\nAgents:\n{p.roster}{p.actions}")
         specialists = [
             specialist(
                 n, a.description, p.agent(n, agent_tools(tools, list(a.tools)), Report), p.keys

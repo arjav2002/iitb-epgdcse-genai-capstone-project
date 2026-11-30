@@ -62,7 +62,6 @@ async def test_no_agent_search_reaches_the_archive(store):
     assert await memory.live(store, "semantic") == []
     assert await memory.examples(store, "", "KEV EPSS", 5, indexed=False) == []
     assert await memory.similar(store, "semantic", FACT, 5, indexed=False) == []
-    assert memory.SESSION_FACTS[0] == "session"
 
 
 async def test_examples_are_the_episodes_that_match_the_request(store):

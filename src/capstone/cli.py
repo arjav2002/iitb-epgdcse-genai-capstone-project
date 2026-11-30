@@ -96,9 +96,10 @@ async def evaluate(args) -> int:
     settings = settings_of(args)
     # Eval runs must not propose memory from inside the graph: held-out cases would leak into
     # the playbook. Eval never closes a session, and reflexion is off as well, so no episode is
-    # kept. Approved memory is still used. `--reflect` proposes prompt changes from failed dev
-    # cases only.
-    features = settings.features.model_copy(update={"reflexion": False})
+    # kept. Each case is one turn on a new thread, so no later turn reads a session fact, and
+    # session upkeep is off too. Approved memory is still used. `--reflect` proposes prompt
+    # changes from failed dev cases only.
+    features = settings.features.model_copy(update={"reflexion": False, "session_upkeep": False})
     settings = settings.model_copy(update={"features": features})
     cases = evaluation.load_cases(args.cases, args.split)
     if args.case:

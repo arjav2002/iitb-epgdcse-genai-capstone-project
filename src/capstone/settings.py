@@ -23,7 +23,7 @@ class Models(Strict):
     """Retries of a failed judge call (for example a rate limit), with exponential backoff."""
     guard: str = ""
     """A safety classifier, for example Llama Guard. Empty: no classifier."""
-    max_tokens: int = 4000
+    max_tokens: int = 12000
     timeout: int = 90
     """Seconds for one model request."""
     max_retries: int = 2
@@ -75,7 +75,7 @@ class Budget(Strict):
     """Calls of each tool in one agent run."""
     output_retries: int = 3
     """Answers that do not fit the output schema before the agent run stops."""
-    run_tokens: int = 14000
+    run_tokens: int = 30000
     """Model tokens (input and output) in one agent run. When it has room for only the answer
     and one retry, the model can only answer. A call that would go over it does not run, and
     the agent run stops. A CVE fact lookup takes about 9k tokens, and a citation retry 4k."""

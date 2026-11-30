@@ -316,7 +316,7 @@ class TokenBudget(AgentMiddleware):
 
     async def awrap_model_call(self, request, handler):
         spent, upcoming = self.cost(request.messages)
-        if spent and spent + (2 + self.reserve) * upcoming > self.limit:
+        if spent and spent + (1 + self.reserve) * upcoming > self.limit:
             log.info("token_budget_last_call", spent=spent, next_input=upcoming, limit=self.limit)
             request = request.override(tools=[])
         return await handler(request)

@@ -14,6 +14,9 @@ from typing import Any, Optional
 import psycopg
 from psycopg.rows import dict_row
 from mcp.server.fastmcp import FastMCP
+from typing import Annotated
+from pydantic import Field
+from mcp.types import ToolAnnotations
 
 # --- config ---
 DB_HOST = os.getenv("DB_HOST", "localhost")
@@ -24,7 +27,7 @@ DB_PASS = os.getenv("DB_PASS", "readonly")
 MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
 MCP_PORT = int(os.getenv("MCP_PORT", "8001"))
 
-mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
+mcp = FastMCP("cve-intel-cve", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
 
 
 def get_conn():
@@ -71,10 +74,48 @@ def normalize_cve(cve_id: str) -> str:
     return c
 
 
+# --- output shaping (summary vs full) ---
+
+def _trunc(s, n=300):
+    if not s:
+        return s
+    s = str(s)
+    return s if len(s) <= n else s[:n].rstrip() + "…"
+
+
+def _prune(d):
+    return {k: v for k, v in d.items() if v is not None and v != [] and v != ""}
+
+
+def _cvss_line(rows):
+    if not rows:
+        return "no CVSS scores"
+    best = max(rows, key=lambda r: (r.get("base_score") or 0))
+    return (f"{len(rows)} score(s); max {best.get('base_score')} {best.get('severity')} "
+            f"({best.get('source')} v{best.get('cvss_version')})")
+
+
+def _exploit_line(rows):
+    if not rows:
+        return "no public exploits"
+    srcs = sorted({r.get("source") for r in rows if r.get("source")})
+    pubs = [r.get("published") for r in rows if r.get("published")]
+    tail = f"; latest {max(pubs)}" if pubs else ""
+    return f"{len(rows)} public exploit(s) ({', '.join(srcs)}){tail}"
+
+
+def _ssvc_compact(rows):
+    if not rows:
+        return None
+    r = rows[0]
+    return _prune({"exploitation": r.get("exploitation"), "automatable": r.get("automatable"),
+                   "technical_impact": r.get("technical_impact")})
+
+
 # --- read tools ---
 
-@mcp.tool(description="Everything known about one CVE: description, dates, all CVSS scores, CWEs, KEV, EPSS, SSVC, exploits, references.  Notes: No row = CVE not in the database (NOT_FOUND).  [cve-mcp | read]")
-def get_cve(cve_id: str) -> str:
+@mcp.tool(description="Everything known about one CVE: description, dates, CVSS, CWEs, KEV, EPSS, SSVC, exploits, references.  Notes: default detail='summary' returns a lean record (trimmed description, 1-line CVSS + 1-line exploits, top-3 CWEs, reference count); detail='full' returns every field. No row = NOT_FOUND.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_cve(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], detail: Annotated[str, Field(description="'summary' (default, lean) or 'full' (every field)")] = "summary") -> str:
     """Return full CVE record with scores, weaknesses, KEV, EPSS, SSVC, exploits, references."""
     cve_id = normalize_cve(cve_id)
     try:
@@ -90,17 +131,39 @@ def get_cve(cve_id: str) -> str:
             exploits = fetch_all(cur, "SELECT source, exploit_id, title, url, exploit_type, platform, verified, published FROM vuln.exploit_ref WHERE cve_id=%s ORDER BY published DESC NULLS LAST", (cve_id,))
             refs = fetch_all(cur, "SELECT url, name, source, tags FROM vuln.cve_reference WHERE cve_id=%s ORDER BY url", (cve_id,))
             enriched = fetch_one(cur, "SELECT * FROM vuln.v_cve_enriched WHERE cve_id=%s", (cve_id,))
-            return ok({
+            full = {
                 "cve": cve, "cvss": cvss, "weaknesses": weaknesses, "kev": kev,
                 "epss": epss, "ssvc": ssvc, "exploits": exploits, "references": refs,
                 "enriched": enriched,
-            })
+            }
+            if detail == "full":
+                return ok(full)
+            primary = cvss[0] if cvss else {}
+            return ok(_prune({
+                "cve_id": cve.get("cve_id"),
+                "title": cve.get("title"),
+                "description": _trunc(cve.get("description"), 300),
+                "published_at": cve.get("published_at"),
+                "base_score": primary.get("base_score"),
+                "severity": primary.get("severity"),
+                "cvss_summary": _cvss_line(cvss),
+                "in_kev": bool(kev),
+                "kev_due_date": kev.get("due_date") if kev else None,
+                "known_ransomware_use": kev.get("known_ransomware_use") if kev else None,
+                "epss": epss.get("epss") if epss else None,
+                "epss_percentile": epss.get("percentile") if epss else None,
+                "ssvc": _ssvc_compact(ssvc),
+                "cwes": [w.get("cwe_label") for w in weaknesses][:3],
+                "cwe_count": len(weaknesses),
+                "exploits_summary": _exploit_line(exploits),
+                "reference_count": len(refs),
+            }))
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Dated events for a CVE: reserved, published, advisories, exploits, KEV added and due, first finding.  [cve-mcp | read]")
-def get_cve_timeline(cve_id: str) -> str:
+@mcp.tool(description="Dated events for a CVE: reserved, published, advisories, exploits, KEV added and due, first finding.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_cve_timeline(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -126,8 +189,8 @@ def get_cve_timeline(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Security advisories (OSV, GitHub, Red Hat, ...) for a CVE with affected packages and version ranges.  [cve-mcp | read]")
-def list_advisories(cve_id: str, limit: int = 200) -> str:
+@mcp.tool(description="Security advisories (OSV, GitHub, Red Hat, ...) for a CVE with affected packages and version ranges.  Notes: default detail='summary' returns one row per advisory (id, source, severity, 120-char summary, published, first fixed version, affected_count); detail='full' nests every affected package and range.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def list_advisories(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], limit: Annotated[int, Field(description="Maximum number of rows to return")] = 200, detail: Annotated[str, Field(description="'summary' (default, one row per advisory) or 'full' (every affected package and range)")] = "summary") -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -160,13 +223,33 @@ def list_advisories(cve_id: str, limit: int = 200) -> str:
             for r in ranges:
                 if r["affected_id"] in aff_map:
                     aff_map[r["affected_id"]]["ranges"].append(r)
-            return ok({"cve_id": cve_id, "advisories": list(by_adv.values()), "count": len(advisories)})
+            full_adv = list(by_adv.values())
+            if detail == "full":
+                return ok({"cve_id": cve_id, "advisories": full_adv, "count": len(advisories)})
+            out = []
+            for a in full_adv:
+                fixed = None
+                for af in a.get("affected", []):
+                    for r in af.get("ranges", []):
+                        if r.get("fixed"):
+                            fixed = r["fixed"]
+                            break
+                    if fixed:
+                        break
+                out.append(_prune({
+                    "advisory_id": a.get("advisory_id"), "source": a.get("source"),
+                    "severity": a.get("severity"), "summary": _trunc(a.get("summary"), 120),
+                    "published_at": a.get("published_at"), "fixed": fixed,
+                    "affected_count": len(a.get("affected", [])),
+                    "withdrawn": bool(a.get("withdrawn_at")),
+                }))
+            return ok({"cve_id": cve_id, "advisories": out, "count": len(advisories)})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Fixed versions from every source (NVD CPE ranges, CVE v5 vendor data, OSV/GitHub/Red Hat advisories, matched findings).  Notes: The fix for a given asset is the \"Inventory finding\" row (from the match).  [cve-mcp | read]")
-def get_fixed_versions(cve_id: str, product: Optional[str] = None) -> str:
+@mcp.tool(description="Fixed versions from every source (NVD CPE ranges, CVE v5 vendor data, OSV/GitHub/Red Hat advisories, matched findings).  Notes: default detail='summary' collapses to distinct (product, fixed) with a sources list; detail='full' returns every source row. The fix for a given asset is the \"inventory_finding\" row (from the match).  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_fixed_versions(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], product: Annotated[Optional[str], Field(description="Product name filter (CPE product, ILIKE match)")] = None, detail: Annotated[str, Field(description="'summary' (default, collapsed per product+fixed) or 'full' (every source row)")] = "summary") -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -208,13 +291,26 @@ def get_fixed_versions(cve_id: str, product: Optional[str] = None) -> str:
             findings = fetch_all(cur, "SELECT finding_id, asset_id, install_id, component_id, matched_version, evidence, status FROM app.exposure_finding WHERE cve_id=%s", (cve_id,))
             for f in findings:
                 sources.append({"source": "inventory_finding", **f})
-            return ok({"cve_id": cve_id, "fixed_versions": sources, "count": len(sources)})
+            if detail == "full":
+                return ok({"cve_id": cve_id, "fixed_versions": sources, "count": len(sources)})
+            groups = {}
+            for s in sources:
+                prod = s.get("product") or s.get("package_name") or s.get("component_id") or "?"
+                fixed = s.get("fixed") or s.get("last_affected")
+                key = (str(prod), str(fixed))
+                g = groups.setdefault(key, {"product": prod, "fixed": fixed, "sources": set()})
+                if s.get("source"):
+                    g["sources"].add(s["source"])
+            out = [{"product": g["product"], "fixed": g["fixed"],
+                    "sources": sorted(g["sources"]), "source_count": len(g["sources"])}
+                   for g in groups.values()]
+            return ok({"cve_id": cve_id, "fixed_versions": out, "count": len(out), "row_count": len(sources)})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Public exploits for a CVE (Exploit-DB).  [cve-mcp | read]")
-def get_exploits(cve_id: str) -> str:
+@mcp.tool(description="Public exploits for a CVE (Exploit-DB).  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_exploits(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -224,8 +320,8 @@ def get_exploits(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="EPSS score trend for a CVE over the last N days.  [cve-mcp | read]")
-def get_epss_history(cve_id: str, days: int = 90) -> str:
+@mcp.tool(description="EPSS score trend for a CVE over the last N days.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_epss_history(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], days: Annotated[int, Field(description="Number of days of history to return")] = 90) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -243,11 +339,11 @@ def get_epss_history(cve_id: str, days: int = 90) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Find CVEs by text, CWE, KEV, EPSS, CVSS, publish date or affected product.  Notes: Always pass at least one filter: with none it scans every CVE.  [cve-mcp | read]")
-def search_cves(text: Optional[str] = None, cwe: Optional[str] = None, in_kev: Optional[bool] = None,
-                min_epss: Optional[str] = None, min_cvss: Optional[str] = None,
-                published_from: Optional[str] = None, published_to: Optional[str] = None,
-                product: Optional[str] = None, limit: int = 50) -> str:
+@mcp.tool(description="Find CVEs by text, CWE, KEV, EPSS, CVSS, publish date or affected product.  Notes: Always pass at least one filter: with none it scans every CVE.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def search_cves(text: Annotated[Optional[str], Field(description="Free-text search across CVE ID and description")] = None, cwe: Annotated[Optional[str], Field(description="CWE identifier filter (e.g. CWE-22)")] = None, in_kev: Annotated[Optional[bool], Field(description="Only CVEs in CISA KEV when true")] = None,
+                min_epss: Annotated[Optional[str], Field(description="Minimum EPSS probability 0..1 (e.g. 0.5)")] = None, min_cvss: Annotated[Optional[str], Field(description="Minimum CVSS base score 0..10 (e.g. 7.0)")] = None,
+                published_from: Annotated[Optional[str], Field(description="Earliest CVE publish date, YYYY-MM-DD")] = None, published_to: Annotated[Optional[str], Field(description="Latest CVE publish date, YYYY-MM-DD")] = None,
+                product: Annotated[Optional[str], Field(description="Product name filter (CPE product, ILIKE match)")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 50) -> str:
     try:
         filters = [text, cwe, in_kev, min_epss, min_cvss, published_from, published_to, product]
         if all(f is None for f in filters):
@@ -302,8 +398,8 @@ def search_cves(text: Optional[str] = None, cwe: Optional[str] = None, in_kev: O
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="MITRE ATT&CK techniques for a CVE: direct (CTID), via CWE -> CAPEC, and via CAPEC parents, each with a confidence label.  Notes: For CVE-2024-23897 returns only the weak T1027 link via CAPEC-267, matching the agent report.  [cve-mcp | read]")
-def get_attack_mapping(cve_id: str, include_indirect: bool = True) -> str:
+@mcp.tool(description="MITRE ATT&CK techniques for a CVE: direct (CTID), via CWE -> CAPEC, and via CAPEC parents, each with a confidence label.  Notes: For CVE-2024-23897 returns only the weak T1027 link via CAPEC-267, matching the agent report.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_attack_mapping(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], include_indirect: Annotated[bool, Field(description="Include indirect ATT&CK mappings via CWE/CAPEC when true")] = True) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -333,8 +429,8 @@ def get_attack_mapping(cve_id: str, include_indirect: bool = True) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="A CWE weakness: description, consequences, mitigations, detection, relationships.  [cve-mcp | read]")
-def get_cwe(cwe_id: int) -> str:
+@mcp.tool(description="A CWE weakness: description, consequences, mitigations, detection, relationships.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_cwe(cwe_id: Annotated[int, Field(description="CWE numeric ID (e.g. 79 for CWE-79)")]) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             cwe = fetch_one(cur, "SELECT * FROM mitre.cwe WHERE cwe_id=%s", (int(cwe_id),))
@@ -346,8 +442,8 @@ def get_cwe(cwe_id: int) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="A CAPEC attack pattern: how the attack works, prerequisites, mitigations, related CWEs and ATT&CK.  [cve-mcp | read]")
-def get_capec(capec_id: int) -> str:
+@mcp.tool(description="A CAPEC attack pattern: how the attack works, prerequisites, mitigations, related CWEs and ATT&CK.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_capec(capec_id: Annotated[int, Field(description="CAPEC numeric ID")]) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             capec = fetch_one(cur, "SELECT * FROM mitre.capec WHERE capec_id=%s", (int(capec_id),))
@@ -360,8 +456,8 @@ def get_capec(capec_id: int) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="An ATT&CK technique with its tactics and mitigations.  [cve-mcp | read]")
-def get_attack_technique(technique_id: str) -> str:
+@mcp.tool(description="An ATT&CK technique with its tactics and mitigations.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_attack_technique(technique_id: Annotated[str, Field(description="ATT&CK technique ID (e.g. T1059)")]) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             tech = fetch_one(cur, "SELECT * FROM mitre.attack_technique WHERE technique_id=%s", (technique_id,))
@@ -384,8 +480,8 @@ def get_attack_technique(technique_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="All defensive guidance for a CVE in one list: KEV required action, vendor/CNA remediation, CWE, CAPEC and ATT&CK mitigations.  [cve-mcp | read]")
-def get_mitigations(cve_id: str) -> str:
+@mcp.tool(description="All defensive guidance for a CVE in one list: KEV required action, vendor/CNA remediation, CWE, CAPEC and ATT&CK mitigations.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_mitigations(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -416,8 +512,8 @@ def get_mitigations(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Risk score (0-100) and priority of a CVE in this inventory, with the contribution of each factor.  Notes: No row = the CVE does not affect anything in the inventory.  [cve-mcp | read]")
-def score_risk(cve_id: str) -> str:
+@mcp.tool(description="Risk score (0-100) and priority of a CVE in this inventory, with the contribution of each factor.  Notes: No row = the CVE does not affect anything in the inventory.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def score_risk(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -444,8 +540,8 @@ def score_risk(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Due date: priority SLA from first detection, CISA KEV due date, the effective (earliest) date, and any approved date.  Notes: SLA: P1 7 days, P2 30, P3 90, P4 180 (from 97_risk.sql).  [cve-mcp | read]")
-def compute_due_date(cve_id: str) -> str:
+@mcp.tool(description="Due date: priority SLA from first detection, CISA KEV due date, the effective (earliest) date, and any approved date.  Notes: SLA: P1 7 days, P2 30, P3 90, P4 180 (from 97_risk.sql).  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def compute_due_date(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         sla_days = {"P1": 7, "P2": 30, "P3": 90, "P4": 180}
@@ -472,8 +568,8 @@ def compute_due_date(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Facts for a CVE + remediation option and the active governance rules; code evaluates each rule (BLOCK / NEEDS_EVIDENCE / NEEDS_APPROVAL / pass).  Notes: Returns nothing until governance rules are seeded (open item). Rule conditions are evaluated in code, never by the LLM.  [cve-mcp | read]")
-def check_policy(cve_id: str, option: str) -> str:
+@mcp.tool(description="Facts for a CVE + remediation option and the active governance rules; code evaluates each rule (BLOCK / NEEDS_EVIDENCE / NEEDS_APPROVAL / pass).  Notes: Returns nothing until governance rules are seeded (open item). Rule conditions are evaluated in code, never by the LLM.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def check_policy(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], option: Annotated[str, Field(description="Remediation option identifier to evaluate against policy")]) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -526,8 +622,8 @@ def check_policy(cve_id: str, option: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="End-of-life status of a product version (products with release data: Kafka, Tomcat, Keycloak, Prometheus, RabbitMQ, StarRocks).  Notes: Release data lives in the generator schema (invgen). For database products add endoflife.date data later.  [cve-mcp | read]")
-def eol_status(product: str, version: str) -> str:
+@mcp.tool(description="End-of-life status of a product version (products with release data: Kafka, Tomcat, Keycloak, Prometheus, RabbitMQ, StarRocks).  Notes: Release data lives in the generator schema (invgen). For database products add endoflife.date data later.  [cve-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def eol_status(product: Annotated[str, Field(description="Product with release data: Kafka, Tomcat, Keycloak, Prometheus, RabbitMQ or StarRocks")], version: Annotated[str, Field(description="Product version string (e.g. 8.0.30)")]) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             # resolve the product name: invgen uses slugs like 'tomcat',
@@ -567,9 +663,9 @@ def eol_status(product: str, version: str) -> str:
 
 # --- write tools ---
 
-@mcp.tool(description="Store a draft decision for a finding (pending approval) together with its deliberation run.  Notes: Write credential. Returns the payload hash that the human approves.  [cve-mcp | write]")
-def create_assessment_draft(finding_id: int, decision: str, priority: str, risk_score: float, lens_scores: str,
-                            fix_target: str, rationale: str, due_date: str, specialists: str, models: str, rounds: int) -> str:
+@mcp.tool(description="Store a draft decision for a finding (pending approval) together with its deliberation run.  Notes: Write credential. Returns the payload hash that the human approves.  [cve-mcp | write]", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
+def create_assessment_draft(finding_id: Annotated[int, Field(description="exposure_finding ID the draft decision is for")], decision: Annotated[str, Field(description="Proposed decision for the finding (e.g. patch, mitigate, accept)")], priority: Annotated[str, Field(description="Assigned remediation priority (e.g. P1, P2, P3)")], risk_score: Annotated[float, Field(description="Computed risk score, 0..100")], lens_scores: Annotated[str, Field(description="Per-lens scores as JSON")],
+                            fix_target: Annotated[str, Field(description="Target fixed version or remediation target")], rationale: Annotated[str, Field(description="Free-text justification for the decision")], due_date: Annotated[str, Field(description="Remediation due date, YYYY-MM-DD")], specialists: Annotated[str, Field(description="Specialist agents consulted (comma-separated or JSON)")], models: Annotated[str, Field(description="Models used in deliberation (comma-separated or JSON)")], rounds: Annotated[int, Field(description="Number of deliberation rounds")]) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             f = fetch_one(cur, "SELECT finding_id FROM app.exposure_finding WHERE finding_id=%s", (int(finding_id),))
@@ -608,8 +704,8 @@ def create_assessment_draft(finding_id: int, decision: str, priority: str, risk_
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Approve or reject a draft at the Human Gate. Only succeeds if the record still hashes to the approved payload hash.  Notes: No row returned = APPROVAL_MISMATCH (record changed after approval) or already decided.  [cve-mcp | write]")
-def record_assessment(assessment_id: int, status: str, approved_by: str, payload_hash: str, approval_token: Optional[str] = None) -> str:
+@mcp.tool(description="Approve or reject a draft at the Human Gate. Only succeeds if the record still hashes to the approved payload hash.  Notes: No row returned = APPROVAL_MISMATCH (record changed after approval) or already decided.  [cve-mcp | write]", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
+def record_assessment(assessment_id: Annotated[int, Field(description="Assessment ID returned by create_assessment_draft")], status: Annotated[str, Field(description="Approval decision at the Human Gate: 'approved' or 'rejected'")], approved_by: Annotated[str, Field(description="Username of the approver recording the decision")], payload_hash: Annotated[str, Field(description="Hash of the approved payload; must match the stored draft")], approval_token: Annotated[Optional[str], Field(description="Optional HMAC approval token when token enforcement is on")] = None) -> str:
     try:
         if status not in ("approved", "rejected"):
             return err("INVALID_INPUT", "status must be 'approved' or 'rejected'")
@@ -642,8 +738,8 @@ def record_assessment(assessment_id: int, status: str, approved_by: str, payload
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Record a lesson learned from an approved assessment.  Notes: Only for approved assessments.  [cve-mcp | write]")
-def record_lesson(assessment_id: int, summary: str, outcome: str, tags: str) -> str:
+@mcp.tool(description="Record a lesson learned from an approved assessment.  Notes: Only for approved assessments.  [cve-mcp | write]", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
+def record_lesson(assessment_id: Annotated[int, Field(description="Assessment ID returned by create_assessment_draft")], summary: Annotated[str, Field(description="Short summary of the lesson learned")], outcome: Annotated[str, Field(description="Outcome of the assessment (e.g. success, partial, failed)")], tags: Annotated[str, Field(description="Comma-separated tags for the lesson")]) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             a = fetch_one(cur, "SELECT assessment_id, approval_status FROM app.assessment WHERE assessment_id=%s", (int(assessment_id),))

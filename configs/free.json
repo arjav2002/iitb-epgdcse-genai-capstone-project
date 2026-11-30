@@ -8,7 +8,7 @@
     "judge": "baidu/ernie-5.5-flash-preview:free",
     "judge_retries": 4,
     "guard": "",
-    "max_tokens": 4000,
+    "max_tokens": 8000,
     "timeout": 90
   },
   "inference": {
@@ -29,7 +29,7 @@
     },
     "params": {
       "qwen3:8b": {
-        "temperature": 0.6,
+        "temperature": 0.8,
         "top_p": 0.95,
         "top_k": 20,
         "min_p": 0,

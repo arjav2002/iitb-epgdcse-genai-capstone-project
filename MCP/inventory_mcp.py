@@ -14,6 +14,9 @@ from typing import Any, Optional
 import psycopg
 from psycopg.rows import dict_row
 from mcp.server.fastmcp import FastMCP
+from typing import Annotated
+from pydantic import Field
+from mcp.types import ToolAnnotations
 
 # --- config ---
 DB_HOST = os.getenv("DB_HOST", "localhost")
@@ -24,7 +27,7 @@ DB_PASS = os.getenv("DB_PASS", "readonly")
 MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
 MCP_PORT = int(os.getenv("MCP_PORT", "8002"))
 
-mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
+mcp = FastMCP("cve-intel-inventory", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
 
 
 def get_conn():
@@ -77,10 +80,14 @@ def norm_ci(ci: str) -> str:
     return (ci or "").strip()
 
 
+def _prune(d):
+    return {k: v for k, v in d.items() if v is not None and v != [] and v != ""}
+
+
 # --- read tools ---
 
-@mcp.tool(description="Where a CVE is found: CI, product, component, installed and fixed version, match method, status.  [inventory-mcp | read]")
-def find_exposures(cve_id: str, status: Optional[str] = None, limit: int = 200) -> str:
+@mcp.tool(description="Where a CVE is found: CI, product, component, installed and fixed version, match method, status.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def find_exposures(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], status: Annotated[Optional[str], Field(description="Filter by finding status (open, accepted, mitigated, false_positive)")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 200) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -112,8 +119,8 @@ def find_exposures(cve_id: str, status: Optional[str] = None, limit: int = 200) 
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="All CVEs found on one CI, highest risk first.  [inventory-mcp | read]")
-def list_asset_findings(ci: str, status: Optional[str] = None, limit: int = 100) -> str:
+@mcp.tool(description="All CVEs found on one CI, highest risk first.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def list_asset_findings(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], status: Annotated[Optional[str], Field(description="Filter by finding status (open, accepted, mitigated, false_positive)")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 100) -> str:
     ci = norm_ci(ci)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -141,8 +148,8 @@ def list_asset_findings(ci: str, status: Optional[str] = None, limit: int = 100)
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Full profile of a CI: OS, environment, zone, criticality, controls, maintenance window, product and its constraints.  [inventory-mcp | read]")
-def get_asset(ci: str) -> str:
+@mcp.tool(description="Full profile of a CI: OS, environment, zone, criticality, controls, maintenance window, product and its constraints.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_asset(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")]) -> str:
     ci = norm_ci(ci)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -163,8 +170,8 @@ def get_asset(ci: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Software on a CI: installed packages/products and, for images, SBOM libraries.  [inventory-mcp | read]")
-def get_asset_software(ci: str, name_filter: Optional[str] = None, main_only: bool = False, limit: int = 500) -> str:
+@mcp.tool(description="Software on a CI: installed packages/products and, for images, SBOM libraries.  Notes: default detail='summary' returns name/version/vendor/has_cpe per item plus counts; detail='full' adds cpe23, purl, install_path, source and timestamps.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_asset_software(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], name_filter: Annotated[Optional[str], Field(description="Substring filter on installed software name")] = None, main_only: Annotated[bool, Field(description="Return only primary/main software when true")] = False, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 500, detail: Annotated[str, Field(description="'summary' (default, lean rows + counts) or 'full' (all metadata)")] = "summary") -> str:
     ci = norm_ci(ci)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -202,15 +209,22 @@ def get_asset_software(ci: str, name_filter: Optional[str] = None, main_only: bo
                 ORDER BY sc.name, sc.version
                 LIMIT %s
             """, params_s)
-            return ok({"ci": ci, "asset_id": aid, "installed": installs, "sbom_components": sbom_components})
+            if detail == "full":
+                return ok({"ci": ci, "asset_id": aid, "installed": installs, "sbom_components": sbom_components})
+            inst = [_prune({"kind": "installed", "name": i.get("product_raw"), "version": i.get("version_raw"),
+                            "vendor": i.get("vendor_raw"), "has_cpe": bool(i.get("cpe23"))}) for i in installs]
+            sb = [_prune({"kind": "sbom library", "name": c.get("name"), "version": c.get("version"),
+                          "ecosystem": c.get("ecosystem")}) for c in sbom_components]
+            return ok({"ci": ci, "asset_id": aid, "installed": inst, "sbom_components": sb,
+                       "installed_count": len(installs), "sbom_count": len(sbom_components)})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Find CIs by name text, environment, type, product, internet exposure or criticality.  [inventory-mcp | read]")
-def search_assets(text: Optional[str] = None, environment: Optional[str] = None, asset_type: Optional[str] = None,
-                  product_code: Optional[str] = None, internet_facing: Optional[str] = None,
-                  min_criticality: Optional[str] = None, limit: int = 100) -> str:
+@mcp.tool(description="Find CIs by name text, environment, type, product, internet exposure or criticality.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def search_assets(text: Annotated[Optional[str], Field(description="Free-text search across asset name")] = None, environment: Annotated[Optional[str], Field(description="Environment filter (e.g. prd, stg, qa)")] = None, asset_type: Annotated[Optional[str], Field(description="Filter by asset type (e.g. host, image, container)")] = None,
+                  product_code: Annotated[Optional[str], Field(description="Product or platform code (e.g. portal-php)")] = None, internet_facing: Annotated[Optional[str], Field(description="Filter by internet exposure ('true' or 'false')")] = None,
+                  min_criticality: Annotated[Optional[str], Field(description="Minimum business criticality (e.g. high, medium, low)")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 100) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             where = []
@@ -252,8 +266,8 @@ def search_assets(text: Optional[str] = None, environment: Optional[str] = None,
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="One product or platform: constraints, owned and used CIs, products it depends on.  [inventory-mcp | read]")
-def get_product(product_code: str) -> str:
+@mcp.tool(description="One product or platform: constraints, owned and used CIs, products it depends on.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_product(product_code: Annotated[str, Field(description="Product or platform code (e.g. portal-php)")]) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             prod = fetch_one(cur, "SELECT * FROM env.product WHERE product_code=%s", (product_code,))
@@ -273,7 +287,7 @@ def get_product(product_code: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="All products and platforms with CI counts.  [inventory-mcp | read]")
+@mcp.tool(description="All products and platforms with CI counts.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
 def list_products() -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -285,8 +299,8 @@ def list_products() -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="CIs a product owns and uses (through dependencies).  [inventory-mcp | read]")
-def list_product_cis(product_code: str, relation: Optional[str] = None, environment: Optional[str] = None) -> str:
+@mcp.tool(description="CIs a product owns and uses (through dependencies).  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def list_product_cis(product_code: Annotated[str, Field(description="Product or platform code (e.g. portal-php)")], relation: Annotated[Optional[str], Field(description="CI relation to the product: 'owns' or 'uses'")] = None, environment: Annotated[Optional[str], Field(description="Environment filter (e.g. prd, stg, qa)")] = None) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             where = "product_code=%s"
@@ -303,8 +317,8 @@ def list_product_cis(product_code: str, relation: Optional[str] = None, environm
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="CVEs affecting a product: ones it must patch and ones that reach it through dependencies.  [inventory-mcp | read]")
-def list_product_exposures(product_code: str, priority: Optional[str] = None, impact: Optional[str] = None, limit: int = 100) -> str:
+@mcp.tool(description="CVEs affecting a product: ones it must patch and ones that reach it through dependencies.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def list_product_exposures(product_code: Annotated[str, Field(description="Product or platform code (e.g. portal-php)")], priority: Annotated[Optional[str], Field(description="Filter by SLA priority (e.g. P1, P2, P3)")] = None, impact: Annotated[Optional[str], Field(description="Filter by impact type: 'direct' or 'dependency'")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 100) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             # v_cve_product_impact gives product-level impact; join risk for priority
@@ -332,8 +346,8 @@ def list_product_exposures(product_code: str, priority: Optional[str] = None, im
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Impact radius of a CVE: products that must patch vs. products impacted through dependencies, with paths.  Notes: Uses app.f_cve_impact (98_impact.sql).  [inventory-mcp | read]")
-def get_cve_impact(cve_id: str) -> str:
+@mcp.tool(description="Impact radius of a CVE: products that must patch vs. products impacted through dependencies, with paths.  Notes: Uses app.f_cve_impact (98_impact.sql).  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_cve_impact(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -350,8 +364,8 @@ def get_cve_impact(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="What a CI depends on (upstream) or what depends on it (downstream), several levels deep, with the path.  Notes: downstream = who is impacted if this CI is patched or compromised; upstream = what this CI needs.  [inventory-mcp | read]")
-def get_dependencies(ci: str, direction: str, max_depth: int = 3) -> str:
+@mcp.tool(description="What a CI depends on (upstream) or what depends on it (downstream), several levels deep, with the path.  Notes: downstream = who is impacted if this CI is patched or compromised; upstream = what this CI needs.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_dependencies(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], direction: Annotated[str, Field(description="Dependency direction: 'upstream' or 'downstream'")], max_depth: Annotated[int, Field(description="Maximum dependency traversal depth")] = 3) -> str:
     ci = norm_ci(ci)
     direction = (direction or "").lower()
     if direction not in ("upstream", "downstream"):
@@ -414,8 +428,8 @@ def get_dependencies(ci: str, direction: str, max_depth: int = 3) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Impact of patching a component by name (no CVE needed): products that carry it and products that depend on them.  Notes: Uses app.f_component_impact (98_impact.sql).  [inventory-mcp | read]")
-def get_component_impact(component: str) -> str:
+@mcp.tool(description="Impact of patching a component by name (no CVE needed): products that carry it and products that depend on them.  Notes: Uses app.f_component_impact (98_impact.sql).  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_component_impact(component: Annotated[str, Field(description="Component / library name (e.g. laravel/framework)")]) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             rows = fetch_all(cur, "SELECT * FROM app.f_component_impact(%s)", (component,))
@@ -424,8 +438,8 @@ def get_component_impact(component: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Every CI where a package or library is installed, optionally at a version.  [inventory-mcp | read]")
-def where_used(component: str, version: Optional[str] = None, limit: int = 500) -> str:
+@mcp.tool(description="Every CI where a package or library is installed, optionally at a version.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def where_used(component: Annotated[str, Field(description="Component / library name (e.g. laravel/framework)")], version: Annotated[Optional[str], Field(description="Optional exact component version to match")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 500) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             # search in software installs and sbom components
@@ -464,9 +478,9 @@ def where_used(component: str, version: Optional[str] = None, limit: int = 500) 
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Ranked list of CVEs found in the inventory, with filters.  [inventory-mcp | read]")
-def list_risks(priority: Optional[str] = None, product_code: Optional[str] = None, in_kev: Optional[str] = None,
-               internet_facing_only: Optional[str] = None, min_score: Optional[str] = None, limit: int = 50) -> str:
+@mcp.tool(description="Ranked list of CVEs found in the inventory, with filters.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def list_risks(priority: Annotated[Optional[str], Field(description="Filter by SLA priority (e.g. P1, P2, P3)")] = None, product_code: Annotated[Optional[str], Field(description="Product or platform code (e.g. portal-php)")] = None, in_kev: Annotated[Optional[str], Field(description="Filter to KEV CVEs ('true' or 'false')")] = None,
+               internet_facing_only: Annotated[Optional[str], Field(description="Limit to internet-facing assets ('true' or 'false')")] = None, min_score: Annotated[Optional[str], Field(description="Minimum risk score threshold, 0..100")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 50) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             where = []
@@ -503,8 +517,8 @@ def list_risks(priority: Optional[str] = None, product_code: Optional[str] = Non
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Lifecycle of a finding (first/last seen, resolved, status changes) and its assessments.  [inventory-mcp | read]")
-def get_finding_history(cve_id: str, ci: str, finding_id: Optional[str] = None) -> str:
+@mcp.tool(description="Lifecycle of a finding (first/last seen, resolved, status changes) and its assessments.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_finding_history(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], finding_id: Annotated[Optional[str], Field(description="Optional specific finding ID to scope the history")] = None) -> str:
     cve_id = normalize_cve(cve_id)
     ci = norm_ci(ci)
     try:
@@ -536,8 +550,8 @@ def get_finding_history(cve_id: str, ci: str, finding_id: Optional[str] = None) 
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Next maintenance window of a CI (parses e.g. \"Sun 02:00-04:00 UTC\"), plus its product change freeze.  Notes: Windows that cross midnight (e.g. Sat 22:00-02:00) end the next day.  [inventory-mcp | read]")
-def next_maintenance_window(ci: str, after: Optional[str] = None) -> str:
+@mcp.tool(description="Next maintenance window of a CI (parses e.g. \"Sun 02:00-04:00 UTC\"), plus its product change freeze.  Notes: Windows that cross midnight (e.g. Sat 22:00-02:00) end the next day.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def next_maintenance_window(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], after: Annotated[Optional[str], Field(description="Return the first maintenance window after this timestamp (ISO 8601)")] = None) -> str:
     ci = norm_ci(ci)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -581,8 +595,8 @@ def next_maintenance_window(ci: str, after: Optional[str] = None) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Does a planned change fit the product constraints: allowed downtime, minimum healthy replicas per cluster, month-end freeze.  Notes: Freeze check understands \"last N (business) days of each month\"; other freezes return NULL (check manually).  [inventory-mcp | read]")
-def check_change_constraints(product_code: str, planned_downtime: str, instances_down: int, planned_start: str) -> str:
+@mcp.tool(description="Does a planned change fit the product constraints: allowed downtime, minimum healthy replicas per cluster, month-end freeze.  Notes: Freeze check understands \"last N (business) days of each month\"; other freezes return NULL (check manually).  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def check_change_constraints(product_code: Annotated[str, Field(description="Product or platform code (e.g. portal-php)")], planned_downtime: Annotated[str, Field(description="Planned downtime duration (e.g. '30m', '2h')")], instances_down: Annotated[int, Field(description="Number of instances to be taken down by the change")], planned_start: Annotated[str, Field(description="Planned change start time (ISO 8601)")]) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             p = fetch_one(cur, "SELECT * FROM env.product WHERE product_code=%s", (product_code,))
@@ -638,8 +652,8 @@ def check_change_constraints(product_code: str, planned_downtime: str, instances
 
 # --- write tools ---
 
-@mcp.tool(description="Mark a finding accepted, mitigated, false_positive or open again, with reason and approver (code checks the approval).  Notes: match.sql keeps manual statuses and the status_change note.  [inventory-mcp | write]")
-def set_finding_status(finding_id: int, status: str, reason: str, approved_by: str) -> str:
+@mcp.tool(description="Mark a finding accepted, mitigated, false_positive or open again, with reason and approver (code checks the approval).  Notes: match.sql keeps manual statuses and the status_change note.  [inventory-mcp | write]", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
+def set_finding_status(finding_id: Annotated[int, Field(description="exposure_finding ID to update")], status: Annotated[str, Field(description="New finding status: open, accepted, mitigated, or false_positive")], reason: Annotated[str, Field(description="Reason for the status change (audited)")], approved_by: Annotated[str, Field(description="Username of the approver recording the decision")]) -> str:
     allowed = {"accepted", "mitigated", "false_positive", "open", "accepted_risk"}
     if status not in allowed:
         return err("INVALID_INPUT", f"status must be one of {sorted(allowed)}")
@@ -665,8 +679,8 @@ def set_finding_status(finding_id: int, status: str, reason: str, approved_by: s
 
 # --- utility read tools ---
 
-@mcp.tool(description="LAST RESORT: run one read-only SELECT the other tools cannot answer.  Notes: Read-only DB role + READ ONLY transaction + timeout + row cap + audit log of every call.  [inventory-mcp | read]")
-def run_readonly_sql(sql: str, limit: int = 500) -> str:
+@mcp.tool(description="LAST RESORT: run one read-only SELECT the other tools cannot answer.  Notes: Read-only DB role + READ ONLY transaction + timeout + row cap + audit log of every call.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def run_readonly_sql(sql: Annotated[str, Field(description="A single read-only SELECT/WITH statement (read-only role, timeout and row cap enforced)")], limit: Annotated[int, Field(description="Maximum number of rows to return")] = 500) -> str:
     s = (sql or "").strip().strip(';')
     if not re.match(r"(?is)^(select|with)\b", s):
         return err("INVALID_INPUT", "Only SELECT/WITH queries are allowed")
@@ -695,8 +709,8 @@ def run_readonly_sql(sql: str, limit: int = 500) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Tables/views, columns, types and descriptions, so the LLM can write correct SQL.  [inventory-mcp | read]")
-def describe_schema(schema: Optional[str] = None, table: Optional[str] = None) -> str:
+@mcp.tool(description="Tables/views, columns, types and descriptions, so the LLM can write correct SQL.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def describe_schema(schema: Annotated[Optional[str], Field(description="Restrict to one schema (e.g. app, vuln, env)")] = None, table: Annotated[Optional[str], Field(description="Restrict to one table/view name")] = None) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             def condition(alias: str):
@@ -733,7 +747,7 @@ def describe_schema(schema: Optional[str] = None, table: Optional[str] = None) -
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="When each source was last loaded, and whether daily sources are stale (> 2 days). Drives STALE_DATA warnings.  [inventory-mcp | read]")
+@mcp.tool(description="When each source was last loaded, and whether daily sources are stale (> 2 days). Drives STALE_DATA warnings.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
 def get_data_freshness() -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:

@@ -19,6 +19,9 @@ from typing import Any, Optional, List
 import psycopg
 from psycopg.rows import dict_row
 from mcp.server.fastmcp import FastMCP
+from typing import Annotated
+from pydantic import Field
+from mcp.types import ToolAnnotations
 from mcp.client.streamable_http import streamablehttp_client
 from mcp import ClientSession
 
@@ -43,7 +46,7 @@ if TAVILY_API_KEY:
 else:
     TAVILY_MCP_HEADERS["X-Tavily-Access-Mode"] = os.getenv("TAVILY_ACCESS_MODE", "keyless")
 
-mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
+mcp = FastMCP("cve-intel-websearch", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
 
 
 def get_conn():
@@ -287,8 +290,8 @@ ORDER BY (vr.category = 'product') DESC, vr.technology;
 
 # --- tools ---
 
-@mcp.tool(description="Vendor links for the technologies a CVE touches: per-CVE vendor page, advisory and release-notes pages, the CVE's own links on vendor sites, and the domains the agent may fetch or search.  Notes: Links come from vuln.vendor_reference, derived from the loaded references (psql/vendor_reference.sql).  [evidence-web-mcp | read]")
-def get_vendor_references(cve_id: str) -> str:
+@mcp.tool(description="Vendor links for the technologies a CVE touches: per-CVE vendor page, advisory and release-notes pages, the CVE's own links on vendor sites, and the domains the agent may fetch or search.  Notes: Links come from vuln.vendor_reference, derived from the loaded references (psql/vendor_reference.sql).  [evidence-web-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_vendor_references(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
@@ -298,8 +301,8 @@ def get_vendor_references(cve_id: str) -> str:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Vendor links for a technology by name, or for every technology on one CI.  [evidence-web-mcp | read]")
-def get_technology_references(ci: str, technology: Optional[str] = None) -> str:
+@mcp.tool(description="Vendor links for a technology by name, or for every technology on one CI.  [evidence-web-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_technology_references(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], technology: Annotated[Optional[str], Field(description="Technology name to get vendor links for; omit for all technologies on the CI")] = None) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             rows = fetch_all(cur, SQL_GET_TECHNOLOGY_REFERENCES, {"ci": ci, "technology": technology})
@@ -359,8 +362,8 @@ async def _tavily_search(query: str, domains: Optional[List[str]] = None):
             }
 
 
-@mcp.tool(description="Search the web via Tavily for fresh, relevant vendor/advisory evidence when known links are dead, missing, or incomplete. Results are scoped to the supplied domains and filtered for relevance; pass the resulting URLs to fetch_reference on rag-mcp.  Notes: Tavily provides current public-web coverage without operating a crawler; results are untrusted data, not a source of truth.  [evidence-web-mcp | read]")
-async def web_search(query: str, domains: list) -> str:
+@mcp.tool(description="Search the web via Tavily for fresh, relevant vendor/advisory evidence when known links are dead, missing, or incomplete. Results are scoped to the supplied domains and filtered for relevance; pass the resulting URLs to fetch_reference on rag-mcp.  Notes: Tavily provides current public-web coverage without operating a crawler; results are untrusted data, not a source of truth.  [evidence-web-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+async def web_search(query: Annotated[str, Field(description="Web search query string")], domains: Annotated[list, Field(description="Allow-list of domains to scope the web search to")]) -> str:
     try:
         doms = domains if isinstance(domains, list) else ([domains] if domains else [])
         searched = await _tavily_search(query, doms or None)

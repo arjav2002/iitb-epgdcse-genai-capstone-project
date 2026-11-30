@@ -148,20 +148,39 @@ def failed(output) -> bool:
     return isinstance(found, dict) and found.get("ok") is False
 
 
-async def ask(agent, content: str, history: list[AnyMessage] = ()) -> tuple[dict, list]:
+async def ask(agent, content: str, history: list[AnyMessage] = (), *, fallback=None) -> tuple[dict, list]:
     """The typed answer of one agent run, and the new messages of that run. The agent sees
-    `history` and then `content`; `content` is not in the returned messages."""
+    `history` and then `content`; `content` is not in the returned messages. When the model
+    produces no object that fits the schema and `fallback` is given, `fallback(new_messages)`
+    supplies a partial answer instead of raising, so the run can still reach the gate."""
     sent = [*history, HumanMessage(content)]
     out = await agent.ainvoke({"messages": sent})
-    if out.get("structured_response") is None:
-        raise RuntimeError("no_typed_answer")
-    return out["structured_response"].model_dump(), out["messages"][len(sent) :]
-
+    new = out["messages"][len(sent):]
+    structured = out.get("structured_response")
+    if structured is None:
+        if fallback is None:
+            raise RuntimeError("no_typed_answer")
+        return fallback(new), new
+    return structured.model_dump(), new
 
 async def structured(agent, content: str, history: list[AnyMessage] = ()) -> dict:
     return (await ask(agent, content, history))[0]
 
-
+def _salvage_result(messages: list[AnyMessage]) -> dict:
+    """A minimal valid Result built from the agent's last text, when it could not emit a typed
+    Result. Routes to the gate (contradiction empty, no action) instead of looping on `work`."""
+    text = ""
+    for m in reversed(messages):
+        body = getattr(m, "content", None)
+        if body:
+            text = body if isinstance(body, str) else str(body)
+            break
+    if not text:
+        text = "No typed answer was produced; returning a partial result for human review."
+    if len(text) > 11900:                       # keep under the Result.answer cap
+        text = text[:11900] + "\n\n[truncated: answer exceeded the schema limit]"
+    return {"answer": text, "citations": [], "contradiction": "", "action": None}
+    
 def action_catalogue(tools: list[BaseTool]) -> str:
     """The write tools that a result may propose as its action, with their arguments. Agents
     never call these tools; a person approves each proposal, and then the `act` node calls it."""
@@ -412,7 +431,7 @@ def parts(
             if state.get("critique", {}).get("objections"):
                 content += section("Your earlier answer", state["result"])
                 content += section("Objections to answer", state["critique"]["objections"])
-            result, messages = await ask(worker, content, history(state))
+            result, messages = await ask(worker, content, history(state), fallback=_salvage_result)
             return {
                 "result": result,
                 "evidence": citations.from_messages(messages, keys),

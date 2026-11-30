@@ -7,8 +7,8 @@ from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue
 
-Text = Annotated[str, Field(min_length=1, max_length=4000)]
-
+Text = Annotated[str, Field(min_length=1, max_length=8000)]
+Answer = Annotated[str, Field(min_length=1, max_length=12000)]
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -61,18 +61,25 @@ class Action(Strict):
     tool: str
     arguments: dict[str, JsonValue]
 
+class AssetAction(Strict):
+    """One affected asset and what to do about it. Per-asset detail lives here, not in `answer`."""
+
+    ci: str
+    version: str | None = None
+    action: str | None = None   # e.g. "upgrade php-fpm to 8.2.35"
+    due: str | None = None
 
 class Result(Strict):
     """The final answer to the request, with its citations."""
 
     answer: Annotated[
-        Text,
-        Field(description="The whole answer, with each fact and its value, in sentences."),
+        Answer,
+        Field(description="A concise executive summary; put per-asset detail in `assets`."),
     ]
-    """The citations only support the answer: a fact that is only in a citation is lost."""
+    assets: Annotated[list[AssetAction], Field(max_length=100)] = []
+    """Each affected asset and its remediation; keeps `answer` short on multi-asset runs."""
     citations: Citations
     contradiction: str = ""
-    """Why a tool result shows that the plan is wrong. If it is set, the `plan` node runs again."""
     action: Action | None = None
 
 

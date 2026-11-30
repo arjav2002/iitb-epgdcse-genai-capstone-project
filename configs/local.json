@@ -8,7 +8,7 @@
     "judge": "qwen3:8b",
     "judge_retries": 4,
     "guard": "",
-    "max_tokens": 4000,
+    "max_tokens": 8000,
     "timeout": 600
   },
   "inference": {

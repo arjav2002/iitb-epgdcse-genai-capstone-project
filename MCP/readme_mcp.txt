@@ -1,8 +1,7 @@
-$env:OPENROUTER_API_KEY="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"
-$env:RAG_MQ_MODEL="openai/gpt-5-mini"
-$env:RAG_MQ_N=3
+Export these :
+$env:OPENROUTER_API_KEY="your_key"
 
-
+then start the rag_mcp.py
 
 
 test:

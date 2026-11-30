@@ -14,8 +14,8 @@ or RAG_DSN="postgresql://user@host:port/db". Never put passwords in this file.
 
 Search (no --type needed):
   1. candidates  - each document type gives its best keyword and vector matches (RAG_PER_TYPE, default 10)
-  2. rerank      - a deployed rerank model reads the question with each candidate and scores relevance 0..1
-                   (RAG_RERANK_MODEL, default cohere/rerank-v3.5 on OpenRouter; "" = off, use RRF order)
+  2. rerank      - a cross-encoder reads the question with each candidate and scores relevance 0..1
+                   (RAG_RERANK_MODEL, default cross-encoder/ms-marco-MiniLM-L-6-v2; "" = off, use RRF order)
   3. cut off     - candidates below RAG_MIN_RELEVANCE (default 0.10) are dropped, so 0..k passages come back
   4. order       - relevance x type weight (RAG_TYPE_WEIGHTS, default "sops=1.1,policy=1.05,lifecycle=1.0",
                    a small tie-breaker so own SOPs win when equally relevant)
@@ -42,19 +42,19 @@ import textwrap
 from pathlib import Path
 
 import psycopg
+from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
 
-# Every model call (embeddings, rerank, chat) goes through the engine's one inference module.
-# The models are deployed on OpenRouter (OPENROUTER_API_KEY); no model runs on this machine.
-from capstone import inference
-
-MODEL = os.getenv("RAG_EMBED_MODEL", "sentence-transformers/all-mpnet-base-v2")   # 768 dims, as in the notebook
+#MODEL = os.getenv("RAG_EMBED_MODEL", "sentence-transformers/all-mpnet-base-v2")   # 768 dims, as in the notebook
+MODEL = os.getenv("RAG_EMBED_MODEL", "BAAI/bge-large-en-v1.5")   # 1024-dim retrieval model
 CHUNK_SIZE = int(os.getenv("RAG_CHUNK_SIZE", "1000"))
 CHUNK_OVERLAP = int(os.getenv("RAG_CHUNK_OVERLAP", "200"))
 EXTENSIONS = {".md", ".txt", ".pdf", ".html", ".htm"}
+QUERY_PREFIX = os.getenv("RAG_QUERY_PREFIX", "Represent this sentence for searching relevant passages: ")
 # Search settings (see the top of this file). Unknown document types get weight 1.0.
 PER_TYPE = int(os.getenv("RAG_PER_TYPE", "10"))        # keyword and vector candidates taken from each type
-RERANK_MODEL = os.getenv("RAG_RERANK_MODEL", "cohere/rerank-v3.5")
+RERANK_MODEL = os.getenv("RAG_RERANK_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
+
 MIN_RELEVANCE = float(os.getenv("RAG_MIN_RELEVANCE", "0.10"))
 RESERVE_TYPES = [t.strip() for t in os.getenv("RAG_RESERVE_TYPES", "sops,policy").split(",") if t.strip()]
 RESERVE = int(os.getenv("RAG_RESERVE", "2"))           # keep at least this many slots for RESERVE_TYPES (own docs)
@@ -66,13 +66,23 @@ def connect():
     return psycopg.connect(os.getenv("RAG_DSN", ""))          # "" = use the PG* environment variables
 
 
-def embed_query(text: str) -> list[float]:
-    return inference.embed([text], MODEL)[0]
+_embedder = None
+def embedder():
+    global _embedder
+    if _embedder is None:
+        _embedder = HuggingFaceEmbeddings(model_name=MODEL, encode_kwargs={"normalize_embeddings": True})
+    return _embedder
 
 
+_reranker = None
 def reranker():
-    """The deployed rerank model name, or None when reranking is off. It scores relevance 0..1."""
-    return RERANK_MODEL or None
+    """Cross-encoder, loaded once. Sigmoid turns its raw score into a relevance between 0 and 1."""
+    global _reranker
+    if _reranker is None and RERANK_MODEL:
+        import torch
+        from sentence_transformers import CrossEncoder
+        _reranker = CrossEncoder(RERANK_MODEL, max_length=512, activation_fn=torch.nn.Sigmoid())
+    return _reranker
 
 
 def to_vector(values):
@@ -86,7 +96,7 @@ def check_dimensions(conn):
         WHERE attrelid = 'app.knowledge_chunk'::regclass AND attname = 'embedding'""").fetchone()
     if row is None:
         sys.exit("app.knowledge_chunk has no embedding column: install pgvector and run setup / schema_rag.sql.")
-    model_dims = len(embed_query("dimension check"))
+    model_dims = len(embedder().embed_query("dimension check"))
     if row[0] != model_dims:
         sys.exit(f"Embedding column has {row[0]} dimensions but {MODEL} produces {model_dims}. "
                  f"In psql run:  \\set dims {model_dims}  then  \\i rag/schema_rag.sql")
@@ -157,7 +167,7 @@ def ingest(folder: str, prune: bool = False):
                 print(f"skip   {rel} (no text)")
                 continue
             chunks = split(text, looks_like_markdown(path, text))
-            vectors = inference.embed([c for c, _ in chunks], MODEL)
+            vectors = embedder().embed_documents([c for c, _ in chunks])
             with conn.transaction():
                 for i, ((content, heading), vector) in enumerate(zip(chunks, vectors)):
                     conn.execute(UPSERT, dict(
@@ -217,7 +227,7 @@ def search(query: str, k: int = 5, source_type: str = None, conn=None):
     own = conn is None
     conn = conn or connect()
     try:
-        cur = conn.execute(SEARCH, dict(query=query, embedding=to_vector(embed_query(query)),
+        cur = conn.execute(SEARCH, dict(query=query, embedding=to_vector(embedder().embed_query(QUERY_PREFIX + query)),
                                         source_type=source_type, per_type=PER_TYPE))
         cols = [c.name for c in cur.description]
         rows = [dict(zip(cols, row)) for row in cur.fetchall()]
@@ -228,8 +238,8 @@ def search(query: str, k: int = 5, source_type: str = None, conn=None):
         return []
     model = reranker()
     if model is not None:
-        relevance = inference.rerank(query, [(r["heading"] + "\n" + r["content"]) if r["heading"] else r["content"]
-                                             for r in rows], model)
+        relevance = model.predict([(query, (r["heading"] + "\n" + r["content"]) if r["heading"] else r["content"])
+                                   for r in rows], batch_size=32)
         for r, rel in zip(rows, relevance):
             r["relevance"] = round(float(rel), 3)
         rows = [r for r in rows if r["relevance"] >= MIN_RELEVANCE]
@@ -293,8 +303,11 @@ def ask(question: str, k: int = 5, use_llm: bool = False):
     prompt = build_prompt(question, passages)
     if not use_llm:          # the agents (or any LLM) take the prompt from here
         return prompt
-    model = inference.chat_model(os.getenv("RAG_LLM_MODEL", "nvidia/nemotron-3.5-lightning:free"), max_tokens=256)
-    return model.invoke(prompt).content
+    from langchain_huggingface import ChatHuggingFace, HuggingFacePipeline   # local model, as in the notebook
+    from transformers import pipeline
+    pipe = pipeline("text-generation", model=os.getenv("RAG_LLM_MODEL", "microsoft/Phi-3-mini-4k-instruct"),
+                    max_new_tokens=256, device=int(os.getenv("RAG_LLM_DEVICE", "-1")))
+    return ChatHuggingFace(llm=HuggingFacePipeline(pipeline=pipe)).invoke(prompt).content
 
 # ----------------------------------------------------------------------------- evaluation: Recall@k
 def evaluate(path: str, k: int = 5):

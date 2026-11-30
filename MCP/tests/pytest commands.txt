@@ -1,9 +1,9 @@
-pytest --collect-only -q          # list all 46 test ids, no calls
+pytest --collect-only -q          # list all 47 test ids, no calls
 pytest -q                         # 42 read tools
 pytest -q -k eol_status           # one tool
 pytest -q -k inventory-mcp        # one service
-pytest -q -m live                 # all 46, including writes
-pytest -q -m write                # only the 4 mutating tools
+pytest -q -m live                 # all 47, including writes
+pytest -q -m write                # only the 5 mutating tools
 pytest -q -s --full               # untruncated payloads
 pytest -q --timeout 30            # per-call timeout (default 120s)
 

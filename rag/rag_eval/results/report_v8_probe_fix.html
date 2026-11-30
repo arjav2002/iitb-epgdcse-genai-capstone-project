@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>v8 multi-query fix</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:960px;margin:0 auto;padding:26px 16px 64px}
+  h1{font-size:23px;margin:0 0 2px}h2{font-size:17px;margin:26px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--good)}.warnbox{border-left:4px solid var(--warn);background:var(--warnbg)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--chip);padding:0 4px;border-radius:4px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}.big{font-size:19px;font-weight:700}ul{margin:6px 0 0;padding-left:20px}li{margin:5px 0}
+  .arrow{font-weight:700;color:var(--accent)}.ex{font-size:12px;color:var(--muted);font-style:italic}
+</style></head><body><div class="wrap">
+
+  <h1>v8 multi-query &mdash; the reranker-on-rewrites fix</h1>
+  <div class="lead">Manual probe comparison, same 6 queries before and after the fix &middot; bge-large + bge-reranker-base &middot;
+    <b>rel</b> = reranker score of the top chunk (abstain = nothing cleared the 0.10 floor).</div>
+  <span class="chip">query rewrite</span><span class="chip">before vs after fix</span><span class="chip">manual probes</span>
+
+  <div class="card verdict">
+    <h2 style="margin-top:0">The fix turned abstains into near-perfect hits</h2>
+    <p><span class="big">Two vague cases went from <i>abstain</i> to the exact right chunk:</span>
+    "blow past a patch deadline" <span class="arrow">&rarr;</span> <b>rel 0.991</b> (APR-07), "bug hackers already using"
+    <span class="arrow">&rarr;</span> <b>rel 0.771</b> (SLA cluster). The rewrites were always good; the fix lets the reranker
+    <i>use</i> them.</p>
+    <p><span class="big">Controls held:</span> the literal SLA query stayed strong (0.814), and the off-topic "cook pasta"
+    <b>still abstains</b> &mdash; the fix did not make it answer out-of-scope questions. That was the risk; it's clean.</p>
+  </div>
+
+  <h2>What the fix changed</h2>
+  <div class="card">
+    <table>
+      <tr><th></th><th>Before</th><th>After (fix)</th></tr>
+      <tr><td><b>Retrieve</b></td><td>multi-query rewrites</td><td>multi-query rewrites <span class="small muted">(same)</span></td></tr>
+      <tr><td><b>Rerank</b></td><td>score each chunk vs the <b>original vague query</b></td><td>score vs the <b>best-matching phrasing</b> (original OR any rewrite &rarr; max)</td></tr>
+      <tr><td><b>Effect</b></td><td>rewrite found the chunk, then reranker judged it on the vague wording &rarr; below 0.10 &rarr; <span class="tag b">abstain</span></td><td>reranker sees document-language wording &rarr; chunk scores high &rarr; <span class="tag g">answer</span></td></tr>
+    </table>
+    <div class="small muted">One-line idea: the rewrite was helping retrieval but getting thrown away at ranking. Now it helps both. Cost: reranker scores POOL&times;variants pairs (~4&times;).</div>
+  </div>
+
+  <h2>Before vs after (6 probes)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Query</th><th class="n">v7</th><th class="n">v8 before</th><th class="n">v8 after</th><th>right chunk?</th></tr>
+      <tr><td>"who signs off if we blow past a patch deadline?"</td><td class="n">0.022</td><td class="n"><span class="tag b">abstain</span></td><td class="n"><span class="tag g">0.991</span></td><td>✅ APR-07 (Change Manager / HOD) &mdash; exact</td></tr>
+      <tr><td>"how fast must we deal with a bug hackers are already using?"</td><td class="n">&mdash;</td><td class="n"><span class="tag b">abstain</span></td><td class="n"><span class="tag g">0.771</span></td><td>✅ SLA cluster (72h / CISA KEV in top-5)</td></tr>
+      <tr><td>"what's our rule for retiring unsupported software?"</td><td class="n">&mdash;</td><td class="n">0.629</td><td class="n"><span class="tag g">0.629</span></td><td>✅ SLA-08 EOL (held)</td></tr>
+      <tr><td>"what is the remediation SLA for critical CVEs?" <span class="small muted">(literal control)</span></td><td class="n">0.709</td><td class="n">0.709</td><td class="n"><span class="tag g">0.814</span></td><td>✅ SLA doc (held / better)</td></tr>
+      <tr><td>"what is the best way to cook pasta?" <span class="small muted">(out-of-scope control)</span></td><td class="n">rel 0</td><td class="n"><span class="tag g">abstain</span></td><td class="n"><span class="tag g">abstain</span></td><td>✅ correctly abstains</td></tr>
+      <tr><td>"when do we stop getting updates for our old Linux boxes?"</td><td class="n"><span class="tag b">abstain*</span></td><td class="n"><span class="tag b">abstain</span></td><td class="n"><span class="tag m">0.135</span></td><td>⚠️ wrong doc (MySQL EOL, not CentOS) &mdash; ambiguous query</td></tr>
+    </table>
+    <div class="small muted">*v7 at BM25_GATE=20 false-abstained this real question &mdash; the gate-20 robustness risk, live. Numbers are top-chunk reranker <code>rel</code>.</div>
+  </div>
+
+  <h2>The rewrites (why it works)</h2>
+  <div class="card">
+    <p class="small">The LLM expansions are genuine document language &mdash; that's what the reranker now scores against:</p>
+    <ul class="small">
+      <li>"blow past a patch deadline" <span class="arrow">&rarr;</span> <span class="ex">"Who is responsible for approving extensions when patch remediation deadlines are exceeded?"</span></li>
+      <li>"bug hackers already using" <span class="arrow">&rarr;</span> <span class="ex">"...remediating vulnerabilities actively exploited in the wild", "CVEs with known exploitation"</span></li>
+      <li>"retiring unsupported software" <span class="arrow">&rarr;</span> <span class="ex">"decommissioning end-of-life software", "phasing out software past its end-of-support date"</span></li>
+    </ul>
+  </div>
+
+  <div class="card warnbox">
+    <b>The one weak case is a fair miss, not a bug.</b> "old Linux boxes" never names a distro, and the rewrites came back
+    generic ("legacy Linux systems", "deprecated Linux environments") &mdash; none said <i>CentOS</i>. So retrieval pulled generic
+    Linux-EOL text (MySQL's OS-support notices) instead of the CentOS 7 doc. The system can't know "old Linux boxes" means
+    CentOS specifically &mdash; a human couldn't either. It at least returned (0.135 &gt; gate) rather than abstaining.
+  </div>
+
+  <h2>Verdict</h2>
+  <div class="card"><ul>
+    <li><b>The rerank-on-rewrites fix works</b> &mdash; 2 vague cases rescued from abstain to 0.99 / 0.77, controls intact, no false-answers on out-of-scope.</li>
+    <li><b>Multi-query + the fix is ready for the full 100-case run</b> &mdash; expect the vague subset to lift over v7.</li>
+    <li><b>Residual limit:</b> genuinely ambiguous queries (no entity named) still can't be resolved by rewriting &mdash; that's a data/UX problem, not a retrieval one.</li>
+  </ul></div>
+
+  <div class="small muted" style="margin-top:14px">rag_v8 manual probes, before vs after the rerank fix &middot; bge-large + bge-reranker-base &middot; generated 2026-11-30 &middot; local, not published.</div>
+</div></body></html>

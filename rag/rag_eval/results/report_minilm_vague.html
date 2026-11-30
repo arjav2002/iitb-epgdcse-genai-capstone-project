@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniLM + vague (100 cases)</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:900px;margin:0 auto;padding:26px 16px 64px}
+  h1{font-size:23px;margin:0 0 2px}h2{font-size:17px;margin:26px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--bad)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}.big{font-size:19px;font-weight:700}ul{margin:6px 0 0;padding-left:20px}li{margin:5px 0}
+  .chip{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12px;margin:2px 4px 2px 0}
+</style></head><body><div class="wrap">
+
+  <h1>RAG eval &mdash; MiniLM reranker, with vague cases</h1>
+  <div class="lead">100 cases (60 easy answer + <b>20 vague/paraphrased</b> + 20 hallucination) &middot; k=5 &middot; retrieval only &middot;
+    <b>reranker = cross-encoder/ms-marco-MiniLM-L-6-v2</b> &middot; embedder bge-large-en-v1.5.</div>
+  <span class="chip">OLD reranker</span><span class="chip">+20 vague cases</span><span class="chip">this exposes the reranker's weakness</span>
+
+  <div class="card verdict">
+    <h2 style="margin-top:0">Verdict &mdash; the reranker collapses on paraphrased questions</h2>
+    <p><span class="big">Adding 20 vague cases dropped the reranked stages far more than vector-only.</span>
+    v1 fell 1.00&rarr;0.912; the reranked stages fell 0.983&rarr;<b>0.80</b> &mdash; roughly 2&times; the drop.</p>
+    <p><span class="big">Backing out the vague-only numbers:</span> on the 20 paraphrased questions, <b>vector-only lands ~65%</b>
+    while the <b>MiniLM reranker lands only ~25%</b>. The small 2019 cross-encoder can't rank governance paraphrases &mdash;
+    it pushes the right chunk out of the top-5.</p>
+    <p><span class="big">This is why a stronger reranker is the next move.</span> Lowering the relevance cut-off did <i>not</i>
+    recover it (it's mis-ranking, not just cutting off), so <code>bge-reranker-v2-m3</code> is the fix to test.</p>
+  </div>
+
+  <h2>Scores (k=5, 100 cases)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th class="n">hit@k</th><th class="n">ctx_recall</th><th class="n">MAP</th><th class="n">MRR</th><th class="n">nDCG</th><th class="n">chunk_hit</th><th class="n">abstain</th></tr>
+      <tr><td><b>v1</b> vector only</td><td class="n"><span class="tag g">0.912</span></td><td class="n">0.912</td><td class="n">0.879</td><td class="n">0.879</td><td class="n">0.888</td><td class="n">0.70</td><td class="n"><span class="tag b">0.00</span></td></tr>
+      <tr><td><b>v2</b> +hybrid RRF</td><td class="n"><span class="tag g">0.863</span></td><td class="n">0.863</td><td class="n">0.782</td><td class="n">0.782</td><td class="n">0.803</td><td class="n">0.613</td><td class="n"><span class="tag b">0.00</span></td></tr>
+      <tr><td><b>v3</b> +per-type &amp; weights</td><td class="n"><span class="tag m">0.713</span></td><td class="n">0.713</td><td class="n"><span class="tag b">0.422</span></td><td class="n">0.422</td><td class="n">0.495</td><td class="n">0.45</td><td class="n"><span class="tag b">0.00</span></td></tr>
+      <tr><td><b>v4</b> +cross-encoder</td><td class="n"><span class="tag m">0.80</span></td><td class="n">0.80</td><td class="n">0.769</td><td class="n">0.769</td><td class="n">0.777</td><td class="n">0.65</td><td class="n"><span class="tag m">0.60</span></td></tr>
+      <tr><td><b>v5</b> +heading (prod)</td><td class="n"><span class="tag m">0.80</span></td><td class="n">0.80</td><td class="n">0.769</td><td class="n">0.769</td><td class="n">0.777</td><td class="n">0.662</td><td class="n"><span class="tag m">0.60</span></td></tr>
+      <tr><td><b>v6</b> +BM25 keyword</td><td class="n"><span class="tag m">0.80</span></td><td class="n">0.80</td><td class="n">0.762</td><td class="n">0.762</td><td class="n">0.772</td><td class="n">0.675</td><td class="n"><span class="tag m">0.55</span></td></tr>
+    </table>
+    <div class="small muted">Answer metrics over 80 cases (60 easy + 20 vague); abstain over 20 hallucination cases.</div>
+  </div>
+
+  <h2>Easy vs vague (inferred split of the 80 answer cases)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Stage</th><th class="n">easy (60) hit</th><th class="n">vague (20) hit</th></tr>
+      <tr><td>v1 vector</td><td class="n"><span class="tag g">~100%</span></td><td class="n"><span class="tag m">~65%</span></td></tr>
+      <tr><td>v4/v5 reranked (MiniLM)</td><td class="n"><span class="tag g">~98%</span></td><td class="n"><span class="tag b">~25%</span></td></tr>
+    </table>
+    <div class="small muted">Inferred by subtracting the easy-set performance from the 80-case aggregate; a per-family harness breakdown would confirm exactly.</div>
+  </div>
+
+  <h2>Readings</h2>
+  <div class="card"><ul>
+    <li><b>The vague cases did their job</b> &mdash; v1 dropped 100%&rarr;91%, confirming paraphrase is harder.</li>
+    <li><b>The MiniLM reranker is the bottleneck</b>, not the embedder: on paraphrase it ranks ~25% vs bge-vector's ~65%.</li>
+    <li><b>The relevance cut-off is not the cause</b> &mdash; a lower cut-off did not recover the reranked hit, so the model is mis-ranking, not over-filtering.</li>
+    <li><b>v1 still abstains 0%</b> &mdash; its higher hit is misleading; it would answer every out-of-scope question.</li>
+    <li><b>Next:</b> swap to <code>bge-reranker-v2-m3</code> and re-run &mdash; expect the ~25% vague hit to climb sharply and abstain to improve.</li>
+  </ul></div>
+
+  <div class="small muted" style="margin-top:14px">reranker ms-marco-MiniLM-L-6-v2 (old) &middot; before-state for the bge-reranker upgrade &middot; generated 2026-11-29 &middot; local, not published.</div>
+</div></body></html>

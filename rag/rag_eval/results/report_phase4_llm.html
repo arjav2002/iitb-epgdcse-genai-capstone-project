@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 4 — LLM judge</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:940px;margin:0 auto;padding:26px 16px 64px}
+  h1{font-size:23px;margin:0 0 2px}h2{font-size:17px;margin:26px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--accent)}.warnbox{border-left:4px solid var(--warn);background:var(--warnbg)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:var(--chip);padding:0 4px;border-radius:4px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}.big{font-size:19px;font-weight:700}ul{margin:6px 0 0;padding-left:20px}li{margin:5px 0}.best{outline:2px solid var(--good);outline-offset:-2px}
+  .chip{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12px;margin:2px 4px 2px 0}
+</style></head><body><div class="wrap">
+
+  <h1>Phase 4 &mdash; LLM-as-judge is live</h1>
+  <div class="lead">First judged run across all 6 versions &middot; k=5 &middot; <b>LLM=ON (OpenRouter)</b> &middot; embedder bge-large-en-v1.5 &middot;
+    reranker bge-reranker-base &middot; chunk 1000/200.</div>
+  <span class="chip">Phase 4</span><span class="chip">faithfulness / relevancy / correctness</span><span class="chip">first 10 cases</span>
+
+  <div class="card warnbox">
+    <b>Read this first &mdash; what this run is and isn't.</b>
+    <ul>
+      <li><b>Only 10 cases, and they're the EASY ones</b> (first 10 rows of cases.jsonl). Retrieval is near-ceiling here by design &mdash; this is not the hard/vague set.</li>
+      <li><b>Zero hallucination cases in this slice</b>, so every <code>abstain = 0.0</code> is simply "no out-of-scope questions were tested" &mdash; <u>not</u> a real abstention score. Ignore that column here.</li>
+      <li><b>N=10 is noisy</b> &mdash; one case swings a score by 0.1. Treat the LLM numbers as a <i>sanity signal that Phase 4 works</i>, not the final verdict. The full 100-case judged run is the real test.</li>
+    </ul>
+  </div>
+
+  <div class="card verdict">
+    <h2 style="margin-top:0">The headline</h2>
+    <p><span class="big">The LLM judge is working and discriminating.</span> Correctness spreads from <b>0.70 to 0.96</b> &mdash;
+    it is clearly separating good answers from weaker ones, not rubber-stamping. Faithfulness sits high (0.9&ndash;1.0) across the board,
+    meaning <b>low hallucination</b>: the answers stay inside the retrieved documents.</p>
+    <p><span class="big">v4 leads on answer quality (correct 0.957),</span> with v6 close (0.927) and the v1 vector baseline solid (0.882).
+    On this easy slice the heading-aware prod stage (v5, 0.752) and hybrid (v2, 0.702) land lower &mdash; worth watching, but 10 cases is too few to conclude.</p>
+  </div>
+
+  <h2>LLM-as-judge (the new signal)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th class="n">faithfulness</th><th class="n">answer_relevancy</th><th class="n">answer_correctness</th></tr>
+      <tr><td><b>v1</b> vector only</td><td class="n"><span class="tag g">1.00</span></td><td class="n"><span class="tag g">1.00</span></td><td class="n">0.882</td></tr>
+      <tr><td><b>v2</b> +hybrid RRF</td><td class="n">0.90</td><td class="n"><span class="tag m">0.80</span></td><td class="n"><span class="tag b">0.702</span></td></tr>
+      <tr><td><b>v3</b> +per-type &amp; weights</td><td class="n">0.90</td><td class="n">0.90</td><td class="n">0.789</td></tr>
+      <tr class="best"><td><b>v4</b> +cross-encoder</td><td class="n"><span class="tag g">1.00</span></td><td class="n"><span class="tag g">1.00</span></td><td class="n"><span class="tag g">0.957</span></td></tr>
+      <tr><td><b>v5</b> +heading (prod)</td><td class="n">0.90</td><td class="n">0.90</td><td class="n"><span class="tag m">0.752</span></td></tr>
+      <tr><td><b>v6</b> +BM25 keyword</td><td class="n"><span class="tag g">1.00</span></td><td class="n"><span class="tag g">1.00</span></td><td class="n"><span class="tag g">0.927</span></td></tr>
+    </table>
+    <div class="small muted"><b>faithfulness</b> = answer stays grounded in retrieved context (anti-hallucination) &middot;
+      <b>answer_relevancy</b> = answer addresses the question &middot; <b>answer_correctness</b> = answer matches the gold answer (hardest).
+      10 easy answer cases.</div>
+  </div>
+
+  <h2>Retrieval metrics (same run)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th class="n">hit@k</th><th class="n">ctx_recall</th><th class="n">MAP</th><th class="n">MRR</th><th class="n">nDCG</th><th class="n">chunk_hit</th><th class="n">abstain*</th></tr>
+      <tr><td><b>v1</b> vector only</td><td class="n"><span class="tag g">1.00</span></td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n">0.90</td><td class="n muted">0.0</td></tr>
+      <tr><td><b>v2</b> +hybrid RRF</td><td class="n"><span class="tag m">0.90</span></td><td class="n">0.90</td><td class="n">0.767</td><td class="n">0.767</td><td class="n">0.80</td><td class="n">0.80</td><td class="n muted">0.0</td></tr>
+      <tr><td><b>v3</b> +per-type &amp; weights</td><td class="n"><span class="tag g">1.00</span></td><td class="n">1.00</td><td class="n">0.95</td><td class="n">0.95</td><td class="n">0.963</td><td class="n">0.80</td><td class="n muted">0.0</td></tr>
+      <tr><td><b>v4</b> +cross-encoder</td><td class="n"><span class="tag g">1.00</span></td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n muted">0.0</td></tr>
+      <tr class="best"><td><b>v5</b> +heading (prod)</td><td class="n"><span class="tag g">1.00</span></td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n muted">0.0</td></tr>
+      <tr><td><b>v6</b> +BM25 keyword</td><td class="n"><span class="tag g">1.00</span></td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n">1.00</td><td class="n muted">0.0</td></tr>
+    </table>
+    <div class="small muted">*abstain is 0.0 for all because this slice has <b>no hallucination cases</b> &mdash; not a real abstention result. Easy-slice retrieval is near-ceiling as expected (only v2's hybrid arm dips).</div>
+  </div>
+
+  <h2>Readings</h2>
+  <div class="card"><ul>
+    <li><b>Phase 4 is validated.</b> The judge produces a real spread (correctness 0.70&ndash;0.96), faithfulness is high &mdash; the LLM-as-judge plumbing works end to end.</li>
+    <li><b>Low hallucination everywhere</b> (faithfulness 0.9&ndash;1.0): answers are staying inside the retrieved docs, which is the governance-critical property.</li>
+    <li><b>v4 / v6 look strongest on answer quality</b> here; v1 vector baseline is already good (0.882). The reranked prod stage v5 and hybrid v2 score lower on this slice &mdash; flag, don't conclude (N=10).</li>
+    <li><b>The easy slice can't rank the versions.</b> Retrieval is saturated and there are no vague or out-of-scope cases &mdash; exactly where the versions diverge. We need the full set.</li>
+  </ul></div>
+
+  <h2>Next</h2>
+  <div class="card"><ul>
+    <li><b>Run the full 100-case judged eval</b> &mdash; all answer + vague + the 20 hallucination cases &mdash; so faithfulness/correctness are measured on the hard set AND abstain becomes real:
+      <br><code>python3 harness.py --k 5</code> &nbsp;(watch OpenRouter spend; ~6 versions &times; 100 cases &times; ~4 calls).</li>
+    <li>Optionally narrow to the decisive stages first (<code>--versions rag_v1,rag_v4,rag_v5,rag_v6</code>) to save tokens.</li>
+    <li>Then this report gets rebuilt on the full set &mdash; that is the production-grade verdict.</li>
+  </ul></div>
+
+  <div class="small muted" style="margin-top:14px">LLM-as-judge via OpenRouter (method per active llm_adapter) &middot; 10 easy cases, k=5 &middot; generated 2026-11-30 &middot; local, not published.</div>
+</div></body></html>

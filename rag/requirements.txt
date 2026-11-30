@@ -1,7 +1,10 @@
-# Embeddings, rerank, and "ask --llm" use deployed models on OpenRouter (OPENROUTER_API_KEY),
-# through the engine's one inference module. No model runs locally.
-# The engine comes from this checkout: run `uv sync --extra ingest` in the repo root.
 langchain-text-splitters
+langchain-huggingface
+sentence-transformers>=4
 psycopg[binary]
 pypdf
 beautifulsoup4
+# Only for "rag.py ask --llm" (local answer generation, as in the RAG Basics notebook):
+# transformers
+# accelerate
+rank_bm25   # v6 only: in-Python BM25 keyword arm (Windows-friendly alt to pg_search)

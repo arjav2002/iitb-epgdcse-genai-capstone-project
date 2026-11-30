@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG Eval Report</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;
+    --good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+    --bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;
+    --good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;
+    --good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:960px;margin:0 auto;padding:26px 16px 72px}
+  h1{font-size:24px;margin:0 0 2px} h2{font-size:18px;margin:30px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--accent)}
+  code{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:var(--chip);font-weight:600} td.n,th.n{text-align:center;white-space:nowrap}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)} .b{color:var(--bad);background:var(--badbg)} .m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)} .small{font-size:12px} .big{font-size:20px;font-weight:700}
+  ul{margin:6px 0 0;padding-left:20px} li{margin:5px 0}
+  .best{outline:2px solid var(--good);outline-offset:-2px}
+  dt{font-weight:700;margin-top:8px} dd{margin:2px 0 0 0;color:var(--muted);font-size:13px}
+  dd code{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>RAG evaluation &mdash; 80-case benchmark</h1>
+  <div class="lead">60 answer cases + 20 hallucination (out-of-scope) cases &middot; k=5 &middot; bge-large + cross-encoder &middot;
+     <b>retrieval metrics only</b> (LLM faithfulness pending) &middot; gold anchored on doc + chunk ids.</div>
+
+  <!-- VERDICT -->
+  <div class="card verdict">
+    <h2 style="margin-top:0">Headline &mdash; the reranker's real job here is <u>refusing to answer</u>, not finding</h2>
+    <p><span class="big">On answer questions, retrieval is already excellent.</span> With bge, even <b>vector-only (v1)
+    finds the gold document in the top-5 for 100%</b> of cases, and ranks it near #1 (MRR 0.97). The reranked stages
+    (v4/v5/v6) sit at 98.3% &mdash; essentially tied, even a hair lower. So the cross-encoder is <b>not</b> buying extra
+    recall on well-posed questions.</p>
+    <p><span class="big">On out-of-scope questions, only the reranker can decline.</span> For the 20 hallucination cases,
+    <b>v1/v2/v3 abstain 0% of the time</b> &mdash; with no relevance score they always surface <i>something</i>, i.e. they
+    would answer questions they shouldn't. <b>v4/v5 abstain 60%</b>, v6 55%. That gap is the whole reason the reranker is
+    in production: <b>hallucination resistance</b>, which matters most for a governance engine.</p>
+    <p><span class="big">Production (v5): 98.3% answer hit@5, MAP/MRR 0.95, 60% correct abstain.</span> Solid retrieval;
+    the abstain rate is the lever to improve (see recommendations).</p>
+  </div>
+
+  <!-- SCORES -->
+  <h2>Scores (k=5)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th class="n">hit@k</th><th class="n">ctx_recall</th><th class="n">MAP</th><th class="n">MRR</th><th class="n">nDCG@k</th><th class="n">chunk_hit@k</th><th class="n">abstain</th></tr>
+      <tr><td><b>v1</b> vector only</td><td class="n"><span class="tag g">1.00</span></td><td class="n">1.00</td><td class="n">0.972</td><td class="n">0.972</td><td class="n">0.979</td><td class="n">0.867</td><td class="n"><span class="tag b">0.00</span></td></tr>
+      <tr><td><b>v2</b> +hybrid RRF</td><td class="n"><span class="tag g">0.95</span></td><td class="n">0.95</td><td class="n">0.894</td><td class="n">0.894</td><td class="n">0.909</td><td class="n">0.783</td><td class="n"><span class="tag b">0.00</span></td></tr>
+      <tr><td><b>v3</b> +per-type &amp; weights</td><td class="n"><span class="tag m">0.75</span></td><td class="n">0.75</td><td class="n"><span class="tag b">0.441</span></td><td class="n">0.441</td><td class="n">0.518</td><td class="n">0.55</td><td class="n"><span class="tag b">0.00</span></td></tr>
+      <tr><td><b>v4</b> +cross-encoder</td><td class="n"><span class="tag g">0.983</span></td><td class="n">0.983</td><td class="n">0.95</td><td class="n">0.95</td><td class="n">0.959</td><td class="n">0.85</td><td class="n"><span class="tag m">0.60</span></td></tr>
+      <tr class="best"><td><b>v5</b> +heading (prod)</td><td class="n"><span class="tag g">0.983</span></td><td class="n">0.983</td><td class="n">0.95</td><td class="n">0.95</td><td class="n">0.959</td><td class="n">0.867</td><td class="n"><span class="tag m">0.60</span></td></tr>
+      <tr><td><b>v6</b> +BM25 keyword</td><td class="n"><span class="tag g">0.983</span></td><td class="n">0.983</td><td class="n">0.942</td><td class="n">0.942</td><td class="n">0.953</td><td class="n">0.883</td><td class="n"><span class="tag m">0.55</span></td></tr>
+    </table>
+    <div class="small muted">Highlighted row = production (v5). Answer metrics over 60 cases; abstain over 20 hallucination cases.</div>
+  </div>
+
+  <!-- GLOSSARY -->
+  <h2>What each column means</h2>
+  <div class="card">
+    <dl>
+      <dt>hit@k</dt><dd>Did the <b>correct document</b> appear anywhere in the top-k results? (1 = yes). The basic "did we find it" rate, over the 60 answer cases.</dd>
+      <dt>ctx_recall <span class="small muted">(context recall / coverage)</span></dt><dd>Of <b>all</b> the gold documents a question needs, what fraction were retrieved in top-k. For single-answer questions it equals hit@k; for multi-doc questions it measures how much of the needed evidence we got.</dd>
+      <dt>MAP <span class="small muted">(mean average precision)</span></dt><dd>Rewards putting the gold document <b>high</b> in the list and not padding with junk. 1.0 = gold ranked first with clean precision; lower = gold buried under irrelevant results.</dd>
+      <dt>MRR <span class="small muted">(mean reciprocal rank)</span></dt><dd>1 / (rank of the first correct document), averaged. 1.0 = always at rank&nbsp;1; 0.5 = typically rank&nbsp;2. The "how near the top" score.</dd>
+      <dt>nDCG@k <span class="small muted">(normalized discounted cumulative gain)</span></dt><dd>Rank-weighted gain &mdash; like MRR/MAP but discounts each lower position smoothly. The standard IR ranking-quality number (1.0 = ideal order).</dd>
+      <dt>chunk_hit@k</dt><dd>Stricter than hit@k: did the <b>exact gold chunk</b> (not just the right file) appear in top-k? Only meaningful at the benchmark's chunk size (1000/200).</dd>
+      <dt>abstain</dt><dd>For the 20 <b>out-of-scope</b> questions (things the RAG <i>shouldn't</i> answer): the fraction where nothing scored above the "don't-answer" threshold &mdash; i.e. the system <b>correctly declined</b>. Higher = better hallucination resistance. 0 = it always returns something (would hallucinate).</dd>
+    </dl>
+  </div>
+
+  <!-- READINGS -->
+  <h2>What the numbers say</h2>
+  <div class="card">
+    <ul>
+      <li><b>bge makes answer-retrieval a solved problem here.</b> v1&rarr;v5 all hit 95&ndash;100% and MRR ~0.95 &mdash; the right doc is almost always at or near the top. Recall is not where the versions differ.</li>
+      <li><b>The reranker's value is abstention, not recall.</b> Non-reranked stages (v1/v2/v3) abstain <b>0%</b> on out-of-scope questions &mdash; they'd answer everything. v4/v5 abstain <b>60%</b>. For a governance engine, "know when to say nothing" is the point.</li>
+      <li><b>v3 is still the weak retrieval stage</b> (MAP 0.44) &mdash; position+weight with no reranker ranks the gold doc low. Consistent with every prior run.</li>
+      <li><b>v1's 100% hit@5 is slightly higher than the reranked 98.3%</b> &mdash; on one well-posed question the reranker reorders the gold doc just out of a tie. Negligible, and the reranker more than earns it back on abstention.</li>
+      <li><b>v6 (BM25)</b> matches v5 on answers and has the best <code>chunk_hit</code> (0.883), but slightly lower abstain (0.55). BM25 remains a marginal, roughly-even alternative.</li>
+      <li><b>Abstain at 60% is the thing to improve</b> &mdash; 8 of 20 out-of-scope questions still surface a chunk above threshold.</li>
+    </ul>
+  </div>
+
+  <!-- RECS -->
+  <h2>Recommendations</h2>
+  <div class="card">
+    <ul>
+      <li><b>Raise the relevance cut-off.</b> Real answers score rel&nbsp;~0.99, so lifting <code>RAG_MIN_RELEVANCE</code> from 0.10 toward <b>~0.4&ndash;0.5</b> should drop more out-of-scope matches (higher abstain) <i>without</i> losing real answers. Re-run and watch abstain climb while hit@k holds.</li>
+      <li><b>Ship v5 at k=5</b> &mdash; 98.3% hit, strong ranking, best governance behavior.</li>
+      <li><b>The real quality gate is still ahead:</b> plug a <b>local LLM</b> into <code>llm_adapter.py</code> to light up <b>Faithfulness / Answer Relevancy / Answer Correctness</b> &mdash; that's what proves the answer is grounded and doesn't hallucinate, which retrieval metrics only approximate.</li>
+      <li><b>Keep growing / balancing the set</b> &mdash; 60 answer + 20 hallucination is a good start; more hallucination cases will make the abstain number more reliable.</li>
+    </ul>
+  </div>
+
+  <div class="small muted" style="margin-top:16px">Source: rag_eval/harness.py over cases.jsonl (80 cases) &middot; harness_results.csv &middot; LLM metrics pending &middot; generated 2026-11-29 &middot; local, not published.</div>
+
+</div>
+</body>
+</html>

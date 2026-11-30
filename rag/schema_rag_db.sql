@@ -24,7 +24,7 @@
 \set ON_ERROR_STOP on
 \if :{?dims}
 \else
-  \set dims 768
+  \set dims 1024
 \endif
 
 CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector 0.5+ (HNSW index)
@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS app.knowledge_chunk (
   chunk_index      integer      NOT NULL DEFAULT 0,
   content          text         NOT NULL,
   tsv              tsvector     GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
-  embedding        vector(768),
+  embedding        vector(1024),
   embedding_model  text,
   metadata         jsonb,
   updated_at       timestamptz  NOT NULL DEFAULT now(),

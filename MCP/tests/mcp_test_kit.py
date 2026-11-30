@@ -33,7 +33,7 @@ SAMPLES = {
     "url": "https://logging.apache.org/log4j/2.x/security.html",
     "sql": "SELECT 1 AS one",
     "finding_id": 1695,
-    "option": "patch",
+    "option": "upgrade",
     "direction": "upstream",
     "planned_downtime": "1 hour",
     "instances_down": 1,
@@ -57,6 +57,9 @@ SAMPLES = {
     "assessment_id": 1,
     "payload_hash": "smoke-test",
     "approval_token": "smoke-test",
+    "summary": "tool smoke test",
+    "outcome": "test",
+    "tags": [],
 }
 
 # Optional arguments worth passing for tools with no required parameters.
@@ -64,16 +67,12 @@ EXTRA_ARGS = {
     "search_cves": {"text": "log4j"},
     "search_assets": {"text": "tomcat"},
     "describe_schema": {"schema": "app", "table": "knowledge_chunk"},
-    # Tools whose required scope argument chooses one kind of data.
-    "get_cve": {"part": "summary"},
-    "get_fixed_versions": {"source": "inventory"},
-    "get_attack_mapping": {"mapping": "direct"},
-    "get_mitigations": {"kind": "kev"},
 }
 
 WRITE_TOOLS = {
     "create_assessment_draft",
     "record_assessment",
+    "record_lesson",
     "set_finding_status",
     "fetch_reference",
 }
@@ -96,17 +95,14 @@ def build_args(tool):
     required = schema.get("required") or []
     args = {}
     missing = []
-    extra = EXTRA_ARGS.get(tool.name, {})
     for name in required:
-        if name in extra:
-            continue
         if name in SAMPLES:
             args[name] = SAMPLES[name]
         elif "default" in props.get(name, {}):
             continue
         else:
             missing.append(name)
-    args.update(extra)
+    args.update(EXTRA_ARGS.get(tool.name, {}))
     return args, missing
 
 

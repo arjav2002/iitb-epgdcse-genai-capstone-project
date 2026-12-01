@@ -98,10 +98,10 @@ These engine keys are optional:
   leave it out, the run stops at `awaiting_review`.
 - `memory`: a case that shows session memory and long-term memory (see MEM-001):
   `{"turns": [earlier requests], "recall": {"question": ..., "answer_key": ..., "expect": ...},
-  "general_contains": [texts], "general_excludes": [texts]}`.
+  "session_contains": [texts], "general_contains": [texts], "general_excludes": [texts]}`.
   The harness takes away all general memory first. It runs `turns` and then `question` on one
-  thread. The agents see no thread history, so `question` can use the earlier turns only
-  through session memory. Then it closes the session and approves each general-memory request.
+  thread, with the normal thread history. Session memory must hold each `session_contains`
+  text. Then it closes the session and approves each general-memory request.
   General memory must hold each `general_contains` text, for example a team rule, and no
   `general_excludes` text, for example a ticket of the session. Then it runs `recall` on a new
   thread (general memory). At the end, it deletes the memory of both

@@ -239,9 +239,9 @@ async def run_memory_case(
     """A case that shows session memory and then long-term memory, with no memory before or
     after it:
     1. All general memory is taken away (it comes back at the end).
-    2. Session memory: the `memory.turns` requests, then `question`, run on one thread. The
-       question needs what the earlier turns said. The memory graph shows no thread history to
-       the agents, so only session memory can carry it. It is graded as a normal case.
+    2. Session memory: the `memory.turns` requests, then `question`, run on one thread, with the
+       normal thread history. Session memory must hold each `session_contains` text. The
+       question is graded as a normal case.
     3. The session closes, and each general-memory request is approved, as a person would.
        General memory must hold each `general_contains` text and no `general_excludes` text.
     4. Long-term memory: `memory.recall` (a question with its own checks) runs on a new thread.
@@ -261,6 +261,12 @@ async def run_memory_case(
         failures, rules = await grade(case, outcome, calls, judge_with, action_tools)
         failures = [f"session: {f}" for f in failures]
         session_facts = await memory.snapshot(store, memory.session_namespace(thread_id))
+        held = json.dumps(list(session_facts.values()), default=str).lower()
+        failures += [
+            f"session: session memory lacks {s!r}"
+            for s in spec.get("session_contains", [])
+            if s.lower() not in held
+        ]
         approved = await close_and_approve(graph, thread_id, callbacks)
         written = await memory.listed(store, "semantic")
         if not written:

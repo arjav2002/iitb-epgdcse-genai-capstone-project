@@ -58,13 +58,14 @@ The old `MEM-001` tested neither memory. Turn 2 could read the ticket from the t
 and the recall asked for a ticket, which general memory never keeps.
 
 
-**The new case.** The memory graph shows no thread history (`history_tokens` 0). Turn 1 gives a
-ticket (CHG-48213) and a team rule for every CVE: "each CVE tracking ticket must carry the
-label vuln-triage-blue". The recall asks a new thread for that label.
+**The new case.** Turn 1 gives a ticket (CHG-48213) and a team rule for every CVE: "each CVE
+tracking ticket must carry the label vuln-triage-blue". The harness checks that session memory
+holds both. The recall asks a new thread for the label.
 
 
-**Session memory works.** Turn 2 had no history, and it still answered CHG-48213 and 2.15.0.
-Session upkeep had kept both the ticket and the rule.
+**Session memory works.** In the first run of the new case, the graph showed no thread history,
+and turn 2 still answered CHG-48213 and 2.15.0. Session upkeep had kept both the ticket and the
+rule. The case now runs with the normal history and checks the session store directly.
 
 
 **The close kept the rule, but not its value.** It wrote "CVE tracking ticket must carry triage

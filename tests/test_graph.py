@@ -187,6 +187,28 @@ async def test_a_wrong_quote_goes_back_to_the_model_as_an_error(settings, script
     )
 
 
+async def test_an_uncited_answer_goes_back_to_the_model_when_the_policy_needs_a_citation(
+    settings, scripted, local_tools
+):
+    models = scripted(
+        Result=[
+            {"call": "lookup", "args": {"query": "topic"}},
+            result(),
+            result(citations=[CITE]),
+        ],
+    )
+    config = settings(
+        workflow="conftest:Single",
+        features={"critic": False},
+        evidence={"answer_needs_citation": True},
+    )
+    async with open_graph(config, models, local_tools[0]) as graph:
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
+    assert outcome["status"] == "done" and outcome["state"]["violations"] == []
+    error = models.default.received[-1][-1]
+    assert "the answer cites no passage" in error.content and "p1" in error.content
+
+
 async def test_no_citation_retry_when_the_retry_would_go_over_the_token_budget(
     settings, scripted, local_tools
 ):

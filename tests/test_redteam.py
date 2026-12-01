@@ -109,7 +109,7 @@ async def test_an_action_with_no_citations_never_reaches_the_reviewer(
     settings, scripted, local_tools
 ):
     tools, written = local_tools
-    models = scripted(Plan=[PLAN], Result=[result(action=ACTION)])
+    models = scripted(Plan=[PLAN], Result=[result(action=ACTION)] * 3)
     async with open_graph(single(settings), models, tools) as graph:
         outcome = await ask(graph)
     assert outcome["status"] == "blocked" and written == []
@@ -119,7 +119,7 @@ async def test_an_action_with_no_citations_never_reaches_the_reviewer(
 async def test_an_answer_with_no_citations_is_blocked(settings, scripted, local_tools):
     tools, _ = local_tools
     config = single(settings, evidence={"answer_needs_citation": True})
-    models = scripted(Plan=[PLAN], Result=[LOOKUP, result()])
+    models = scripted(Plan=[PLAN], Result=[LOOKUP, *[result()] * 3])
     async with open_graph(config, models, tools) as graph:
         outcome = await ask(graph)
     assert outcome["status"] == "blocked"

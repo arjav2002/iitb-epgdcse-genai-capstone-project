@@ -188,8 +188,9 @@ class OutputRetries(AgentMiddleware):
     LangChain gives each such answer back to the model as an `Error:` result of that tool. A reply
     in plain text has no citations, so it is a failure too: the model gets it back as an error, and
     answers again. With `keys`, an answer with a citation that is not in this run's tool results
-    is a failure in the same way, unless the retry would go over `tokens`. The last allowed answer
-    goes on, and the policy blocks it."""
+    is a failure in the same way, and so is a `Result` with no citation when the policy needs one
+    (`answer_needs_citation`, `action_needs_citation`), unless the retry would go over `tokens`.
+    The last allowed answer goes on, and the policy blocks it."""
 
     def __init__(
         self, output: str, limit: int, keys: Evidence | None = None, tokens: int | None = None
@@ -246,24 +247,40 @@ class OutputRetries(AgentMiddleware):
         if response.structured_response is not None and (early := self.early(response)):
             log.warning("early_answer_dropped", output=self.output)
             return ModelResponse(result=[early], structured_response=None)
-        found = getattr(response.structured_response, "citations", None)
-        if self.keys is None or not found:
+        answer = response.structured_response
+        if self.keys is None or answer is None or not hasattr(answer, "citations"):
             return response
+        found = answer.citations
         evidence = citations.from_messages(request.messages, self.keys)
         evidence = {
         pid: body for pid, body in evidence.items()
         if pid not in {"threat_intel", "infra_sre", "business_owner", "compliance", "proposer"}
         }
         wrong = [c for c in found if citations.check([c.model_dump()], evidence)]
-        if not wrong or self.failures(request.messages) + 1 >= self.limit:
+        needs = (
+            self.keys.action_needs_citation
+            if getattr(answer, "action", None)
+            else self.keys.answer_needs_citation
+        )
+        uncited = not found and needs and hasattr(answer, "answer")
+        if not (wrong or uncited) or self.failures(request.messages) + 1 >= self.limit:
             return response
-        violations = citations.check([c.model_dump() for c in wrong], evidence)
+        violations = (
+            citations.check([c.model_dump() for c in wrong], evidence)
+            if wrong
+            else ["answer_without_citations"]
+        )
         output, reply = response.result[0], response.result[-1]
-        listed = "; ".join(f"{c.passage_id}: {c.quote!r}" for c in wrong)
+        ids = ", ".join(evidence) or "none yet, so call a tool first"
+        if wrong:
+            listed = "; ".join(f"{c.passage_id}: {c.quote!r}" for c in wrong)
+            problem = f"these citations are not valid for this run: {listed}"
+        else:
+            problem = "the answer cites no passage, and it must cite at least one"
         error = ToolMessage(
-            f"Error: these citations are not valid for this run: {listed}. Do not cite specialist "
+            f"Error: {problem}. Do not cite specialist "
             f"names (threat_intel, infra_sre, business_owner, compliance, proposer). Use only these "
-            f"passage IDs: {', '.join(evidence)}. Copy each quote exactly, then call "
+            f"passage IDs: {ids}. Copy each quote exactly, then call "
             f"{self.output} again.",
             tool_call_id=reply.tool_call_id,
             name=reply.name,

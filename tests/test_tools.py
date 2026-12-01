@@ -103,6 +103,20 @@ async def test_post_tool_hook_puts_the_passage_id_on_top_of_a_json_reply():
     assert out.content == 'passage_id: get_cve:kev\n{"in_kev": true}'
 
 
+async def test_a_tool_reply_over_the_limit_goes_back_as_an_error():
+    request = SimpleNamespace(
+        tool_call={"name": "get_cve", "id": "c1", "args": {}}, tool=tool("get_cve", True)
+    )
+
+    async def handler(_):
+        return ToolMessage(json.dumps({"text": "x" * 50}), tool_call_id="c1", name="get_cve")
+
+    out = await ToolHooks("single", {"get_cve"}, 40).awrap_tool_call(request, handler)
+    assert out.status == "error" and "tool_reply_too_large" in out.content
+    out = await ToolHooks("single", {"get_cve"}, 100).awrap_tool_call(request, handler)
+    assert out.status != "error" and "x" * 50 in out.content
+
+
 async def test_tool_budget_stops_extra_calls(settings, scripted):
     calls = []
 

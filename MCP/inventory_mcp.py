@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 inventory-mcp service (split from cve-intel): assets, products, exposures, dependencies, findings, and inventory ops.
-Port 8002, endpoint /mcp. Self-contained (no shared modules).
+Port 8002, endpoint /mcp. Each read tool returns only the fields an agent needs; long lists take offset.
 """
 import json
 import os
@@ -14,9 +14,9 @@ from typing import Any, Optional
 import psycopg
 from psycopg.rows import dict_row
 from mcp.server.fastmcp import FastMCP
-from typing import Annotated
-from pydantic import Field
 from mcp.types import ToolAnnotations
+
+from mcp_util import page
 
 # --- config ---
 DB_HOST = os.getenv("DB_HOST", "localhost")
@@ -24,18 +24,26 @@ DB_PORT = int(os.getenv("DB_PORT", "1465"))
 DB_NAME = os.getenv("DB_NAME", "cve_datastore")
 DB_USER = os.getenv("DB_USER", "readonly")
 DB_PASS = os.getenv("DB_PASS", "readonly")
-MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")  # no auth: set 0.0.0.0 only inside a private network
 MCP_PORT = int(os.getenv("MCP_PORT", "8002"))
 
-mcp = FastMCP("cve-intel-inventory", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
+mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
+
+# MCP tool hints. The engine gives an agent only read-only tools, or tools that only add
+# data and are safe to repeat; every other tool needs human approval.
+READ = ToolAnnotations(readOnlyHint=True)
 
 
-def get_conn():
+def get_conn(write: bool = False):
+    """A read-only session, unless `write`: only the write tools ask for writes. So a read
+    tool cannot write, even if the database role has write grants."""
     return psycopg.connect(
         host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASS,
-        row_factory=dict_row,
+        row_factory=dict_row, options="" if write else READ_ONLY,
     )
 
+
+READ_ONLY = "-c default_transaction_read_only=on"
 
 def jdefault(o):
     if isinstance(o, (datetime, date)):
@@ -80,84 +88,65 @@ def norm_ci(ci: str) -> str:
     return (ci or "").strip()
 
 
-def _prune(d):
-    return {k: v for k, v in d.items() if v is not None and v != [] and v != ""}
-
-
 # --- read tools ---
 
-@mcp.tool(description="Where a CVE is found: CI, product, component, installed and fixed version, match method, status.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def find_exposures(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], status: Annotated[Optional[str], Field(description="Filter by finding status (open, accepted, mitigated, false_positive)")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 200) -> str:
+@mcp.tool(annotations=READ, description="Where a CVE is found: CI, product, component, installed and fixed version, match method, status; 8 per call (offset for more).  [inventory-mcp | read]")
+def find_exposures(cve_id: str, status: Optional[str] = None, offset: int = 0) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            where = "f.cve_id=%s"
-            params = [cve_id]
-            if status:
-                where += " AND f.status=%s"
-                params.append(status)
-            params.append(int(limit))
-            rows = fetch_all(cur, f"""
-                SELECT f.finding_id, f.cve_id, f.advisory_id, f.asset_id, a.ci_ref AS ci, a.name AS asset_name,
-                       a.environment, a.asset_type, p.product_code, p.name AS product,
-                       f.install_id, si.product_raw, si.vendor_raw, si.version_raw, si.cpe23, si.purl AS install_purl,
-                       f.component_id, sc.name AS component_name, sc.version AS component_version, sc.purl AS component_purl,
-                       f.match_method, f.match_confidence, f.matched_version, f.evidence, f.status,
-                       f.first_seen_at, f.last_seen_at
+            rows = fetch_all(cur, """
+                SELECT f.finding_id, a.ci_ref AS ci, a.name AS asset_name, a.environment, p.product_code,
+                       COALESCE(sc.name, si.product_raw) AS component, f.matched_version AS installed,
+                       f.evidence->>'fixed' AS fixed, f.advisory_id, f.match_method, f.match_confidence, f.status,
+                       f.first_seen_at::date AS first_seen
                 FROM app.exposure_finding f
                 LEFT JOIN env.asset a ON a.asset_id = f.asset_id
                 LEFT JOIN env.product p ON p.product_id = a.product_id
                 LEFT JOIN env.software_install si ON si.install_id = f.install_id
                 LEFT JOIN env.sbom_component sc ON sc.component_id = f.component_id
-                WHERE {where}
-                ORDER BY f.match_confidence DESC NULLS LAST, f.first_seen_at DESC
-                LIMIT %s
-            """, params)
-            # enrich with fixed version hints from views if available
-            return ok({"cve_id": cve_id, "exposures": rows, "count": len(rows)})
+                WHERE f.cve_id=%s AND (%s::text IS NULL OR f.status=%s)
+                ORDER BY f.match_confidence DESC NULLS LAST, f.first_seen_at DESC, f.finding_id
+            """, (cve_id, status, status))
+            items, more = page(rows, offset, 8)
+            return ok({"exposures": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="All CVEs found on one CI, highest risk first.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def list_asset_findings(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], status: Annotated[Optional[str], Field(description="Filter by finding status (open, accepted, mitigated, false_positive)")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 100) -> str:
+@mcp.tool(annotations=READ, description="All CVEs found on one CI, highest risk first; 5 per call (offset for more).  [inventory-mcp | read]")
+def list_asset_findings(ci: str, status: Optional[str] = None, offset: int = 0) -> str:
     ci = norm_ci(ci)
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            asset = fetch_one(cur, "SELECT asset_id, ci_ref FROM env.asset WHERE ci_ref=%s OR name=%s LIMIT 1", (ci, ci))
+            asset = fetch_one(cur, "SELECT asset_id FROM env.asset WHERE ci_ref=%s OR name=%s LIMIT 1", (ci, ci))
             if not asset:
                 return err("NOT_FOUND", f"CI not found: {ci}")
-            where = "f.asset_id=%s"
-            params = [asset["asset_id"]]
-            if status:
-                where += " AND f.status=%s"
-                params.append(status)
-            params.append(int(limit))
-            rows = fetch_all(cur, f"""
-                SELECT f.finding_id, f.cve_id, f.status, f.match_method, f.match_confidence, f.matched_version,
-                       f.first_seen_at, f.last_seen_at,
-                       v.base_score, v.severity, v.in_kev, v.epss, v.priority, v.risk_score
+            rows = fetch_all(cur, """
+                SELECT f.finding_id, f.cve_id, f.status, f.matched_version AS installed,
+                       v.priority, v.risk_score, v.severity, v.in_kev, v.epss
                 FROM app.exposure_finding f
                 LEFT JOIN app.v_cve_risk v ON v.cve_id = f.cve_id
-                WHERE {where}
-                ORDER BY v.risk_score DESC NULLS LAST, v.in_kev DESC NULLS LAST, v.base_score DESC NULLS LAST
-                LIMIT %s
-            """, params)
-            return ok({"ci": ci, "asset_id": asset["asset_id"], "findings": rows, "count": len(rows)})
+                WHERE f.asset_id=%s AND (%s::text IS NULL OR f.status=%s)
+                ORDER BY v.risk_score DESC NULLS LAST, v.in_kev DESC NULLS LAST, f.cve_id
+            """, (asset["asset_id"], status, status))
+            items, more = page(rows, offset, 5)
+            return ok({"findings": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Full profile of a CI: OS, environment, zone, criticality, controls, maintenance window, product and its constraints.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_asset(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")]) -> str:
+@mcp.tool(annotations=READ, description="Profile of a CI: OS, environment, zone, criticality, controls, maintenance window, tags, and its product with the product's change constraints.  [inventory-mcp | read]")
+def get_asset(ci: str) -> str:
     ci = norm_ci(ci)
     try:
         with get_conn() as conn, conn.cursor() as cur:
             row = fetch_one(cur, """
-                SELECT a.*, p.product_code, p.name AS product_name, p.product_type, p.description AS product_description,
-                       p.owner_team AS product_owner_team, p.business_criticality AS product_business_criticality,
-                       p.customer_facing, p.slo_availability, p.min_healthy_replicas, p.max_change_downtime,
-                       p.change_freeze, p.data_classification AS product_data_classification, p.compliance_scope AS product_compliance_scope
+                SELECT a.ci_ref, a.name, a.asset_type, a.environment, a.region, a.os_name, a.os_version, a.owner_team,
+                       a.business_service, a.business_criticality, a.internet_facing, a.network_zone, a.data_classification,
+                       a.compliance_scope, a.compensating_controls, a.maintenance_window, a.tags,
+                       p.product_code, p.name AS product_name, p.business_criticality AS product_criticality, p.customer_facing,
+                       p.slo_availability, p.min_healthy_replicas, p.max_change_downtime, p.change_freeze
                 FROM env.asset a
                 LEFT JOIN env.product p ON p.product_id = a.product_id
                 WHERE a.ci_ref=%s OR a.name=%s
@@ -170,61 +159,35 @@ def get_asset(ci: Annotated[str, Field(description="Configuration item / asset h
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Software on a CI: installed packages/products and, for images, SBOM libraries.  Notes: default detail='summary' returns name/version/vendor/has_cpe per item plus counts; detail='full' adds cpe23, purl, install_path, source and timestamps.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_asset_software(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], name_filter: Annotated[Optional[str], Field(description="Substring filter on installed software name")] = None, main_only: Annotated[bool, Field(description="Return only primary/main software when true")] = False, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 500, detail: Annotated[str, Field(description="'summary' (default, lean rows + counts) or 'full' (all metadata)")] = "summary") -> str:
+@mcp.tool(annotations=READ, description="Software on a CI: installed packages/products and, for images, SBOM libraries; 8 per call (offset for more). name_filter matches the name; main_only keeps direct required SBOM libraries.  [inventory-mcp | read]")
+def get_asset_software(ci: str, name_filter: Optional[str] = None, main_only: bool = False, offset: int = 0) -> str:
     ci = norm_ci(ci)
+    like = f"%{name_filter}%" if name_filter else "%"
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            asset = fetch_one(cur, "SELECT asset_id, ci_ref FROM env.asset WHERE ci_ref=%s OR name=%s LIMIT 1", (ci, ci))
+            asset = fetch_one(cur, "SELECT asset_id FROM env.asset WHERE ci_ref=%s OR name=%s LIMIT 1", (ci, ci))
             if not asset:
                 return err("NOT_FOUND", f"CI not found: {ci}")
-            aid = asset["asset_id"]
-            params_i = [aid]
-            where_i = "asset_id=%s"
-            if name_filter:
-                where_i += " AND (product_raw ILIKE %s OR vendor_raw ILIKE %s)"
-                like = f"%{name_filter}%"
-                params_i.extend([like, like])
-            params_i.append(int(limit))
-            installs = fetch_all(cur, f"""
-                SELECT install_id, asset_id, vendor_raw, product_raw, version_raw, cpe23, purl, install_path, source, observed_at
-                FROM env.software_install WHERE {where_i}
-                ORDER BY product_raw, version_raw
-                LIMIT %s
-            """, params_i)
-            params_s = [aid]
-            where_s = "s.asset_id=%s"
-            if name_filter:
-                where_s += " AND (sc.name ILIKE %s OR sc.ecosystem ILIKE %s)"
-                like = f"%{name_filter}%"
-                params_s.extend([like, like])
-            if main_only:
-                where_s += " AND sc.scope='required' AND sc.direct=true"
-            params_s.append(int(limit))
-            sbom_components = fetch_all(cur, f"""
-                SELECT sc.component_id, sc.sbom_id, sc.purl, sc.ecosystem, sc.name, sc.version, sc.scope, sc.direct, sc.dependency_path, sc.licenses
-                FROM env.sbom s
-                JOIN env.sbom_component sc ON sc.sbom_id = s.sbom_id
-                WHERE {where_s}
-                ORDER BY sc.name, sc.version
-                LIMIT %s
-            """, params_s)
-            if detail == "full":
-                return ok({"ci": ci, "asset_id": aid, "installed": installs, "sbom_components": sbom_components})
-            inst = [_prune({"kind": "installed", "name": i.get("product_raw"), "version": i.get("version_raw"),
-                            "vendor": i.get("vendor_raw"), "has_cpe": bool(i.get("cpe23"))}) for i in installs]
-            sb = [_prune({"kind": "sbom library", "name": c.get("name"), "version": c.get("version"),
-                          "ecosystem": c.get("ecosystem")}) for c in sbom_components]
-            return ok({"ci": ci, "asset_id": aid, "installed": inst, "sbom_components": sb,
-                       "installed_count": len(installs), "sbom_count": len(sbom_components)})
+            rows = fetch_all(cur, """
+                SELECT 'install' AS kind, product_raw AS name, version_raw AS version, vendor_raw AS vendor_or_ecosystem
+                FROM env.software_install
+                WHERE asset_id=%s AND NOT %s AND (product_raw ILIKE %s OR vendor_raw ILIKE %s)
+                UNION ALL
+                SELECT 'sbom', sc.name, sc.version, sc.ecosystem
+                FROM env.sbom s JOIN env.sbom_component sc ON sc.sbom_id = s.sbom_id
+                WHERE s.asset_id=%s AND sc.name ILIKE %s AND (NOT %s OR (sc.scope='required' AND sc.direct=true))
+                ORDER BY 1, 2, 3
+            """, (asset["asset_id"], main_only, like, like, asset["asset_id"], like, main_only))
+            items, more = page(rows, offset, 8)
+            return ok({"software": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Find CIs by name text, environment, type, product, internet exposure or criticality.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def search_assets(text: Annotated[Optional[str], Field(description="Free-text search across asset name")] = None, environment: Annotated[Optional[str], Field(description="Environment filter (e.g. prd, stg, qa)")] = None, asset_type: Annotated[Optional[str], Field(description="Filter by asset type (e.g. host, image, container)")] = None,
-                  product_code: Annotated[Optional[str], Field(description="Product or platform code (e.g. portal-php)")] = None, internet_facing: Annotated[Optional[str], Field(description="Filter by internet exposure ('true' or 'false')")] = None,
-                  min_criticality: Annotated[Optional[str], Field(description="Minimum business criticality (e.g. high, medium, low)")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 100) -> str:
+@mcp.tool(annotations=READ, description="Find CIs by name text, environment, type, product, internet exposure or criticality, most critical first; 5 per call (offset for more).  [inventory-mcp | read]")
+def search_assets(text: Optional[str] = None, environment: Optional[str] = None, asset_type: Optional[str] = None,
+                  product_code: Optional[str] = None, internet_facing: Optional[str] = None,
+                  min_criticality: Optional[str] = None, offset: int = 0) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             where = []
@@ -249,238 +212,172 @@ def search_assets(text: Annotated[Optional[str], Field(description="Free-text se
             if min_criticality is not None:
                 where.append("a.business_criticality >= %s")
                 params.append(int(min_criticality))
-            sql = f"""
-                SELECT a.asset_id, a.ci_ref, a.name, a.asset_type, a.environment, a.region, a.business_criticality,
-                       a.internet_facing, a.network_zone, a.owner_team, a.business_service,
-                       p.product_code, p.name AS product_name
+            rows = fetch_all(cur, f"""
+                SELECT a.ci_ref, a.name, a.asset_type, a.environment, a.region, a.business_criticality,
+                       a.internet_facing, p.product_code
                 FROM env.asset a
                 LEFT JOIN env.product p ON p.product_id = a.product_id
                 {'WHERE ' + ' AND '.join(where) if where else ''}
                 ORDER BY a.business_criticality DESC NULLS LAST, a.name
-                LIMIT %s
-            """
-            params.append(int(limit))
-            rows = fetch_all(cur, sql, params)
-            return ok({"assets": rows, "count": len(rows)})
+            """, params)
+            items, more = page(rows, offset, 5)
+            return ok({"assets": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="One product or platform: constraints, owned and used CIs, products it depends on.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_product(product_code: Annotated[str, Field(description="Product or platform code (e.g. portal-php)")]) -> str:
+@mcp.tool(annotations=READ, description="One product or platform: its constraints, CI counts, the products it depends on, and its repositories. For the CIs use list_product_cis.  [inventory-mcp | read]")
+def get_product(product_code: str) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            prod = fetch_one(cur, "SELECT * FROM env.product WHERE product_code=%s", (product_code,))
+            prod = fetch_one(cur, """
+                SELECT p.name, p.product_type, p.description, p.owner_team, p.business_criticality, p.customer_facing,
+                       p.slo_availability, p.min_healthy_replicas, p.max_change_downtime, p.change_freeze,
+                       p.data_classification, p.compliance_scope,
+                       s.owned_cis, s.owned_prod_cis, s.owned_images, s.used_cis, s.depends_on_products
+                FROM env.product p LEFT JOIN env.v_product_summary s ON s.product_code = p.product_code
+                WHERE p.product_code=%s""", (product_code,))
             if not prod:
                 return err("NOT_FOUND", f"Product not found: {product_code}")
-            summary = fetch_one(cur, "SELECT * FROM env.v_product_summary WHERE product_code=%s", (product_code,))
-            owned = fetch_all(cur, """
-                SELECT a.asset_id, a.ci_ref, a.name, a.asset_type, a.environment, a.business_criticality, a.internet_facing
-                FROM env.asset a JOIN env.product p ON p.product_id=a.product_id
-                WHERE p.product_code=%s
-                ORDER BY a.environment, a.name
-            """, (product_code,))
-            used = fetch_all(cur, "SELECT * FROM env.v_product_ci WHERE product_code=%s AND relation='used' ORDER BY depth, ci_name LIMIT 200", (product_code,))
-            repos = fetch_all(cur, "SELECT r.repo_id, r.name, r.url, r.owner_team, r.default_branch, r.release_cadence FROM env.repository r JOIN env.product p ON p.product_id=r.product_id WHERE p.product_code=%s", (product_code,))
-            return ok({"product": prod, "summary": summary, "owned_cis": owned, "used_cis": used, "repositories": repos})
+            repos = fetch_all(cur, "SELECT r.name, r.url, r.default_branch, r.release_cadence FROM env.repository r JOIN env.product p ON p.product_id=r.product_id WHERE p.product_code=%s ORDER BY r.name", (product_code,))
+            return ok({**prod, "repositories": repos})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="All products and platforms with CI counts.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def list_products() -> str:
+@mcp.tool(annotations=READ, description="All products and platforms with CI counts, most critical first; 5 per call (offset for more).  [inventory-mcp | read]")
+def list_products(offset: int = 0) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            rows = fetch_all(cur, "SELECT * FROM env.v_product_summary ORDER BY business_criticality DESC NULLS LAST, product")
-            if not rows:
-                rows = fetch_all(cur, "SELECT product_code, name AS product, product_type, owner_team, business_criticality, customer_facing, slo_availability, min_healthy_replicas, max_change_downtime, change_freeze FROM env.product ORDER BY name")
-            return ok({"products": rows, "count": len(rows)})
+            rows = fetch_all(cur, "SELECT product_code, product, product_type, business_criticality, customer_facing, owned_cis, used_cis FROM env.v_product_summary ORDER BY business_criticality DESC NULLS LAST, product")
+            items, more = page(rows, offset, 5)
+            return ok({"products": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="CIs a product owns and uses (through dependencies).  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def list_product_cis(product_code: Annotated[str, Field(description="Product or platform code (e.g. portal-php)")], relation: Annotated[Optional[str], Field(description="CI relation to the product: 'owns' or 'uses'")] = None, environment: Annotated[Optional[str], Field(description="Environment filter (e.g. prd, stg, qa)")] = None) -> str:
+@mcp.tool(annotations=READ, description="CIs a product owns and uses (through dependencies); 4 per call (offset for more). relation: owns or used.  [inventory-mcp | read]")
+def list_product_cis(product_code: str, relation: Optional[str] = None, environment: Optional[str] = None, offset: int = 0) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            where = "product_code=%s"
-            params = [product_code]
-            if relation:
-                where += " AND relation=%s"
-                params.append(relation)
-            if environment:
-                where += " AND environment=%s"
-                params.append(environment)
-            rows = fetch_all(cur, f"SELECT * FROM env.v_product_ci WHERE {where} ORDER BY relation, depth, environment, ci_name", params)
-            return ok({"product_code": product_code, "cis": rows, "count": len(rows)})
+            rows = fetch_all(cur, """
+                SELECT relation, depth, relationship, ci_ref, ci_name, asset_type, role_or_service, environment, ci_owner_product
+                FROM env.v_product_ci
+                WHERE product_code=%s AND (%s::text IS NULL OR relation=%s) AND (%s::text IS NULL OR environment=%s)
+                ORDER BY relation, depth, environment, ci_name""", (product_code, relation, relation, environment, environment))
+            items, more = page(rows, offset, 4)
+            return ok({"cis": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="CVEs affecting a product: ones it must patch and ones that reach it through dependencies.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def list_product_exposures(product_code: Annotated[str, Field(description="Product or platform code (e.g. portal-php)")], priority: Annotated[Optional[str], Field(description="Filter by SLA priority (e.g. P1, P2, P3)")] = None, impact: Annotated[Optional[str], Field(description="Filter by impact type: 'direct' or 'dependency'")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 100) -> str:
+@mcp.tool(annotations=READ, description="CVEs affecting a product: ones it must patch and ones that reach it through dependencies, one row per CVE and app service, highest risk first; 5 per call (offset for more).  [inventory-mcp | read]")
+def list_product_exposures(product_code: str, priority: Optional[str] = None, impact: Optional[str] = None, offset: int = 0) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            # v_cve_product_impact gives product-level impact; join risk for priority
-            where = "v.product=%s"
-            params = [product_code]
-            if impact:
-                where += " AND v.impact=%s"
-                params.append(impact)
-            if priority:
-                where += " AND r.priority=%s"
-                params.append(priority)
-            params.append(int(limit))
-            rows = fetch_all(cur, f"""
-                SELECT v.cve_id, v.product, v.app_service, v.impact, v.assets, v.prod_assets, v.assets_to_patch,
-                       v.min_depth, v.example_assets, v.example_path,
-                       r.priority, r.risk_score, r.base_score, r.severity, r.in_kev, r.epss
+            rows = fetch_all(cur, """
+                SELECT v.cve_id, v.app_service, v.impact, v.assets, v.prod_assets, v.assets_to_patch, r.priority, r.risk_score, r.severity, r.in_kev
                 FROM app.v_cve_product_impact v
                 LEFT JOIN app.v_cve_risk r ON r.cve_id = v.cve_id
-                WHERE {where}
-                ORDER BY r.risk_score DESC NULLS LAST, v.impact
-                LIMIT %s
-            """, params)
-            return ok({"product_code": product_code, "exposures": rows, "count": len(rows)})
+                WHERE v.product = (SELECT name FROM env.product WHERE product_code=%s)
+                  AND (%s::text IS NULL OR v.impact=%s) AND (%s::text IS NULL OR r.priority=%s)
+                ORDER BY r.risk_score DESC NULLS LAST, v.impact, v.cve_id, v.app_service
+            """, (product_code, impact, impact, priority, priority))
+            items, more = page(rows, offset, 5)
+            return ok({"exposures": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Impact radius of a CVE: products that must patch vs. products impacted through dependencies, with paths.  Notes: Uses app.f_cve_impact (98_impact.sql).  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_cve_impact(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
+@mcp.tool(annotations=READ, description="Impact radius of a CVE: products that must patch vs. products impacted through dependencies, with an example path; 5 per call (offset for more).  Notes: Uses app.f_cve_impact (98_impact.sql).  [inventory-mcp | read]")
+def get_cve_impact(cve_id: str, offset: int = 0) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            rows = fetch_all(cur, "SELECT * FROM app.f_cve_impact(%s)", (cve_id,))
-            # also summarize by product/impact
-            summary = fetch_all(cur, """
-                SELECT product, app_service, impact, count(*) AS assets, min(min_depth) AS min_depth
-                FROM (SELECT * FROM app.f_cve_impact(%s)) x
-                GROUP BY product, app_service, impact
-                ORDER BY impact, product
-            """, (cve_id,)) if rows else []
-            return ok({"cve_id": cve_id, "impact": rows, "summary": summary, "count": len(rows)})
+            rows = fetch_all(cur, "SELECT product, app_service, impact, assets, prod_assets, assets_to_patch, min_depth, example_assets, example_path FROM app.f_cve_impact(%s) ORDER BY impact, product", (cve_id,))
+            items, more = page(rows, offset, 5)
+            return ok({"impact": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="What a CI depends on (upstream) or what depends on it (downstream), several levels deep, with the path.  Notes: downstream = who is impacted if this CI is patched or compromised; upstream = what this CI needs.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_dependencies(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], direction: Annotated[str, Field(description="Dependency direction: 'upstream' or 'downstream'")], max_depth: Annotated[int, Field(description="Maximum dependency traversal depth")] = 3) -> str:
+@mcp.tool(annotations=READ, description="What a CI depends on (upstream) or what depends on it (downstream), several levels deep, with the relationship path; 5 per call (offset for more).  Notes: downstream = who is impacted if this CI is patched or compromised; upstream = what this CI needs.  [inventory-mcp | read]")
+def get_dependencies(ci: str, direction: str, max_depth: int = 3, offset: int = 0) -> str:
     ci = norm_ci(ci)
     direction = (direction or "").lower()
     if direction not in ("upstream", "downstream"):
         return err("INVALID_INPUT", "direction must be 'upstream' or 'downstream'")
+    # upstream follows edges source -> target; downstream follows them back
+    start, step = ("source_asset_id", "target_asset_id") if direction == "upstream" else ("target_asset_id", "source_asset_id")
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            asset = fetch_one(cur, "SELECT asset_id, ci_ref, name FROM env.asset WHERE ci_ref=%s OR name=%s LIMIT 1", (ci, ci))
+            asset = fetch_one(cur, "SELECT asset_id FROM env.asset WHERE ci_ref=%s OR name=%s LIMIT 1", (ci, ci))
             if not asset:
                 return err("NOT_FOUND", f"CI not found: {ci}")
-            aid = asset["asset_id"]
-            if direction == "upstream":
-                # things this asset depends on: follow edges from source to target
-                sql = """
-                    WITH RECURSIVE walk AS (
-                        SELECT ar.source_asset_id, ar.target_asset_id, ar.relationship_type,
-                               ARRAY[ar.source_asset_id, ar.target_asset_id] AS path_ids,
-                               ARRAY[ar.relationship_type]::text[] AS path_rels, 1 AS depth
-                        FROM env.asset_relationship ar
-                        WHERE ar.source_asset_id=%s
-                      UNION ALL
-                        SELECT ar.source_asset_id, ar.target_asset_id, ar.relationship_type,
-                               w.path_ids || ar.target_asset_id, w.path_rels || ar.relationship_type, w.depth+1
-                        FROM walk w
-                        JOIN env.asset_relationship ar ON ar.source_asset_id = w.target_asset_id
-                        WHERE w.depth < %s AND NOT (ar.target_asset_id = ANY(w.path_ids))
-                    )
-                    SELECT w.depth, w.relationship_type, w.path_ids, w.path_rels,
-                           a.asset_id, a.ci_ref, a.name, a.asset_type, a.environment, p.product_code
-                    FROM walk w
-                    JOIN env.asset a ON a.asset_id = w.target_asset_id
-                    LEFT JOIN env.product p ON p.product_id = a.product_id
-                    ORDER BY w.depth, a.name
-                """
-            else:
-                # downstream: who depends on this asset (reverse)
-                sql = """
-                    WITH RECURSIVE walk AS (
-                        SELECT ar.source_asset_id, ar.target_asset_id, ar.relationship_type,
-                               ARRAY[ar.target_asset_id, ar.source_asset_id] AS path_ids,
-                               ARRAY[ar.relationship_type]::text[] AS path_rels, 1 AS depth
-                        FROM env.asset_relationship ar
-                        WHERE ar.target_asset_id=%s
-                      UNION ALL
-                        SELECT ar.source_asset_id, ar.target_asset_id, ar.relationship_type,
-                               w.path_ids || ar.source_asset_id, w.path_rels || ar.relationship_type, w.depth+1
-                        FROM walk w
-                        JOIN env.asset_relationship ar ON ar.target_asset_id = w.source_asset_id
-                        WHERE w.depth < %s AND NOT (ar.source_asset_id = ANY(w.path_ids))
-                    )
-                    SELECT w.depth, w.relationship_type, w.path_ids, w.path_rels,
-                           a.asset_id, a.ci_ref, a.name, a.asset_type, a.environment, p.product_code
-                    FROM walk w
-                    JOIN env.asset a ON a.asset_id = w.source_asset_id
-                    LEFT JOIN env.product p ON p.product_id = a.product_id
-                    ORDER BY w.depth, a.name
-                """
-            rows = fetch_all(cur, sql, (aid, int(max_depth)))
-            return ok({"ci": ci, "asset_id": aid, "direction": direction, "max_depth": int(max_depth), "dependencies": rows, "count": len(rows)})
+            rows = fetch_all(cur, f"""
+                WITH RECURSIVE walk AS (
+                    SELECT ar.{step} AS next_id, ARRAY[ar.{start}, ar.{step}] AS seen,
+                           ARRAY[ar.relationship_type]::text[] AS rels, 1 AS depth
+                    FROM env.asset_relationship ar WHERE ar.{start}=%s
+                  UNION ALL
+                    SELECT ar.{step}, w.seen || ar.{step}, w.rels || ar.relationship_type, w.depth+1
+                    FROM walk w JOIN env.asset_relationship ar ON ar.{start} = w.next_id
+                    WHERE w.depth < %s AND NOT (ar.{step} = ANY(w.seen))
+                )
+                SELECT w.depth, array_to_string(w.rels, ' > ') AS path, a.ci_ref, a.name, a.asset_type, a.environment, p.product_code
+                FROM walk w
+                JOIN env.asset a ON a.asset_id = w.next_id
+                LEFT JOIN env.product p ON p.product_id = a.product_id
+                ORDER BY w.depth, a.name
+            """, (asset["asset_id"], int(max_depth)))
+            items, more = page(rows, offset, 5)
+            return ok({"dependencies": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Impact of patching a component by name (no CVE needed): products that carry it and products that depend on them.  Notes: Uses app.f_component_impact (98_impact.sql).  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_component_impact(component: Annotated[str, Field(description="Component / library name (e.g. laravel/framework)")]) -> str:
+@mcp.tool(annotations=READ, description="Impact of patching a component by name (no CVE needed): products that carry it and products that depend on them; 5 per call (offset for more).  Notes: Uses app.f_component_impact (98_impact.sql).  [inventory-mcp | read]")
+def get_component_impact(component: str, offset: int = 0) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            rows = fetch_all(cur, "SELECT * FROM app.f_component_impact(%s)", (component,))
-            return ok({"component": component, "impact": rows, "count": len(rows)})
+            rows = fetch_all(cur, "SELECT product, app_service, impact, assets, prod_assets, installed_versions, example_assets, example_path FROM app.f_component_impact(%s)", (component,))
+            rows = [{**r, "example_assets": list(dict.fromkeys(r["example_assets"] or []))} for r in rows]
+            items, more = page(rows, offset, 5)
+            return ok({"impact": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Every CI where a package or library is installed, optionally at a version.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def where_used(component: Annotated[str, Field(description="Component / library name (e.g. laravel/framework)")], version: Annotated[Optional[str], Field(description="Optional exact component version to match")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 500) -> str:
+@mcp.tool(annotations=READ, description="Every CI where a package or library is installed, optionally at a version; 10 per call (offset for more).  [inventory-mcp | read]")
+def where_used(component: str, version: Optional[str] = None, offset: int = 0) -> str:
+    like = f"%{component}%"
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            # search in software installs and sbom components
-            rows = []
-            # installs
-            params = [f"%{component}%"]
-            wv = ""
-            if version:
-                wv = " AND si.version_raw=%s"
-                params.append(version)
-            params.append(int(limit))
-            installs = fetch_all(cur, f"""
-                SELECT 'install' AS source, a.ci_ref, a.name AS asset_name, a.environment, p.product_code,
-                       si.product_raw AS component, si.vendor_raw, si.version_raw AS version, si.cpe23, si.purl
+            rows = fetch_all(cur, """
+                SELECT 'install' AS kind, a.ci_ref AS ci, a.name AS asset_name, a.environment, p.product_code,
+                       si.product_raw AS component, si.version_raw AS version
                 FROM env.software_install si
                 JOIN env.asset a ON a.asset_id = si.asset_id
                 LEFT JOIN env.product p ON p.product_id = a.product_id
-                WHERE (si.product_raw ILIKE %s OR si.purl ILIKE %s){wv}
-                LIMIT %s
-            """, [f"%{component}%", f"%{component}%"] + ([version] if version else []) + [int(limit)])
-            # sbom components
-            wv2 = " AND sc.version=%s" if version else ""
-            sbom = fetch_all(cur, f"""
-                SELECT 'sbom' AS source, a.ci_ref, a.name AS asset_name, a.environment, p.product_code,
-                       sc.name AS component, sc.ecosystem, sc.version, sc.purl, sc.scope, sc.direct
+                WHERE (si.product_raw ILIKE %s OR si.purl ILIKE %s) AND (%s::text IS NULL OR si.version_raw=%s)
+                UNION ALL
+                SELECT 'sbom', a.ci_ref, a.name, a.environment, p.product_code, sc.name, sc.version
                 FROM env.sbom_component sc
                 JOIN env.sbom s ON s.sbom_id = sc.sbom_id
                 LEFT JOIN env.asset a ON a.asset_id = s.asset_id
                 LEFT JOIN env.product p ON p.product_id = a.product_id
-                WHERE (sc.name ILIKE %s OR sc.purl ILIKE %s){wv2}
-                LIMIT %s
-            """, [f"%{component}%", f"%{component}%"] + ([version] if version else []) + [int(limit)])
-            rows = installs + sbom
-            return ok({"component": component, "version": version, "locations": rows, "count": len(rows)})
+                WHERE (sc.name ILIKE %s OR sc.purl ILIKE %s) AND sc.version IS NOT NULL AND (%s::text IS NULL OR sc.version=%s)
+                ORDER BY 2, 6, 7
+            """, (like, like, version, version, like, like, version, version))
+            items, more = page(rows, offset, 10)
+            return ok({"locations": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Ranked list of CVEs found in the inventory, with filters.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def list_risks(priority: Annotated[Optional[str], Field(description="Filter by SLA priority (e.g. P1, P2, P3)")] = None, product_code: Annotated[Optional[str], Field(description="Product or platform code (e.g. portal-php)")] = None, in_kev: Annotated[Optional[str], Field(description="Filter to KEV CVEs ('true' or 'false')")] = None,
-               internet_facing_only: Annotated[Optional[str], Field(description="Limit to internet-facing assets ('true' or 'false')")] = None, min_score: Annotated[Optional[str], Field(description="Minimum risk score threshold, 0..100")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 50) -> str:
+@mcp.tool(annotations=READ, description="Ranked list of CVEs found in the inventory, with filters, highest risk first; 3 per call (offset for more).  [inventory-mcp | read]")
+def list_risks(priority: Optional[str] = None, product_code: Optional[str] = None, in_kev: Optional[str] = None,
+               internet_facing_only: Optional[str] = None, min_score: Optional[str] = None, offset: int = 0) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
             where = []
@@ -502,61 +399,55 @@ def list_risks(priority: Annotated[Optional[str], Field(description="Filter by S
             if min_score is not None:
                 where.append("r.risk_score >= %s")
                 params.append(Decimal(str(min_score)))
-            sql = f"""
-                SELECT r.cve_id, r.title, r.priority, r.risk_score, r.base_score, r.severity, r.in_kev, r.epss,
+            rows = fetch_all(cur, f"""
+                SELECT r.cve_id, r.priority, r.risk_score, r.severity, r.in_kev, r.epss,
                        r.affected_assets, r.prod_assets, r.internet_facing_prod_assets, r.products, r.fixed_versions
                 FROM app.v_cve_risk r
                 {'WHERE ' + ' AND '.join(where) if where else ''}
-                ORDER BY r.risk_score DESC NULLS LAST, r.in_kev DESC NULLS LAST
-                LIMIT %s
-            """
-            params.append(int(limit))
-            rows = fetch_all(cur, sql, params)
-            return ok({"risks": rows, "count": len(rows)})
+                ORDER BY r.risk_score DESC NULLS LAST, r.in_kev DESC NULLS LAST, r.cve_id
+            """, params)
+            items, more = page(rows, offset, 3)
+            return ok({"risks": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Lifecycle of a finding (first/last seen, resolved, status changes) and its assessments.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_finding_history(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], finding_id: Annotated[Optional[str], Field(description="Optional specific finding ID to scope the history")] = None) -> str:
+@mcp.tool(annotations=READ, description="Lifecycle of a finding (first/last seen, status, match evidence) and its assessments.  [inventory-mcp | read]")
+def get_finding_history(cve_id: str, ci: str, finding_id: Optional[str] = None) -> str:
     cve_id = normalize_cve(cve_id)
     ci = norm_ci(ci)
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            asset = fetch_one(cur, "SELECT asset_id, ci_ref FROM env.asset WHERE ci_ref=%s OR name=%s LIMIT 1", (ci, ci))
+            asset = fetch_one(cur, "SELECT asset_id FROM env.asset WHERE ci_ref=%s OR name=%s LIMIT 1", (ci, ci))
             if not asset:
                 return err("NOT_FOUND", f"CI not found: {ci}")
-            where = "f.cve_id=%s AND f.asset_id=%s"
-            params = [cve_id, asset["asset_id"]]
-            if finding_id is not None:
-                where += " AND f.finding_id=%s"
-                params.append(int(finding_id))
-            findings = fetch_all(cur, f"""
-                SELECT f.finding_id, f.cve_id, f.status, f.first_seen_at, f.last_seen_at, f.match_method, f.match_confidence, f.evidence
-                FROM app.exposure_finding f WHERE {where}
+            findings = fetch_all(cur, """
+                SELECT f.finding_id, f.status, f.first_seen_at::date AS first_seen, f.last_seen_at::date AS last_seen,
+                       f.match_method, f.matched_version AS installed, f.evidence->>'fixed' AS fixed, f.evidence->'status_change' AS status_change
+                FROM app.exposure_finding f
+                WHERE f.cve_id=%s AND f.asset_id=%s AND (%s::bigint IS NULL OR f.finding_id=%s)
                 ORDER BY f.first_seen_at DESC
-            """, params)
-            fids = [f["finding_id"] for f in findings]
+            """, (cve_id, asset["asset_id"], finding_id, finding_id))
             assessments = []
-            if fids:
+            if findings:
                 assessments = fetch_all(cur, """
-                    SELECT a.assessment_id, a.finding_id, a.decision, a.priority, a.risk_score, a.approval_status,
-                           a.approved_by, a.approved_at, a.created_at, a.due_date, a.rationale
+                    SELECT a.assessment_id, a.finding_id, a.decision, a.priority, a.approval_status, a.approved_by,
+                           a.created_at::date AS created, a.due_date, a.rationale
                     FROM app.assessment a WHERE a.finding_id = ANY(%s)
-                    ORDER BY a.created_at DESC
-                """, (fids,))
-            return ok({"cve_id": cve_id, "ci": ci, "findings": findings, "assessments": assessments})
+                    ORDER BY a.created_at DESC LIMIT 5
+                """, ([f["finding_id"] for f in findings],))
+            return ok({"findings": findings, "assessments": assessments})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Next maintenance window of a CI (parses e.g. \"Sun 02:00-04:00 UTC\"), plus its product change freeze.  Notes: Windows that cross midnight (e.g. Sat 22:00-02:00) end the next day.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def next_maintenance_window(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], after: Annotated[Optional[str], Field(description="Return the first maintenance window after this timestamp (ISO 8601)")] = None) -> str:
+@mcp.tool(annotations=READ, description="Next maintenance window of a CI (parses e.g. \"Sun 02:00-04:00 UTC\"), plus its product change freeze.  Notes: Windows that cross midnight (e.g. Sat 22:00-02:00) end the next day.  [inventory-mcp | read]")
+def next_maintenance_window(ci: str, after: Optional[str] = None) -> str:
     ci = norm_ci(ci)
     try:
         with get_conn() as conn, conn.cursor() as cur:
             row = fetch_one(cur, """
-                SELECT a.ci_ref, a.maintenance_window, p.product_code, p.name AS product_name, p.change_freeze
+                SELECT a.maintenance_window, p.product_code, p.change_freeze
                 FROM env.asset a LEFT JOIN env.product p ON p.product_id=a.product_id
                 WHERE a.ci_ref=%s OR a.name=%s LIMIT 1
             """, (ci, ci))
@@ -588,18 +479,18 @@ def next_maintenance_window(ci: Annotated[str, Field(description="Configuration 
                         if cand < start_after:
                             curdt = curdt + timedelta(days=1)
                             continue
-                        next_win = {"start": cand, "end": end, "raw": mw}
+                        next_win = {"start": cand, "end": end}
                         break
-            return ok({"ci": ci, "maintenance_window": mw, "next_window": next_win, "product_code": row.get("product_code"), "change_freeze": row.get("change_freeze")})
+            return ok({"maintenance_window": mw, "next_window": next_win, "product_code": row.get("product_code"), "change_freeze": row.get("change_freeze")})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Does a planned change fit the product constraints: allowed downtime, minimum healthy replicas per cluster, month-end freeze.  Notes: Freeze check understands \"last N (business) days of each month\"; other freezes return NULL (check manually).  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def check_change_constraints(product_code: Annotated[str, Field(description="Product or platform code (e.g. portal-php)")], planned_downtime: Annotated[str, Field(description="Planned downtime duration (e.g. '30m', '2h')")], instances_down: Annotated[int, Field(description="Number of instances to be taken down by the change")], planned_start: Annotated[str, Field(description="Planned change start time (ISO 8601)")]) -> str:
+@mcp.tool(annotations=READ, description="Does a planned change fit the product constraints: allowed downtime, minimum healthy replicas per cluster, month-end freeze.  Notes: Freeze check understands \"last N (business) days of each month\"; other freezes return NULL (check manually).  [inventory-mcp | read]")
+def check_change_constraints(product_code: str, planned_downtime: str, instances_down: int, planned_start: str) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            p = fetch_one(cur, "SELECT * FROM env.product WHERE product_code=%s", (product_code,))
+            p = fetch_one(cur, "SELECT max_change_downtime, min_healthy_replicas, change_freeze FROM env.product WHERE product_code=%s", (product_code,))
             if not p:
                 return err("NOT_FOUND", f"Product not found: {product_code}")
             # parse inputs
@@ -618,8 +509,6 @@ def check_change_constraints(product_code: Annotated[str, Field(description="Pro
             downtime_ok = None
             if planned_td is not None and max_td is not None:
                 downtime_ok = planned_td <= max_td
-            min_healthy = p.get("min_healthy_replicas")
-            replicas_note = {"min_healthy_replicas": min_healthy, "instances_down": instances_down, "check": "ensure remaining >= min_healthy_replicas per cluster"}
             freeze = p.get("change_freeze")
             freeze_ok = None
             freeze_note = None
@@ -635,14 +524,11 @@ def check_change_constraints(product_code: Annotated[str, Field(description="Pro
                 else:
                     freeze_note = "freeze policy requires manual check"
             return ok({
-                "product_code": product_code,
                 "max_change_downtime": max_td,
-                "planned_downtime": planned_downtime,
                 "downtime_ok": downtime_ok,
-                "min_healthy_replicas": min_healthy,
-                "instances_down": instances_down,
+                "min_healthy_replicas": p.get("min_healthy_replicas"),
+                "replicas_check": "keep at least min_healthy_replicas running in each cluster",
                 "change_freeze": freeze,
-                "planned_start": planned_start,
                 "freeze_ok": freeze_ok,
                 "freeze_note": freeze_note,
             })
@@ -652,13 +538,13 @@ def check_change_constraints(product_code: Annotated[str, Field(description="Pro
 
 # --- write tools ---
 
-@mcp.tool(description="Mark a finding accepted, mitigated, false_positive or open again, with reason and approver (code checks the approval).  Notes: match.sql keeps manual statuses and the status_change note.  [inventory-mcp | write]", annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
-def set_finding_status(finding_id: Annotated[int, Field(description="exposure_finding ID to update")], status: Annotated[str, Field(description="New finding status: open, accepted, mitigated, or false_positive")], reason: Annotated[str, Field(description="Reason for the status change (audited)")], approved_by: Annotated[str, Field(description="Username of the approver recording the decision")]) -> str:
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True), description="Mark a finding accepted, mitigated, false_positive or open again, with reason and approver (code checks the approval).  Notes: match.sql keeps manual statuses and the status_change note.  [inventory-mcp | write]")
+def set_finding_status(finding_id: int, status: str, reason: str, approved_by: str) -> str:
     allowed = {"accepted", "mitigated", "false_positive", "open", "accepted_risk"}
     if status not in allowed:
         return err("INVALID_INPUT", f"status must be one of {sorted(allowed)}")
     try:
-        with get_conn() as conn, conn.cursor() as cur:
+        with get_conn(write=True) as conn, conn.cursor() as cur:
             f = fetch_one(cur, "SELECT finding_id, status FROM app.exposure_finding WHERE finding_id=%s", (int(finding_id),))
             if not f:
                 return err("NOT_FOUND", f"Finding not found: {finding_id}")
@@ -679,17 +565,46 @@ def set_finding_status(finding_id: Annotated[int, Field(description="exposure_fi
 
 # --- utility read tools ---
 
-@mcp.tool(description="LAST RESORT: run one read-only SELECT the other tools cannot answer.  Notes: Read-only DB role + READ ONLY transaction + timeout + row cap + audit log of every call.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def run_readonly_sql(sql: Annotated[str, Field(description="A single read-only SELECT/WITH statement (read-only role, timeout and row cap enforced)")], limit: Annotated[int, Field(description="Maximum number of rows to return")] = 500) -> str:
+def _balanced(s: str) -> bool:
+    """True when no `)` outside a string closes more than the query opened, and there is no
+    comment, so the query cannot close the wrapper subquery and add its own clauses."""
+    depth, quote = 0, None
+    for i, ch in enumerate(s):
+        if quote:
+            quote = None if ch == quote else quote
+        elif s[i:i + 2] in ("--", "/*"):
+            return False  # a comment could hide the end of the wrapper
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0 and quote is None
+
+
+SQL_FORBIDDEN = re.compile(
+    r"(?is)\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|vacuum|analyze|comment|call|do"
+    r"|dblink\w*|pg_advisory\w*|pg_try_advisory\w*|pg_terminate_backend|pg_cancel_backend|pg_sleep\w*"
+    r"|pg_read\w*|pg_ls_\w*|lo_\w+|set_config|pg_reload_conf)\b"
+)
+
+
+@mcp.tool(annotations=READ, description="LAST RESORT: run one read-only SELECT the other tools cannot answer; 20 rows per call (offset for more).  Notes: Read-only DB role + READ ONLY transaction + timeout + row cap + audit log of every call.  [inventory-mcp | read]")
+def run_readonly_sql(sql: str, offset: int = 0) -> str:
     s = (sql or "").strip().strip(';')
     if not re.match(r"(?is)^(select|with)\b", s):
         return err("INVALID_INPUT", "Only SELECT/WITH queries are allowed")
-    if re.search(r"(?is)\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|copy|vacuum|analyze|comment|call|do)\b", s):
+    if SQL_FORBIDDEN.search(s):
         return err("INVALID_INPUT", "Query contains forbidden keywords")
+    if not _balanced(s):
+        return err("INVALID_INPUT", "Query has unbalanced parentheses or quotes")
     # audit log best-effort, on its own autocommit connection (the query runs in a
     # read-only transaction, so the INSERT cannot share it)
     try:
-        with get_conn() as audit_conn:
+        with get_conn(write=True) as audit_conn:
             audit_conn.autocommit = True
             with audit_conn.cursor() as audit_cur:
                 audit_cur.execute("INSERT INTO ingest.load_run(source,file_or_url,status,started_at,finished_at) VALUES ('run_readonly_sql', left(%s,2000), 'success', now(), now())", (s,))
@@ -699,77 +614,52 @@ def run_readonly_sql(sql: Annotated[str, Field(description="A single read-only S
         with get_conn() as conn, conn.cursor() as cur:
             cur.execute("SET TRANSACTION READ ONLY")
             cur.execute("SET LOCAL statement_timeout = '5s'")
-            # wrap with limit
-            wrapped = f"SELECT * FROM ({s}) AS _q LIMIT %s"
-            cur.execute(wrapped, (int(limit),))
+            # the query goes into a parameterised statement, so a literal % must be %%
+            cur.execute(f"SELECT * FROM ({s.replace('%', '%%')}) AS _q LIMIT 21 OFFSET %s", (max(0, int(offset)),))
             rows = cur.fetchall()
-            cols = [d.name for d in cur.description] if cur.description else []
-            return ok({"columns": cols, "rows": rows, "count": len(rows)})
+            return ok({"rows": rows[:20], "next_offset": int(offset) + 20 if len(rows) > 20 else None})
     except Exception as e:
-        return err("INTERNAL", str(e), traceback.format_exc())
+        return err("QUERY_FAILED", str(e).splitlines()[0] if str(e) else type(e).__name__)
 
 
-@mcp.tool(description="Tables/views, columns, types and descriptions, so the LLM can write correct SQL.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def describe_schema(schema: Annotated[Optional[str], Field(description="Restrict to one schema (e.g. app, vuln, env)")] = None, table: Annotated[Optional[str], Field(description="Restrict to one table/view name")] = None) -> str:
+@mcp.tool(annotations=READ, description="Tables and views (with schema and table: its columns, types and descriptions), so the LLM can write correct SQL; 8 columns or 15 tables per call (offset for more).  [inventory-mcp | read]")
+def describe_schema(schema: Optional[str] = None, table: Optional[str] = None, offset: int = 0) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            def condition(alias: str):
-                parts = [f"{alias}.table_schema NOT IN ('pg_catalog','information_schema')"]
-                values = []
-                if schema:
-                    parts.append(f"{alias}.table_schema=%s")
-                    values.append(schema)
-                if table:
-                    parts.append(f"{alias}.table_name=%s")
-                    values.append(table)
-                return " AND ".join(parts), values
-
-            cols_where, cols_params = condition("c")
-            cols = fetch_all(cur, f"""
-                SELECT c.table_schema, c.table_name, c.column_name, c.data_type, c.is_nullable, c.column_default,
-                       pgd.description
-                FROM information_schema.columns c
-                JOIN information_schema.tables t ON t.table_schema=c.table_schema AND t.table_name=c.table_name
-                LEFT JOIN pg_catalog.pg_statio_all_tables st ON st.schemaname=c.table_schema AND st.relname=c.table_name
-                LEFT JOIN pg_catalog.pg_description pgd ON pgd.objoid=st.relid AND pgd.objsubid=c.ordinal_position
-                WHERE {cols_where}
-                ORDER BY c.table_schema, c.table_name, c.ordinal_position
-            """, cols_params)
-            tables_where, tables_params = condition("t")
-            tables = fetch_all(cur, f"""
-                SELECT t.table_schema, t.table_name, t.table_type
+            if table:
+                rows = fetch_all(cur, """
+                    SELECT c.column_name AS name, c.data_type AS type, c.is_nullable = 'YES' AS nullable, pgd.description
+                    FROM information_schema.columns c
+                    LEFT JOIN pg_catalog.pg_statio_all_tables st ON st.schemaname=c.table_schema AND st.relname=c.table_name
+                    LEFT JOIN pg_catalog.pg_description pgd ON pgd.objoid=st.relid AND pgd.objsubid=c.ordinal_position
+                    WHERE c.table_name=%s AND (%s::text IS NULL OR c.table_schema=%s)
+                    ORDER BY c.table_schema, c.ordinal_position""", (table, schema, schema))
+                items, more = page(rows, offset, 8)
+                return ok({"columns": items, **more})
+            rows = fetch_all(cur, """
+                SELECT t.table_schema || '.' || t.table_name AS name, t.table_type AS type
                 FROM information_schema.tables t
-                WHERE {tables_where}
-                ORDER BY t.table_schema, t.table_name
-            """, tables_params)
-            return ok({"tables": tables, "columns": cols})
+                WHERE t.table_schema NOT IN ('pg_catalog','information_schema') AND (%s::text IS NULL OR t.table_schema=%s)
+                ORDER BY t.table_schema, t.table_name""", (schema, schema))
+            items, more = page(rows, offset, 15)
+            return ok({"tables": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="When each source was last loaded, and whether daily sources are stale (> 2 days). Drives STALE_DATA warnings.  [inventory-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_data_freshness() -> str:
+@mcp.tool(annotations=READ, description="When each source was last loaded, and whether it is stale (> 2 days); 9 sources per call (offset for more). Drives STALE_DATA warnings.  [inventory-mcp | read]")
+def get_data_freshness(offset: int = 0) -> str:
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            cursors = fetch_all(cur, "SELECT source, last_cursor, last_success_at FROM ingest.source_cursor ORDER BY source")
-            runs = fetch_all(cur, """
-                SELECT DISTINCT ON (source) source, status, started_at, finished_at, rows_inserted, rows_updated, file_or_url
+            rows = fetch_all(cur, """
+                SELECT DISTINCT ON (source) source, status, COALESCE(finished_at, started_at)::date AS loaded,
+                       round(extract(epoch FROM now() - COALESCE(finished_at, started_at)) / 86400)::int AS age_days
                 FROM ingest.load_run
+                WHERE source <> 'run_readonly_sql'
                 ORDER BY source, started_at DESC NULLS LAST
             """)
-            now = datetime.now(timezone.utc)
-            freshness = []
-            for r in runs:
-                last = r.get("finished_at") or r.get("started_at")
-                age_days = None
-                stale = None
-                if last:
-                    if last.tzinfo is None:
-                        last = last.replace(tzinfo=timezone.utc)
-                    age_days = (now - last).total_seconds() / 86400.0
-                    stale = age_days > 2
-                freshness.append({**r, "age_days": age_days, "stale": stale})
-            return ok({"source_cursors": cursors, "latest_runs": freshness})
+            items, more = page([{**r, "stale": r["age_days"] is not None and r["age_days"] > 2} for r in rows], offset, 9)
+            return ok({"sources": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 

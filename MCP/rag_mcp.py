@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
 rag-mcp service (split from cve-intel): knowledge/RAG tools.
-Port 8004, endpoint /mcp. Self-contained (no shared modules) except for the
+Port 8004, endpoint /mcp. Uses the paging helpers in mcp_util.py and the
 production RAG engine in ../rag/versions/rag_v8.py (multi-query + cross-encoder),
 which is imported unchanged.
 
 Tools:
   search_knowledge           - hybrid keyword + vector search, cross-encoder reranked
-  get_passage                - full text of one cited passage
+  get_passage                - text of one cited passage, 800 characters per call
   fetch_reference            - fetch a vendor page and cache it as passages
   list_fetchable_references  - the CVE's own links that are fetchable
 
@@ -35,6 +35,7 @@ from mcp.server.fastmcp import FastMCP
 from typing import Annotated
 from pydantic import Field
 from mcp.types import ToolAnnotations
+from mcp_util import page, text_page, tidy
 
 # --- config ---
 DB_HOST = os.getenv("DB_HOST", "localhost")
@@ -270,35 +271,31 @@ def _vec(v):
 
 # --- tools ---
 
-@mcp.tool(description="Multi-query hybrid search over app.knowledge_chunk: the question is rewritten into several phrasings (query expansion), each run through keyword + vector retrieval (Reciprocal Rank Fusion), the pooled candidates reranked by a cross-encoder, then full passage text is returned with citation IDs, so no separate passage lookup is needed.  [rag-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def search_knowledge(query: Annotated[str, Field(description="Natural-language question to search the knowledge base")], source_type: Annotated[Optional[str], Field(description="Restrict search to one document type (e.g. policy, runbook, sops, lifecycle)")] = None, limit: Annotated[int, Field(description="Maximum number of rows to return")] = 5) -> str:
+@mcp.tool(description="Multi-query hybrid search over app.knowledge_chunk: the question is rewritten into several phrasings (query expansion), each run through keyword + vector retrieval (Reciprocal Rank Fusion), the pooled candidates reranked by a cross-encoder. Gives the best `limit` passages (default 2), each with its citation ID, relevance, and the first 250 characters; call get_passage(passage_id) for the full text.  [rag-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def search_knowledge(query: Annotated[str, Field(description="Natural-language question to search the knowledge base")], source_type: Annotated[Optional[str], Field(description="Restrict search to one document type (e.g. policy, runbook, sops, lifecycle)")] = None, limit: Annotated[int, Field(description="Maximum number of passages to return (1-10)")] = 2) -> str:
     try:
         q = (query or "").strip()
         if not q:
             return err("INVALID_INPUT", "query is required")
-        k = max(1, min(int(limit), 50))
+        k = max(1, min(int(limit), 10))
         with model_lock:
             results = rag.search(q, k=k, source_type=source_type)
-        return ok({
-            "query": q,
-            "source_type": source_type,
-            "limit": k,
-            "mode": "hybrid_rrf_crossencoder",
-            "results": results,
-            "count": len(results),
-        })
+        rows = []
+        for r in results:
+            text = tidy(r.get("content"))
+            rows.append({"passage_id": r.get("passage_id"), "heading": r.get("heading"), "relevance": r.get("relevance"),
+                         "content": text_page(text, 0, 250)[0], "chars": len(text)})
+        return ok({"results": rows})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Full text of one cited passage. Accepts a passage ID (source_type:source_id:chunk_index) as returned by search_knowledge, or a numeric chunk_id.  [rag-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_passage(passage_id: Annotated[str, Field(description="Passage ID 'source_type:source_id:chunk_index' from search_knowledge, or a numeric chunk_id")]) -> str:
+@mcp.tool(description="Text of one cited passage, 800 characters per call (offset for more). Accepts a passage ID (source_type:source_id:chunk_index) as returned by search_knowledge, or a numeric chunk_id.  [rag-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def get_passage(passage_id: Annotated[str, Field(description="Passage ID 'source_type:source_id:chunk_index' from search_knowledge, or a numeric chunk_id")], offset: Annotated[int, Field(description="Character offset; use next_offset of the previous call")] = 0) -> str:
     pid = str(passage_id or "").strip()
     if not pid:
         return err("INVALID_INPUT", "passage_id is required")
-    sql = """SELECT chunk_id, source_type, source_id, chunk_index, content,
-                    embedding_model, metadata, updated_at
-             FROM app.knowledge_chunk"""
+    sql = "SELECT source_type, source_id, chunk_index, content FROM app.knowledge_chunk"
     try:
         with get_conn() as conn, conn.cursor() as cur:
             if pid.isdigit():
@@ -314,9 +311,8 @@ def get_passage(passage_id: Annotated[str, Field(description="Passage ID 'source
                                 (source_type, source_id, index))
             if not row:
                 return err("NOT_FOUND", f"Passage not found: {passage_id}")
-            row = dict(row)
-            row["passage_id"] = f'{row["source_type"]}:{row["source_id"]}:{row["chunk_index"]}'
-            return ok(row)
+            text, more = text_page(tidy(row["content"]), offset)
+            return ok({"passage_id": f'{row["source_type"]}:{row["source_id"]}:{row["chunk_index"]}', "content": text, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
@@ -354,13 +350,16 @@ def fetch_reference(cve_id: Annotated[str, Field(description="CVE identifier, fo
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="The CVE's own links that point at vendor sites or are tagged vendor advisory / patch / mitigation.  [rag-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def list_fetchable_references(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
+@mcp.tool(description="The CVE's own links that point at vendor sites or are tagged vendor advisory / patch / mitigation; 4 per call (offset for more). vendor_site_of names up to 3 technologies whose vendor site the link is on.  [rag-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
+def list_fetchable_references(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")], offset: Annotated[int, Field(description="Row offset; use next_offset of the previous call")] = 0) -> str:
     cve_id = normalize_cve(cve_id)
     try:
         with get_conn() as conn, conn.cursor() as cur:
             rows = fetch_all(cur, SQL_LIST_FETCHABLE_REFERENCES, {"cve_id": cve_id})
-            return ok({"cve_id": cve_id, "references": rows, "count": len(rows)})
+            rows = [{"url": r.get("url"), "tags": [x for x in (r.get("tags") or []) if x != "x_transferred"],
+                     "vendor_site_of": (r.get("vendor_site_of") or [])[:3], "already_cached": r.get("already_cached")} for r in rows]
+            items, more = page(rows, offset, 4)
+            return ok({"references": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 

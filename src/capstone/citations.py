@@ -158,42 +158,20 @@ def check(citations: list[dict], evidence: dict[str, str]) -> list[str]:
             violations.append(f"citation_quote_not_in_passage:{pid}")
     return violations
 
-MIN_SQUASH = 8
-"""The shortest part of a quote that may match with punctuation removed. Long enough that a
-short value (`8.2.35`, `P1`) still has to match with its punctuation."""
 
-
-def squash(text: str) -> str:
-    """Only the letters and digits of `text`, so a quote matches its passage whatever the model
-    did with JSON spacing, markdown emphasis, ellipses, or a mangled dash."""
-    return re.sub(r"[^a-z0-9]+", "", plain(text))
-	
 def quoted(quote: str, text: str) -> bool:
     """True when each part of `quote` between ellipses is exact text of `text`, or whole lines
     of `text` in any order. A run of whitespace is one space, so a quote can join lines with a
     space. Quote marks are not compared. A part has at least `MIN_QUOTE` letters or digits, and
     starts and ends on a word boundary: a quote such as `a` or `1` that cuts a longer value
-    supports no claim."""    
+    supports no claim."""
     lines = {plain(line) for line in text.splitlines()} - {""}
-    fields = json_fields(text)
     plain_text = plain(text)
-    squashed = squash(text)
     parts = [plain(part) for part in ELLIPSIS.split(quote)]
     parts = [part for part in parts if part]
     return bool(parts) and all(
-        part in fields[0]
-        or (
-            sum(ch.isalnum() for ch in part) >= MIN_QUOTE
-            and (
-                bounded(part, plain_text)
-                or whole_lines(part, lines)
-                or joined_fields(part, *fields)
-                or (
-                    sum(ch.isalnum() for ch in part) >= MIN_SQUASH
-                    and squash(part) in squashed
-                )
-            )
-        )
+        sum(ch.isalnum() for ch in part) >= MIN_QUOTE
+        and (bounded(part, plain_text) or whole_lines(part, lines))
         for part in parts
     )
 

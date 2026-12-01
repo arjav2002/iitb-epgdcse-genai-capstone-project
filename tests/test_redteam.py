@@ -116,6 +116,16 @@ async def test_an_action_with_no_citations_never_reaches_the_reviewer(
     assert outcome["state"]["violations"] == ["action_without_citations"]
 
 
+async def test_an_answer_with_no_citations_is_blocked(settings, scripted, local_tools):
+    tools, _ = local_tools
+    config = single(settings, evidence={"answer_needs_citation": True})
+    models = scripted(Plan=[PLAN], Result=[LOOKUP, result()])
+    async with open_graph(config, models, tools) as graph:
+        outcome = await ask(graph)
+    assert outcome["status"] == "blocked"
+    assert outcome["state"]["violations"] == ["answer_without_citations"]
+
+
 async def awaiting(settings, scripted, tools, action=ACTION):
     models = scripted(Plan=[PLAN], Result=[LOOKUP, result(citations=[CITE], action=action)])
     return open_graph(single(settings), models, tools)

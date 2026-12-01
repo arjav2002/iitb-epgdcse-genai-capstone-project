@@ -73,6 +73,9 @@ class Budget(Strict):
     """Model calls in one agent run."""
     tool_calls: int = 6
     """Calls of each tool in one agent run."""
+    tool_reply_chars: int = 2000
+    """The longest tool reply that the model can see. A longer reply goes back to the model as
+    an error (`tool_reply_too_large`), so it asks for a smaller page or part."""
     output_retries: int = 3
     """Answers that do not fit the output schema before the agent run stops."""
     run_tokens: int = 30000
@@ -133,6 +136,9 @@ class Evidence(Strict):
     action_needs_citation: bool = True
     """An answer that proposes an action must cite at least one passage, or the policy blocks it
     (`action_without_citations`). A person must not approve a write that has no evidence."""
+    answer_needs_citation: bool = True
+    """An answer with no action must also cite at least one passage, or the policy blocks it
+    (`answer_without_citations`). An answer with no evidence is not grounded."""
 
 
 class Index(Strict):

@@ -168,6 +168,8 @@ def settings(database):
         data["features"]["session_upkeep"] = False
         data["memory"]["index"] = None
         data["checkpoint_log"] = ""
+        # Most scripted answers here have no citations; the tests of that rule turn it on.
+        data["evidence"]["answer_needs_citation"] = False
         for key, value in changes.items():
             if isinstance(value, dict) and isinstance(data.get(key), dict):
                 data[key] = {**data[key], **value}

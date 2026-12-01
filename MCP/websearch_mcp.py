@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 websearch-mcp service (split from cve-intel): vendor/evidence-web tools.
-Port 8003, endpoint /mcp. Self-contained (no shared modules).
+Port 8003, endpoint /mcp. Each read tool returns only the fields an agent needs.
 
 Includes DB-backed vendor reference tools and web_search backed by
 Tavily MCP (keyless streamable HTTP endpoint by default). Vendor page fetch
@@ -19,9 +19,9 @@ from typing import Any, Optional, List
 import psycopg
 from psycopg.rows import dict_row
 from mcp.server.fastmcp import FastMCP
-from typing import Annotated
-from pydantic import Field
 from mcp.types import ToolAnnotations
+
+from mcp_util import page, tidy
 from mcp.client.streamable_http import streamablehttp_client
 from mcp import ClientSession
 
@@ -31,7 +31,7 @@ DB_PORT = int(os.getenv("DB_PORT", "1465"))
 DB_NAME = os.getenv("DB_NAME", "cve_datastore")
 DB_USER = os.getenv("DB_USER", "readonly")
 DB_PASS = os.getenv("DB_PASS", "readonly")
-MCP_HOST = os.getenv("MCP_HOST", "0.0.0.0")
+MCP_HOST = os.getenv("MCP_HOST", "127.0.0.1")  # no auth: set 0.0.0.0 only inside a private network
 MCP_PORT = int(os.getenv("MCP_PORT", "8003"))
 
 # Tavily MCP: keyless by default; set TAVILY_API_KEY to use account credits.
@@ -46,15 +46,22 @@ if TAVILY_API_KEY:
 else:
     TAVILY_MCP_HEADERS["X-Tavily-Access-Mode"] = os.getenv("TAVILY_ACCESS_MODE", "keyless")
 
-mcp = FastMCP("cve-intel-websearch", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
+mcp = FastMCP("cve-intel", host=MCP_HOST, port=MCP_PORT, streamable_http_path="/mcp")
+
+# MCP tool hints. The engine gives an agent only read-only tools, or tools that only add
+# data and are safe to repeat; every other tool needs human approval.
+READ = ToolAnnotations(readOnlyHint=True)
 
 
-def get_conn():
+def get_conn(write: bool = False):
+    """A read-only session, unless `write`. This server has no write tool."""
     return psycopg.connect(
         host=DB_HOST, port=DB_PORT, dbname=DB_NAME, user=DB_USER, password=DB_PASS,
-        row_factory=dict_row,
+        row_factory=dict_row, options="" if write else READ_ONLY,
     )
 
+
+READ_ONLY = "-c default_transaction_read_only=on"
 
 def jdefault(o):
     if isinstance(o, (datetime, date)):
@@ -290,23 +297,28 @@ ORDER BY (vr.category = 'product') DESC, vr.technology;
 
 # --- tools ---
 
-@mcp.tool(description="Vendor links for the technologies a CVE touches: per-CVE vendor page, advisory and release-notes pages, the CVE's own links on vendor sites, and the domains the agent may fetch or search.  Notes: Links come from vuln.vendor_reference, derived from the loaded references (psql/vendor_reference.sql).  [evidence-web-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_vendor_references(cve_id: Annotated[str, Field(description="CVE identifier, format CVE-YYYY-NNNNN (e.g. CVE-2026-109618)")]) -> str:
+@mcp.tool(annotations=READ, description="Vendor links for the technologies a CVE touches: per-CVE vendor page, advisory and release-notes pages, the CVE's own links on vendor sites, and the domains the agent may fetch or search.  5 technologies per call (offset for more).  Notes: Links come from vuln.vendor_reference, derived from the loaded references (psql/vendor_reference.sql).  [evidence-web-mcp | read]")
+def get_vendor_references(cve_id: str, offset: int = 0) -> str:
     cve_id = normalize_cve(cve_id)
+    keys = ("technology", "relevance", "affected_assets", "cve_page_url", "security_advisories_url", "release_notes_url",
+            "allowed_domains", "cve_links_on_vendor_sites")
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            rows = fetch_all(cur, SQL_GET_VENDOR_REFERENCES, {"cve_id": cve_id})
-            return ok({"cve_id": cve_id, "references": rows, "count": len(rows)})
+            rows = [{k: r.get(k) for k in keys} for r in fetch_all(cur, SQL_GET_VENDOR_REFERENCES, {"cve_id": cve_id})]
+            items, more = page(rows, offset, 5)
+            return ok({"references": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
 
-@mcp.tool(description="Vendor links for a technology by name, or for every technology on one CI.  [evidence-web-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-def get_technology_references(ci: Annotated[str, Field(description="Configuration item / asset hostname (e.g. prd-use1-web-php-01)")], technology: Annotated[Optional[str], Field(description="Technology name to get vendor links for; omit for all technologies on the CI")] = None) -> str:
+@mcp.tool(annotations=READ, description="Vendor links for a technology by name, or for every technology on one CI; 4 per call (offset for more).  [evidence-web-mcp | read]")
+def get_technology_references(ci: Optional[str] = None, technology: Optional[str] = None, offset: int = 0) -> str:
+    keys = ("technology", "category", "security_advisories_url", "cve_url_template", "release_notes_url", "allowed_domains")
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            rows = fetch_all(cur, SQL_GET_TECHNOLOGY_REFERENCES, {"ci": ci, "technology": technology})
-            return ok({"ci": ci, "technology": technology, "references": rows, "count": len(rows)})
+            rows = [{k: r.get(k) for k in keys} for r in fetch_all(cur, SQL_GET_TECHNOLOGY_REFERENCES, {"ci": ci, "technology": technology})]
+            items, more = page(rows, offset, 4)
+            return ok({"references": items, **more})
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())
 
@@ -362,27 +374,20 @@ async def _tavily_search(query: str, domains: Optional[List[str]] = None):
             }
 
 
-@mcp.tool(description="Search the web via Tavily for fresh, relevant vendor/advisory evidence when known links are dead, missing, or incomplete. Results are scoped to the supplied domains and filtered for relevance; pass the resulting URLs to fetch_reference on rag-mcp.  Notes: Tavily provides current public-web coverage without operating a crawler; results are untrusted data, not a source of truth.  [evidence-web-mcp | read]", annotations=ToolAnnotations(readOnlyHint=True))
-async def web_search(query: Annotated[str, Field(description="Web search query string")], domains: Annotated[list, Field(description="Allow-list of domains to scope the web search to")]) -> str:
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True), description="Search the web via Tavily for fresh, relevant vendor/advisory evidence when known links are dead, missing, or incomplete. Results are scoped to the supplied domains and filtered for relevance; each result has its title, URL and the first 300 characters of its text; pass the URLs to fetch_reference on rag-mcp.  Notes: Tavily provides current public-web coverage without operating a crawler; results are untrusted data, not a source of truth.  [evidence-web-mcp | read]")
+async def web_search(query: str, domains: list) -> str:
     try:
         doms = domains if isinstance(domains, list) else ([domains] if domains else [])
         searched = await _tavily_search(query, doms or None)
         payload = searched["payload"]
         relevance = _filter_tavily(payload, query)
+        if searched["isError"]:
+            return err("UPSTREAM", "Tavily search failed", {"query_sent": searched["query_sent"]})
         return ok({
-            "query": query,
-            "domains": doms,
-            "source": "tavily-mcp",
-            "relevance": relevance,
             "answer": payload.get("answer"),
-            "results": payload.get("results") or [],
-            "meta": {
-                "is_error": searched["isError"],
-                "query_sent": searched["query_sent"],
-                "response_time": payload.get("response_time"),
-                "request_id": payload.get("request_id"),
-                "auth_mode": payload.get("auth_mode"),
-            },
+            "results": [{"title": r.get("title"), "url": r.get("url"), "content": (tidy(r.get("content")) or "")[:300]}
+                        for r in payload.get("results") or []],
+            "dropped_as_irrelevant": relevance.get("dropped"),
         })
     except Exception as e:
         return err("INTERNAL", str(e), traceback.format_exc())

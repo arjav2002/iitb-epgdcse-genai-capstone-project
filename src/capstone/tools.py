@@ -3,10 +3,11 @@
 Before a call, the hook checks the agent's permission. Write tools are never given to an
 agent; only the `act` node calls them, after approval. Agents have no memory tools. After a
 call, the hook removes secrets from the result and its artifact, marks a result with
-instruction-like text as untrusted data, and logs the call. A tool that fails gives the model an
-error result, and the run goes on. A call that is the same as an earlier call of the run (same tool,
-same arguments) does not run again: the model gets the earlier result again, unless that was an
-error. Context editing
+instruction-like text as untrusted data, and logs the call. A reply longer than
+`budget.tool_reply_chars` goes back to the model as an error, so it pages. A tool that fails
+gives the model an error result, and the run goes on. A call that is the same as an earlier
+call of the run (same tool, same arguments) does not run again: the model gets the earlier
+result again, unless that was an error. Context editing
 clears old results only in what the model sees, so the state still has them. Call budgets use
 the built-in limit middleware."""
 
@@ -107,9 +108,9 @@ PLACEHOLDER = re.compile(r"CVE-YYYY-NNNNN|^unknown$", re.IGNORECASE)
 gets an error and calls again with the real id, instead of an empty result it then cites."""
 
 class ToolHooks(AgentMiddleware):
-    def __init__(self, agent: str, allowed: set[str]):
+    def __init__(self, agent: str, allowed: set[str], reply_chars: int | None = None):
         super().__init__()
-        self.agent, self.allowed = agent, allowed
+        self.agent, self.allowed, self.reply_chars = agent, allowed, reply_chars
 
     async def awrap_tool_call(self, request, handler):
         call, tool = request.tool_call, request.tool
@@ -147,6 +148,14 @@ class ToolHooks(AgentMiddleware):
             )
             result = refusal(call, f"{type(error).__name__}: {error}")
         if isinstance(result, ToolMessage):
+            size = len(citations.text(result.content))
+            if self.reply_chars and result.status != "error" and size > self.reply_chars:
+                log.warning("tool_reply_too_large", agent=self.agent, tool=call["name"], chars=size)
+                result = refusal(
+                    call,
+                    f"tool_reply_too_large: {size} characters, the limit is {self.reply_chars}. "
+                    "Ask for less: a smaller page (offset), one part, or a filter.",
+                )
             # An error text comes from the server too, so it gets the same scrub and mark.
             result.content = guardrails.scrub_content(result.content)
             result.artifact = guardrails.scrub_content(result.artifact)
@@ -337,7 +346,7 @@ def agent_tools(tools: list[BaseTool], names: list[str]) -> list[BaseTool]:
 def middleware(settings: Settings, agent: str, tools: list[BaseTool]) -> list[AgentMiddleware]:
     budget = settings.budget
     return [
-        ToolHooks(agent, {t.name for t in tools}),
+        ToolHooks(agent, {t.name for t in tools}, budget.tool_reply_chars),
         ModelCallLimitMiddleware(run_limit=budget.model_calls, exit_behavior="end"),
         *[ToolCallLimitMiddleware(tool_name=t.name, run_limit=budget.tool_calls) for t in tools],
         ContextEditingMiddleware(

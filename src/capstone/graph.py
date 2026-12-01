@@ -475,8 +475,11 @@ def parts(
             state["result"].get("citations", []), state.get("evidence", {})
         )
         result = state["result"]
-        if keys.action_needs_citation and result.get("action") and not result.get("citations"):
-            violations.append("action_without_citations")
+        if not result.get("citations"):
+            if keys.action_needs_citation and result.get("action"):
+                violations.append("action_without_citations")
+            elif keys.answer_needs_citation and not result.get("action"):
+                violations.append("answer_without_citations")
         if violations:
             log.warning("policy_block", thread_id=thread(), violations=violations)
         return {

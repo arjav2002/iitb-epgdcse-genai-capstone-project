@@ -486,6 +486,11 @@ A close (`{"close": true}`): `reflect`
   reviewer is blocked (`approval_has_no_reviewer`).
 - An action with no citations is blocked before review (`action_without_citations`). Set
   `evidence.action_needs_citation` to `false` to turn this off.
+- An answer with no citations is blocked too (`answer_without_citations`). Set
+  `evidence.answer_needs_citation` to `false` to turn this off.
+- A tool reply longer than `budget.tool_reply_chars` (2000) goes back to the model as an error
+  (`tool_reply_too_large`), so the model asks for a smaller page. The MCP read tools page their
+  replies (`offset`, `part`) at about 1k characters.
 - The governance policy blocks an action when no rule is active (`governance_no_active_rules`),
   and `check_policy` fails for a CVE with no facts or a rule with an unknown fact. The read
   tools of the MCP servers use read-only database sessions. Only the write tools can write.

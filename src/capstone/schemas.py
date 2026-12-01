@@ -30,7 +30,15 @@ class Citation(Strict):
     """A passage ID that a tool returned in this run, and an exact quote from that passage."""
 
     passage_id: Annotated[str, Field(min_length=1, max_length=200)]
-    quote: Annotated[str, Field(min_length=1, max_length=1000)]
+    quote: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=1000,
+            description="An exact substring of the passage. For another part of the same "
+            "passage, use another citation.",
+        ),
+    ]
 
 
 def opened(value: Any) -> Any:

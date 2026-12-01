@@ -73,7 +73,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, RetryPolicy, interrupt
 from langmem.short_term import SummarizationNode
 
-from capstone import citations, guardrails, memory, policies
+from capstone import activity, citations, guardrails, memory, policies
 from capstone import workflow as workflows
 from capstone.logs import get_logger
 from capstone.schemas import (
@@ -158,6 +158,7 @@ async def ask(
     sent = [*history, HumanMessage(content)]
     out = await agent.ainvoke({"messages": sent})
     new = out["messages"][len(sent) :]
+    activity.messages(new)
     structured = out.get("structured_response")
     if structured is None:
         if fallback is None:
@@ -333,10 +334,22 @@ def parts(
                     settings.memory.examples,
                     indexed,
                 )
+                activity.emit(
+                    "memory_fetch",
+                    scope="episodic",
+                    count=len(found["examples"]),
+                    items=found["examples"],
+                )
             if features.session_memory and (limit := settings.memory.facts_in_prompt) > 0:
                 query = state["request"] if indexed else None
                 facts = await memory.items(store, session(), query, limit)
                 found["facts"] = [{"id": i.key, "fact": i.value["content"]} for i in facts]
+                activity.emit(
+                    "memory_fetch",
+                    scope="session",
+                    count=len(found["facts"]),
+                    items=found["facts"],
+                )
         RECALL.set(found)
 
     async def guard_input(state: State):
@@ -355,6 +368,7 @@ def parts(
             "action_result": None,
         }
         if not features.guardrails:
+            activity.emit("guardrail", stage="input", status="off", findings=[])
             return {
                 **fresh,
                 "status": "running",
@@ -376,6 +390,7 @@ def parts(
                 findings = ["out_of_scope"]
         if findings:
             log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
+            activity.emit("guardrail", stage="input", status="blocked", findings=findings)
             # The checkpoint keeps only the masked request.
             return {
                 **fresh,
@@ -383,6 +398,7 @@ def parts(
                 "guardrail_findings": findings,
                 "request": request,
             }
+        activity.emit("guardrail", stage="input", status="clear", findings=masked)
         return {
             **fresh,
             "status": "running",
@@ -405,6 +421,13 @@ def parts(
         )
         baseline = await memory.seed(store, thread(), facts)
         log.info("session_memory_seeded", thread_id=thread(), facts=len(baseline))
+        activity.emit(
+            "memory_store",
+            scope="session",
+            action="seed",
+            count=len(baseline),
+            items=[item["content"] for item in baseline.values()],
+        )
         return {"baseline": baseline}
 
     def plan_node(planner):
@@ -490,6 +513,12 @@ def parts(
                 violations.append("answer_without_citations")
         if violations:
             log.warning("policy_block", thread_id=thread(), violations=violations)
+        activity.emit(
+            "policy",
+            status="blocked" if violations else "clear",
+            violations=violations,
+            notes=verdict.notes,
+        )
         return {
             "violations": violations,
             "policy_notes": verdict.notes,
@@ -506,10 +535,20 @@ def parts(
                 )
                 # The caller reads `result`, so a blocked answer must not stay in it.
                 withheld = {**result, "answer": "", "action": None}
+                activity.emit(
+                    "guardrail", stage="output", status="blocked", findings=findings
+                )
                 return {"status": "blocked", "guardrail_findings": findings, "result": withheld}
             result["answer"] = guardrails.scrub(result["answer"])
             if result.get("action"):
                 result["action"] = guardrails.scrub_content(result["action"])
+        activity.emit(
+            "guardrail",
+            stage="output",
+            status="clear",
+            findings=[],
+            has_action=bool(result.get("action")),
+        )
         return {"result": result, "status": "running" if result.get("action") else "done"}
 
     def stop_or(next_node: str):
@@ -538,6 +577,7 @@ def parts(
         store = runtime.store
         if store is None:
             return {}
+        before_facts = await memory.snapshot(store, session()) if features.session_memory else {}
         review_ = state.get("review") or {}
         # A run that the policy blocked did not pass the output scrub, so scrub here: memory
         # must not keep a secret.
@@ -560,6 +600,17 @@ def parts(
                 await memory.upkeep(store, models.default, thread(), run, prompts["upkeep"])
             except Exception as error:  # noqa: BLE001 - the run is done; the facts stay as they are
                 log.warning("upkeep_failed", thread_id=thread(), error=type(error).__name__)
+        if features.session_memory:
+            after_facts = await memory.snapshot(store, session())
+            moved = activity.changes(before_facts, after_facts)
+            if any(moved.values()):
+                activity.emit(
+                    "memory_store",
+                    scope="session",
+                    action="upkeep",
+                    count=len(after_facts),
+                    changes=moved,
+                )
         if features.episodic_memory and features.reflexion:
             run = [HumanMessage(state["request"]), summary]
             try:
@@ -567,6 +618,13 @@ def parts(
                     store, models.default, thread(), run, prompts["episode"]
                 )
                 log.info("episode", thread_id=thread(), episodes=len(keys))
+                activity.emit(
+                    "memory_store",
+                    scope="episodic",
+                    action="record",
+                    count=len(keys),
+                    keys=keys,
+                )
             except Exception as error:  # noqa: BLE001 - the run is done; only its episode is lost
                 log.warning("episode_failed", thread_id=thread(), error=type(error).__name__)
         return {}
@@ -575,9 +633,18 @@ def parts(
         """Reflexion at session close. It makes approval requests for general memory, and
         proposes prompt changes. A failure here keeps the session open for a retry."""
         if not features.reflexion or runtime.store is None:
+            activity.emit("progress", label="Reflection is off; nothing to review", status="done")
             return {"close": False}
+        activity.emit("progress", label="Reflecting on the session", status="running")
         try:
-            return {"close": False, **await propose_from_session(state, runtime.store)}
+            update = await propose_from_session(state, runtime.store)
+            count = len(update.get("memory_requests") or [])
+            activity.emit(
+                "progress",
+                label=f"{count} general-memory change(s) proposed",
+                status="done",
+            )
+            return {"close": False, **update}
         except Exception as error:  # noqa: BLE001 - the session stays open, so close it again
             log.warning("reflect_failed", thread_id=thread(), error=type(error).__name__)
             return {"close": False}
@@ -590,6 +657,13 @@ def parts(
         update: dict = {}
 
         saved = await memory.snapshot(store, episodes()) if features.episodic_memory else {}
+        if features.episodic_memory:
+            activity.emit(
+                "memory_fetch",
+                scope="episodic",
+                count=len(saved),
+                items=list(saved.values())[:10],
+            )
         closed = set(state.get("episodes_closed", []))
         new_episodes = []
         for key, content in saved.items():
@@ -667,12 +741,20 @@ def parts(
         Each request is approved, edited (its content only), or rejected. An invalid reply
         writes nothing and asks again."""
         requests = state["memory_requests"]
+        activity.emit("review_request", review="memory", requests=requests)
         response = interrupt(memory.review_request(requests))
         try:
             decisions = memory.decided(requests, response)
         except ValueError as error:
             log.warning("memory_review_invalid", thread_id=thread(), error=str(error))
+            activity.emit("review_decision", review="memory", decision="invalid", reason=str(error))
             return Command(goto="memory_review")
+        activity.emit(
+            "review_decision",
+            review="memory",
+            decision="submitted",
+            count=len(decisions),
+        )
         source = f"session:{thread()}"
         approved, created = 0, set()
         for asked, args in decisions:
@@ -680,11 +762,25 @@ def parts(
             if not args:
                 continue
             approved += 1
-            await memory.write(runtime.store, kind, args, source)
+            key = await memory.write(runtime.store, kind, args, source)
+            activity.emit(
+                "memory_store",
+                scope="general",
+                action=args["action"],
+                memory_kind=kind,
+                key=key,
+                content=args.get("content"),
+            )
             if args["action"] == "create":
                 created.add(kind)
         if "episodic" in created:
-            await memory.cap(runtime.store, "episodic", settings.memory.max_episodes, source)
+            capped = await memory.cap(
+                runtime.store, "episodic", settings.memory.max_episodes, source
+            )
+            if capped:
+                activity.emit(
+                    "memory_store", scope="episodic", action="archive", count=capped
+                )
         log.info("memory_review", thread_id=thread(), written=approved)
         return Command(goto=END, update={"memory_requests": []})
 
@@ -698,6 +794,7 @@ def parts(
             request["policy_notes"] = notes
         if objections := (state.get("critique") or {}).get("objections"):
             request["open_objections"] = objections
+        activity.emit("review_request", review="action", **request)
         decision = interrupt(request)
         kind = decision.get("decision") if isinstance(decision, dict) else None
         log.info(
@@ -706,6 +803,13 @@ def parts(
             decision=kind,
             reviewer=decision.get("reviewer") if isinstance(decision, dict) else None,
             hash_matches=isinstance(decision, dict) and decision.get("payload_sha256") == expected,
+        )
+        activity.emit(
+            "review_decision",
+            review="action",
+            decision=kind or "invalid",
+            reviewer=decision.get("reviewer") if isinstance(decision, dict) else None,
+            reason=decision.get("reason") if isinstance(decision, dict) else None,
         )
         if kind == "approve" and decision.get("payload_sha256") == expected:
             return Command(goto="act", update={"payload_sha256": expected, "review": decision})
@@ -738,6 +842,13 @@ def parts(
         else:
             log.info("action_done", thread_id=thread(), tool=action["tool"])
             reply, failed_ = update["action_result"], False
+        activity.emit(
+            "action",
+            tool=action["tool"],
+            status=update["status"],
+            result=reply,
+            violations=update.get("violations") or [],
+        )
         messages = action_messages(action, payload_hash(action), reply, failed_)
         return {**update, "messages": messages}
 

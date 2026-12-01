@@ -362,6 +362,8 @@ def print_transcripts(config: str, report: Path) -> None:
     """Write and print the transcript of each case, as for one request."""
     import json
 
+import utils.transport
+import utils.session
     folder = ROOT / "artifacts" / "transcripts"
     folder.mkdir(parents=True, exist_ok=True)
     for run in json.loads(report.read_text("utf-8"))["runs"]:

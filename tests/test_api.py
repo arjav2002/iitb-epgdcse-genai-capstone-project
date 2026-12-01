@@ -4,11 +4,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from langgraph.store.memory import InMemoryStore
-from langgraph_sdk import Auth
 
 from capstone import memory
 from capstone.api import app, store
-from capstone.auth import authenticate
 
 
 @pytest.fixture
@@ -18,20 +16,6 @@ def client():
     with TestClient(app) as http:
         yield http, memory_store
     app.dependency_overrides.clear()
-
-
-async def test_token_is_checked(monkeypatch):
-    monkeypatch.setenv("CAPSTONE_API_TOKEN", "test-token")
-    assert (await authenticate("Bearer test-token"))["identity"] == "operator"
-    for header in (None, "", "Bearer wrong", "Basic test-token", "Bearer t\u00e9st"):
-        with pytest.raises(Auth.exceptions.HTTPException):
-            await authenticate(header)
-
-
-async def test_no_token_configured_fails_closed(monkeypatch):
-    monkeypatch.delenv("CAPSTONE_API_TOKEN", raising=False)
-    with pytest.raises(Auth.exceptions.HTTPException):
-        await authenticate("Bearer anything")
 
 
 async def test_list_freeze_and_forget_memory(client):
@@ -66,53 +50,3 @@ def test_metrics_count_log_events_and_need_no_secret_labels(client):
     assert 'capstone_blocks_total{stage="guardrail_input"}' in body
     assert 'capstone_run_seconds_count{status="done"}' in body
     assert "t1" not in body
-
-
-async def test_only_a_reviewer_answers_a_review_and_the_server_names_the_reviewer(monkeypatch):
-    from types import SimpleNamespace
-
-    from capstone.auth import on_run, on_store, on_thread_update
-
-    monkeypatch.setenv("CAPSTONE_API_TOKEN", "op-token")
-    monkeypatch.setenv("CAPSTONE_REVIEWER_TOKEN", "rv-token")
-    monkeypatch.setenv("CAPSTONE_REVIEWER_NAME", "alice")
-    operator = await authenticate("Bearer op-token")
-    reviewer = await authenticate("Bearer rv-token")
-    assert reviewer["identity"] == "alice"
-
-    def ctx(user, action="create_run"):
-        return SimpleNamespace(
-            user=SimpleNamespace(identity=user["identity"]),
-            permissions=user["permissions"],
-            action=action,
-        )
-
-    def resume():
-        answer = {"decision": "approve", "payload_sha256": "x", "reviewer": "ciso"}
-        return {"kwargs": {"command": {"resume": answer}}}
-
-    await on_run(ctx(operator), {"kwargs": {"input": {"request": "Assess."}}})
-    with pytest.raises(Auth.exceptions.HTTPException):
-        await on_run(ctx(operator), resume())
-    with pytest.raises(Auth.exceptions.HTTPException):
-        await on_run(ctx(reviewer), {"kwargs": {"input": {"request": "Assess."}}})
-    value = resume()
-    await on_run(ctx(reviewer), value)
-    assert value["kwargs"]["command"]["resume"]["reviewer"] == "alice"
-
-    for user in (operator, reviewer):
-        with pytest.raises(Auth.exceptions.HTTPException):
-            await on_thread_update(ctx(user, "update"), {"thread_id": "t1"})
-        await on_thread_update(ctx(user, "update"), {"thread_id": "t1", "action": "interrupt"})
-        with pytest.raises(Auth.exceptions.HTTPException):
-            await on_store(ctx(user, "put"), {})
-        await on_store(ctx(user, "get"), {})
-
-
-def test_the_langgraph_server_mounts_metrics_behind_the_token():
-    """`langgraph dev` and `langgraph build` serve `capstone.api:app` with our auth, so
-    Prometheus scrapes `/capstone/metrics` on the server port with the operator bearer token."""
-    config = json.loads((Path(__file__).parents[1] / "langgraph.json").read_text("utf-8"))
-    assert config["http"] == {"app": "capstone.api:app", "enable_custom_route_auth": True}
-    assert config["auth"]["path"] == "capstone.auth:auth"
-    assert "/capstone/metrics" in {route.path for route in app.routes}

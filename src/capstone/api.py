@@ -1,8 +1,8 @@
 """Routes that LangGraph does not have: list general memory, freeze a playbook, forget, metrics.
 
-The LangGraph server mounts this app (`langgraph.json` -> `http.app`) and applies
-`capstone.auth` to it. Runs, threads, streaming, reviews (`interrupt` and
-`Command(resume=...)`), and resume come from the LangGraph server itself."""
+The LangGraph server mounts this app (`langgraph.json` -> `http.app`). Nothing here is
+authenticated. Runs, threads, streaming, reviews (`interrupt` and `Command(resume=...)`), and
+resume come from the LangGraph server itself."""
 
 from typing import Annotated
 

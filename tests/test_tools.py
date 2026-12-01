@@ -7,7 +7,15 @@ from langchain_core.tools import StructuredTool
 
 from capstone import citations, runtime
 from capstone.runtime import open_graph
-from capstone.tools import UNTRUSTED, TokenBudget, ToolHooks, agent_tools, is_write, load_tools
+from capstone.tools import (
+    SUBAGENT,
+    UNTRUSTED,
+    TokenBudget,
+    ToolHooks,
+    agent_tools,
+    is_write,
+    load_tools,
+)
 
 
 async def test_mcp_tools_load_from_config_with_read_and_write_marks(settings, example_server):
@@ -114,6 +122,20 @@ async def test_a_tool_reply_over_the_limit_goes_back_as_an_error():
     out = await ToolHooks("single", {"get_cve"}, 40).awrap_tool_call(request, handler)
     assert out.status == "error" and "tool_reply_too_large" in out.content
     out = await ToolHooks("single", {"get_cve"}, 100).awrap_tool_call(request, handler)
+    assert out.status != "error" and "x" * 50 in out.content
+
+
+async def test_a_specialist_report_over_the_limit_still_goes_back():
+    specialist = tool("threat_intel", True)
+    specialist.metadata = {**specialist.metadata, SUBAGENT: True}
+    request = SimpleNamespace(
+        tool_call={"name": "threat_intel", "id": "c1", "args": {}}, tool=specialist
+    )
+
+    async def handler(_):
+        return ToolMessage(json.dumps({"text": "x" * 50}), tool_call_id="c1", name="threat_intel")
+
+    out = await ToolHooks("supervisor", {"threat_intel"}, 40).awrap_tool_call(request, handler)
     assert out.status != "error" and "x" * 50 in out.content
 
 

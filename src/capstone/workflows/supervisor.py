@@ -17,7 +17,7 @@ from capstone import citations
 from capstone.graph import RETRY, Models, ask, parts
 from capstone.schemas import Critique, Handoff, InputState, Plan, Report, Result, State
 from capstone.settings import Evidence, Settings
-from capstone.tools import agent_tools
+from capstone.tools import SUBAGENT, agent_tools
 from capstone.workflow import Workflow
 
 
@@ -45,7 +45,7 @@ def specialist(name: str, description: str, agent, keys: Evidence | None = None)
         description=description,
         args_schema=Handoff,
         response_format="content_and_artifact",
-        metadata={"readOnlyHint": True},
+        metadata={"readOnlyHint": True, SUBAGENT: True},
     )
 
 

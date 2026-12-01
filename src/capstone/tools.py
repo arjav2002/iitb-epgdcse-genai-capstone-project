@@ -107,6 +107,11 @@ PLACEHOLDER = re.compile(r"CVE-YYYY-NNNNN|^unknown$", re.IGNORECASE)
 """A tool argument that copies the format example instead of the request's value. The model
 gets an error and calls again with the real id, instead of an empty result it then cites."""
 
+SUBAGENT = "subagent"
+"""Tool metadata key for a specialist that is a tool of the supervisor. Its report cannot
+page, so the reply size gate does not apply to it."""
+
+
 class ToolHooks(AgentMiddleware):
     def __init__(self, agent: str, allowed: set[str], reply_chars: int | None = None):
         super().__init__()
@@ -149,7 +154,8 @@ class ToolHooks(AgentMiddleware):
             result = refusal(call, f"{type(error).__name__}: {error}")
         if isinstance(result, ToolMessage):
             size = len(citations.text(result.content))
-            if self.reply_chars and result.status != "error" and size > self.reply_chars:
+            pages = not (tool is not None and (tool.metadata or {}).get(SUBAGENT))
+            if pages and self.reply_chars and result.status != "error" and size > self.reply_chars:
                 log.warning("tool_reply_too_large", agent=self.agent, tool=call["name"], chars=size)
                 result = refusal(
                     call,

@@ -250,7 +250,7 @@ async def test_the_guard_and_scope_models_get_only_the_masked_request(
 ):
     scoped, guarded = [], []
 
-    async def in_scope(model, scope, text):
+    async def in_scope(model, scope, text, earlier=None):
         scoped.append(text)
         return True
 

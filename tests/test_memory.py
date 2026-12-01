@@ -157,6 +157,21 @@ async def test_forget_a_thread_keeps_general_memory_and_other_threads(store):
     assert list(await memory.listed(store, "semantic")) == [general]
 
 
+async def test_a_memory_case_leaves_memory_as_it_found_it(store):
+    from capstone import evaluation
+
+    before = await write(store)
+    await store.aput(memory.session_namespace("other"), "k", memory.value("semantic", OWNER))
+    saved = await evaluation.take_memory(store)
+    assert await memory.listed(store, "semantic") == {}
+    await write(store, content=OWNER)  # what the case approved at its close
+    await store.aput(memory.session_namespace("case"), "k", memory.value("semantic", FACT))
+    await evaluation.put_memory(store, saved, ["case"])
+    assert list(await memory.listed(store, "semantic")) == [before]
+    left = await memory.namespaces(store, ())
+    assert sorted(left) == sorted([("general", "semantic"), ("session", "other", "semantic")])
+
+
 @pytest.mark.parametrize(
     ("which", "new_prompt", "proposed"),
     [(["planner"], "Plan with care.", {"planner": "Plan with care."}), (["critic"], "", {})],

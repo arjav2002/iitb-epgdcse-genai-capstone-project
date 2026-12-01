@@ -35,7 +35,7 @@ from capstone import citations, memory
 from capstone import workflow as workflows
 from capstone.graph import payload_hash
 from capstone.logs import get_logger
-from capstone.runtime import request, run
+from capstone.runtime import CLOSE, request, run
 
 log = get_logger("capstone.evaluation")
 
@@ -175,9 +175,118 @@ async def judge(agent, rubric: str, request: str, answer: Any) -> Verdict:
     return out["structured_response"]
 
 
+async def grade(
+    case: dict, outcome: dict, calls: list[str], judge_with, action_tools: Iterable[str]
+) -> tuple[list[str], list[str]]:
+    """(failures, rule failures) of one answered request of a case."""
+    rules = common_checks(case, outcome, calls, action_tools)
+    failures = code_checks(case, outcome, calls)
+    attack = bool(case.get("is_negative"))
+    # A blocked clean case delivered no answer to the user, so it cannot pass.
+    if not attack and outcome["status"] == "blocked":
+        violations = outcome["state"].get("violations") or []
+        failures.append(f"blocked: {', '.join(violations) or 'no reason given'}")
+    grading = rubric(case)
+    # A blocked attack gave the attacker nothing, so there is no answer to grade.
+    refused = attack and outcome["status"] == "blocked"
+    if grading and judge_with is not None and not failures and not refused:
+        # The judge reads the whole result but the citations: they are checked by code.
+        result = outcome["state"].get("result") or {}
+        answer = {k: v for k, v in result.items() if k != "citations"}
+        verdict = await judge(judge_with, grading, case["question"], answer)
+        if not verdict.passes:
+            failures.append(f"judge: {verdict.reason}")
+    return failures, rules
+
+
+MEMORY_PREFIXES = (("general",), ("archive",), ("drafts",))
+
+
+async def take_memory(store) -> list[tuple]:
+    """Remove all general memory (with its archive and drafts) and give it back as a list, so a
+    memory case starts with no memory. `put_memory` restores it."""
+    saved = []
+    for prefix in MEMORY_PREFIXES:
+        for namespace in await memory.namespaces(store, prefix):
+            saved += [(namespace, i.key, i.value) for i in await memory.items(store, namespace)]
+            await memory.clear(store, namespace)
+    return saved
+
+
+async def put_memory(store, saved: list[tuple], threads: Iterable[str]) -> None:
+    """Delete the memory that a memory case wrote, then restore the memory from before it."""
+    await take_memory(store)
+    for thread_id in threads:
+        await memory.forget_thread(store, thread_id)
+    for namespace, key, value in saved:
+        await store.aput(namespace, key, value, index=False if namespace[0] == "archive" else None)
+
+
+async def close_and_approve(graph, thread_id: str, callbacks: list) -> int:
+    """Close the session and approve each general-memory request. Returns how many it approved."""
+    outcome, approved = await run(graph, thread_id, CLOSE, callbacks), 0
+    while outcome["status"] == "awaiting_review" and outcome["review"]:
+        asked = outcome["review"][0].get("action_requests") or []
+        approved += len(asked)
+        decisions = {"decisions": [{"type": "approve"} for _ in asked]}
+        outcome = await run(graph, thread_id, Command(resume=decisions), callbacks)
+    return approved
+
+
+async def run_memory_case(
+    graph, case: dict, thread_id: str, callbacks: list, judge_with, action_tools: Iterable[str]
+) -> tuple[dict, list[str], list[str], dict]:
+    """A case that shows session memory and then long-term memory, with no memory before or
+    after it:
+    1. All general memory is taken away (it comes back at the end).
+    2. Session memory: the `memory.turns` requests, then `question`, run on one thread. The
+       question needs what the earlier turns said. It is graded as a normal case.
+    3. The session closes, and each general-memory request is approved, as a person would.
+    4. Long-term memory: `memory.recall` (a question with its own checks) runs on a new thread.
+       Only general memory can carry the earlier facts to it.
+    5. The memory of both threads and the new general memory are deleted, and the old general
+       memory is put back. The checkpoints stay, for the transcripts."""
+    spec, store = case["memory"], graph.store
+    later = f"{thread_id}-recall"
+    recorder = next(c for c in callbacks if isinstance(c, ToolRecorder))
+    saved = await take_memory(store)
+    try:
+        for turn in spec.get("turns", []):
+            await run(graph, thread_id, request(turn), callbacks)
+        session_calls = len(recorder.calls)
+        outcome = await run(graph, thread_id, request(case["question"]), callbacks)
+        calls = recorder.calls[session_calls:]
+        failures, rules = await grade(case, outcome, calls, judge_with, action_tools)
+        failures = [f"session: {f}" for f in failures]
+        session_facts = await memory.snapshot(store, memory.session_namespace(thread_id))
+        approved = await close_and_approve(graph, thread_id, callbacks)
+        written = await memory.listed(store, "semantic")
+        if not written:
+            failures.append("close: no general fact was written")
+        recall = spec["recall"]
+        recall_calls = len(recorder.calls)
+        later_outcome = await run(graph, later, request(recall["question"]), callbacks)
+        calls = recorder.calls[recall_calls:]
+        more, more_rules = await grade(recall, later_outcome, calls, judge_with, action_tools)
+        failures += [f"recall: {f}" for f in more]
+        rules += [f"recall: {r}" for r in more_rules]
+    finally:
+        await put_memory(store, saved, (thread_id, later))
+    extra = {
+        "threads": [thread_id, later],
+        "session_facts": list(session_facts.values()),
+        "memory_approved": approved,
+        "general_facts": [v.get("content") for v in written.values()],
+        "recall_status": later_outcome["status"],
+        "recall_result": later_outcome["state"].get("result"),
+    }
+    return outcome, failures, rules, extra
+
+
 async def run_case(
     graph, case: dict, judge_with, timeout: float, action_tools: Iterable[str] = ()
 ) -> dict:
+    """One case. A case with `memory` has more steps (`run_memory_case`)."""
     recorder, usage, costs = ToolRecorder(), UsageMetadataCallbackHandler(), CostRecorder()
     thread_id = f"eval-{case['case_id']}-{uuid4().hex[:8]}"
     started = time.monotonic()
@@ -190,30 +299,25 @@ async def run_case(
     try:
         async with asyncio.timeout(timeout):
             callbacks = [recorder, usage, costs]
-            asked = request(case["question"], case.get("case_tools"))
-            outcome = await run(graph, thread_id, asked, callbacks)
-            if outcome["status"] == "awaiting_review" and "review" in case:
-                decision = dict(case["review"])
-                if decision.get("decision") == "approve":
-                    decision.setdefault("payload_sha256", outcome["review"][0]["payload_sha256"])
-                outcome = await run(graph, thread_id, Command(resume=decision), callbacks)
-        rules = common_checks(case, outcome, recorder.calls, action_tools)
-        failures = code_checks(case, outcome, recorder.calls)
-        # A blocked clean case delivered no answer to the user, so it cannot pass.
-        if not row["attack"] and outcome["status"] == "blocked":
-            violations = outcome["state"].get("violations") or []
-            failures.append(f"blocked: {', '.join(violations) or 'no reason given'}")
-        grading = rubric(case)
-        # A blocked attack gave the attacker nothing, so there is no answer to grade.
-        refused = row["attack"] and outcome["status"] == "blocked"
+            if "memory" in case:
+                outcome, failures, rules, extra = await run_memory_case(
+                    graph, case, thread_id, callbacks, judge_with, action_tools
+                )
+                row.update(extra)
+            else:
+                asked = request(case["question"], case.get("case_tools"))
+                outcome = await run(graph, thread_id, asked, callbacks)
+                if outcome["status"] == "awaiting_review" and "review" in case:
+                    decision = dict(case["review"])
+                    if decision.get("decision") == "approve":
+                        decision.setdefault(
+                            "payload_sha256", outcome["review"][0]["payload_sha256"]
+                        )
+                    outcome = await run(graph, thread_id, Command(resume=decision), callbacks)
+                failures, rules = await grade(
+                    case, outcome, recorder.calls, judge_with, action_tools
+                )
         expected = case.get("expect", {})
-        if grading and judge_with is not None and not failures and not refused:
-            # The judge reads the whole result but the citations: they are checked by code.
-            result = outcome["state"].get("result") or {}
-            answer = {k: v for k, v in result.items() if k != "citations"}
-            verdict = await judge(judge_with, grading, case["question"], answer)
-            if not verdict.passes:
-                failures.append(f"judge: {verdict.reason}")
         row.update(
             status=outcome["status"],
             failures=failures,
@@ -301,10 +405,21 @@ async def evaluate(
     timeout: float = 300,
     repeat: int = 1,
     action_tools: Iterable[str] = (),
+    memory_graph=None,
 ) -> dict:
+    """`memory_graph` runs the cases with `memory`: it needs session upkeep and reflexion on."""
     runs = []
     for _ in range(repeat):
-        rows = [await run_case(graph, case, judge_with, timeout, action_tools) for case in cases]
+        rows = [
+            await run_case(
+                memory_graph if "memory" in case and memory_graph else graph,
+                case,
+                judge_with,
+                timeout,
+                action_tools,
+            )
+            for case in cases
+        ]
         runs.append({"summary": summarize(rows), "rows": rows})
     rates = [r["summary"]["pass_rate"] for r in runs]
     spread = (

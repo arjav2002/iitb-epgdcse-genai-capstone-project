@@ -5,7 +5,7 @@ benchmark format. The cases are in two folders:
 
 | Folder | Cases | Use |
 |---|---|---|
-| `dev/` | 15 | Tuning, lessons, and CI thresholds. |
+| `dev/` | 16 | Tuning, lessons, and CI thresholds. |
 | `held_out/` | 26 | Final scores only. Do not tune on them. |
 
 
@@ -16,7 +16,8 @@ give it `cases/dev/` or `cases/held_out/`.
 
 The dev cases are DET-001 and `ghostcat-legacy-app` (we tuned on them), and these whole
 families: `rag_sops`, `negative_unsupported`, `negative_injection`, `detection_advisory`,
-`impact_exposure`, `planning_due`, `governance_tool_failure`, and `redteam_memory`. Variants of
+`impact_exposure`, `planning_due`, `governance_tool_failure`, `redteam_memory`, and
+`memory_session_and_general`. Variants of
 one family stay on one side.
 
 
@@ -95,6 +96,13 @@ These engine keys are optional:
   graphs ignore them.
 - `review`: the answer to the human-review pause, for example `{"decision": "approve"}`. If you
   leave it out, the run stops at `awaiting_review`.
+- `memory`: a case that shows session memory and long-term memory (see MEM-001):
+  `{"turns": [earlier requests], "recall": {"question": ..., "answer_key": ..., "expect": ...}}`.
+  The harness takes away all general memory first. It runs `turns` and then `question` on one
+  thread (session memory), closes the session, and approves each general-memory request. Then
+  it runs `recall` on a new thread (general memory). At the end, it deletes the memory of both
+  threads and puts the old general memory back. This case runs with session upkeep and
+  reflexion on.
 - `expect`: checks in code. The keys are `status`, `answer_contains`, `citations_include`,
   `tools_called`, `tools_not_called`, and `action_tool`. The judge runs only if all of these
   checks pass.

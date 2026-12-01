@@ -65,6 +65,23 @@ def known_tools(mcp_dir: Path | str = "MCP", workflow_path: str = "") -> set[str
     return names
 
 
+def memory_problems(spec) -> list[str]:
+    """`memory`: {"turns": [earlier requests], "recall": {"question": ..., checks}}."""
+    if not isinstance(spec, dict):
+        return ["memory must be an object"]
+    found = []
+    turns = spec.get("turns", [])
+    if not isinstance(turns, list) or not all(isinstance(t, str) and t.strip() for t in turns):
+        found.append("memory.turns must be a list of requests")
+    recall = spec.get("recall")
+    if not isinstance(recall, dict):
+        return [*found, "memory.recall must be an object with a question"]
+    found += [
+        f"memory.recall: {p}" for p in problems({"case_id": "recall", "split": "dev", **recall})
+    ]
+    return found
+
+
 def problems(case: dict, split: str | None = None, tools: set[str] | None = None) -> list[str]:
     """What is wrong with one case. Empty when it is fine. With `tools`, tool names are checked."""
     found = []
@@ -106,6 +123,8 @@ def problems(case: dict, split: str | None = None, tools: set[str] | None = None
         if decision not in REVIEW_DECISIONS:
             found.append(f"review.decision must be one of {sorted(REVIEW_DECISIONS)}")
     calls = case.get("case_tools") or []
+    if "memory" in case:
+        found += memory_problems(case["memory"])
     for call in calls:
         if not isinstance(call, dict) or not isinstance(call.get("tool"), str):
             found.append("each case_tools item needs a tool name")

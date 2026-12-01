@@ -366,19 +366,22 @@ def print_transcripts(config: str, report: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for run in json.loads(report.read_text("utf-8"))["runs"]:
         for row in run["rows"]:
-            thread = row.get("thread")
-            if not thread:
-                continue
-            try:
-                text = capstone(config, "transcript", thread).stdout
-            except subprocess.CalledProcessError as error:
-                print(f"[x] transcript of {thread}: {(error.stderr or '').strip()[-300:]}")
-                continue
-            path = folder / f"{thread}.txt"
-            path.write_text(text, "utf-8")
-            print(text)
-            verdict = "passed" if row.get("passed") else f"failed ({row.get('status')})"
-            print(f"[ok] case {row['id']} {verdict}. Transcript of thread {thread}: {path}")
+            for thread in row.get("threads") or [row.get("thread")]:
+                if thread:
+                    write_transcript(config, folder, row, thread)
+
+
+def write_transcript(config: str, folder: Path, row: dict, thread: str) -> None:
+    try:
+        text = capstone(config, "transcript", thread).stdout
+    except subprocess.CalledProcessError as error:
+        print(f"[x] transcript of {thread}: {(error.stderr or '').strip()[-300:]}")
+        return
+    path = folder / f"{thread}.txt"
+    path.write_text(text, "utf-8")
+    print(text)
+    verdict = "passed" if row.get("passed") else f"failed ({row.get('status')})"
+    print(f"[ok] case {row['id']} {verdict}. Transcript of thread {thread}: {path}")
 
 
 def stop_tree(proc: subprocess.Popen) -> None:

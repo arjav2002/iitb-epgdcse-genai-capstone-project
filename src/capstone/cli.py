@@ -7,6 +7,7 @@ import difflib
 import glob
 import json
 import sys
+from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import uuid4
 
@@ -97,7 +98,8 @@ async def evaluate(args) -> int:
     # Eval runs must not propose memory from inside the graph: held-out cases would leak into
     # the playbook. Eval never closes a session, and reflexion is off as well, so no episode is
     # kept. Each case is one turn on a new thread, so no later turn reads a session fact, and
-    # session upkeep is off too. Approved memory is still used. `--reflect` proposes prompt
+    # session upkeep is off too. Approved memory is still used. A case with `memory` is the one
+    # exception: it runs on a second graph (below). `--reflect` proposes prompt
     # changes from failed dev cases only.
     features = settings.features.model_copy(update={"reflexion": False, "session_upkeep": False})
     settings = settings.model_copy(update={"features": features})
@@ -118,9 +120,27 @@ async def evaluate(args) -> int:
         if (settings.models.judge)
         else None
     )
-    async with open_graph(settings) as graph:
+    async with AsyncExitStack() as stack:
+        graph = await stack.enter_async_context(open_graph(settings))
+        memory_graph = None
+        if any("memory" in c for c in cases):
+            # A memory case shows session memory and approved general memory, so it needs
+            # session upkeep and the close, and it reads general memory, not a playbook.
+            on = settings.features.model_copy(
+                update={
+                    "session_memory": True,
+                    "session_upkeep": True,
+                    "reflexion": True,
+                    "episodic_memory": False,
+                    "procedural_memory": False,
+                }
+            )
+            kept = settings.memory.model_copy(update={"playbook": ""})
+            memory_graph = await stack.enter_async_context(
+                open_graph(settings.model_copy(update={"features": on, "memory": kept}))
+            )
         report = await evaluation.evaluate(
-            graph, cases, judge, args.timeout, args.repeat, settings.action_tools
+            graph, cases, judge, args.timeout, args.repeat, settings.action_tools, memory_graph
         )
     report = {"config": settings.version, **report}
     if args.reflect:

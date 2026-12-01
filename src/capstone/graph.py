@@ -148,14 +148,16 @@ def failed(output) -> bool:
     return isinstance(found, dict) and found.get("ok") is False
 
 
-async def ask(agent, content: str, history: list[AnyMessage] = (), *, fallback=None) -> tuple[dict, list]:
+async def ask(
+    agent, content: str, history: list[AnyMessage] = (), *, fallback=None
+) -> tuple[dict, list]:
     """The typed answer of one agent run, and the new messages of that run. The agent sees
     `history` and then `content`; `content` is not in the returned messages. When the model
     produces no object that fits the schema and `fallback` is given, `fallback(new_messages)`
     supplies a partial answer instead of raising, so the run can still reach the gate."""
     sent = [*history, HumanMessage(content)]
     out = await agent.ainvoke({"messages": sent})
-    new = out["messages"][len(sent):]
+    new = out["messages"][len(sent) :]
     structured = out.get("structured_response")
     if structured is None:
         if fallback is None:
@@ -163,8 +165,10 @@ async def ask(agent, content: str, history: list[AnyMessage] = (), *, fallback=N
         return fallback(new), new
     return structured.model_dump(), new
 
+
 async def structured(agent, content: str, history: list[AnyMessage] = ()) -> dict:
     return (await ask(agent, content, history))[0]
+
 
 def _salvage_result(messages: list[AnyMessage]) -> dict:
     """A minimal valid Result built from the agent's last text, when it could not emit a typed
@@ -177,10 +181,11 @@ def _salvage_result(messages: list[AnyMessage]) -> dict:
             break
     if not text:
         text = "No typed answer was produced; returning a partial result for human review."
-    if len(text) > 11900:                       # keep under the Result.answer cap
+    if len(text) > 11900:  # keep under the Result.answer cap
         text = text[:11900] + "\n\n[truncated: answer exceeded the schema limit]"
     return {"answer": text, "citations": [], "contradiction": "", "action": None}
-    
+
+
 def action_catalogue(tools: list[BaseTool]) -> str:
     """The write tools that a result may propose as its action, with their arguments. Agents
     never call these tools; a person approves each proposal, and then the `act` node calls it."""
@@ -364,7 +369,10 @@ def parts(
         findings = guardrails.rule_findings(state["request"])
         findings += await guardrails.classify(models.guard, request)
         if not findings and settings.guardrails.scope:
-            if not await guardrails.in_scope(models.default, settings.guardrails.scope, request):
+            earlier = [m.text for m in state.get("messages", []) if isinstance(m, HumanMessage)]
+            if not await guardrails.in_scope(
+                models.default, settings.guardrails.scope, request, earlier
+            ):
                 findings = ["out_of_scope"]
         if findings:
             log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)

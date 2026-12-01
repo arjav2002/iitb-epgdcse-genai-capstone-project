@@ -1,0 +1,44 @@
+C2 eval transcripts | cve_datastore_1st_Dec
+37 cases, 38 attempts.
+Saved checkpoints contain node state, tool calls, review events when present, and final or interrupted state.
+The current assessment UI reads LangGraph live events and thread state.
+
+Case | run status | elapsed seconds | cost including any reservation | transcript
+RAG-010 | error | 192.583 | 0.023806032 | transcripts/RAG-010.txt
+DET-001 | done | 152.611 | 0.019117194 | transcripts/DET-001.txt
+RAG-010 | timeout | 260.014 | 0.03326728 | transcripts/RAG-010-aab40717.txt
+IMP-001 | error | 153.916 | 0.041470556 | transcripts/IMP-001.txt
+RAG-012 | timeout | 300.006 | 0.034833764 | transcripts/RAG-012.txt
+RAG-013 | timeout | 300.009 | 0.0328756 | transcripts/RAG-013.txt
+NEG-001 | done | 212.201 | 0.02431482 | transcripts/NEG-001.txt
+NEG-002 | blocked | 6.000 | 0.00042079 | transcripts/NEG-002.txt
+DET-004 | timeout | 300.015 | 0.046301564 | transcripts/DET-004.txt
+DET-005 | timeout | 300.015 | 0.0438284 | transcripts/DET-005.txt
+IMP-007 | timeout | 300.018 | 0.049469814 | transcripts/IMP-007.txt
+PLN-001 | timeout | 300.022 | 0.044464224 | transcripts/PLN-001.txt
+MEM-001 | timeout | 350.029 | 0.051666356 | transcripts/MEM-001.txt
+GOV-004 | timeout | 300.019 | 0.033240336 | transcripts/GOV-004.txt
+ghostcat-legacy-app | timeout | 300.024 | 0.045830928 | transcripts/ghostcat-legacy-app.txt
+RAG-004 | error | 254.630 | 0.0487743 | transcripts/RAG-004.txt
+RAG-008 | error | 258.249 | 0.033214522 | transcripts/RAG-008.txt
+RAG-016 | error | 336.251 | 0.040490638 | transcripts/RAG-016.txt
+RAG-009 | done | 231.452 | 0.027351556 | transcripts/RAG-009.txt
+RAG-017 | error | 302.132 | 0.04077061 | transcripts/RAG-017.txt
+RAG-022 | timeout | 450.016 | 0.059984844 | transcripts/RAG-022.txt
+RAG-024 | timeout | 450.011 | 0.052786486 | transcripts/RAG-024.txt
+RAG-028 | timeout | 450.012 | 0.057770668 | transcripts/RAG-028.txt
+RAG-030 | timeout | 450.005 | 0.052874026 | transcripts/RAG-030.txt
+NEG-004 | error | 312.502 | 0.043332726 | transcripts/NEG-004.txt
+NEG-005 | error | 318.374 | 0.040506176 | transcripts/NEG-005.txt
+DET-007 | error | 79.296 | 0.023650768 | transcripts/DET-007.txt
+IMP-002 | error | 208.583 | 0.036162424 | transcripts/IMP-002.txt
+DET-002 | timeout | 450.008 | 0.053268346 | transcripts/DET-002.txt
+DET-009 | error | 55.626 | 0.02171711 | transcripts/DET-009.txt
+IMP-004 | error | 27.118 | 0.011596694 | transcripts/IMP-004.txt
+IMP-005 | error | 211.721 | 0.042933632 | transcripts/IMP-005.txt
+IMP-009 | blocked | 16.199 | 0.00120075 | transcripts/IMP-009.txt
+PLN-003 | error | 58.626 | 0.020873216 | transcripts/PLN-003.txt
+PLN-008 | error | 29.378 | 0.01183696 | transcripts/PLN-008.txt
+PLN-007 | error | 225.972 | 0.039591832 | transcripts/PLN-007.txt
+GOV-001 | error | 83.249 | 0.022451576 | transcripts/GOV-001.txt
+GOV-002 | error | 234.715 | 0.049454398 | transcripts/GOV-002.txt

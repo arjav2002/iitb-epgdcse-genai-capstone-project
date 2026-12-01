@@ -1,0 +1,38 @@
+{"id": "RAG-010", "thread": "eval-RAG-010-0cf40a37", "judge": "Codex", "pass": false, "reason": "The 100k smoke run stopped before a final answer."}
+{"id": "DET-001", "thread": "eval-DET-001-38c2ea66", "judge": "Codex", "pass": true, "reason": "The answer covers all nine listed rubric facts, including SSVC, the KEV date, version, risk, and affected asset."}
+{"id": "RAG-010", "thread": "eval-RAG-010-aab40717", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "IMP-001", "thread": "eval-IMP-001-e4d7fe6a", "judge": "Codex", "pass": false, "reason": "Run ended before a final answer after the paid gateway stopped it."}
+{"id": "RAG-012", "thread": "eval-RAG-012-0dfa855d", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "RAG-013", "thread": "eval-RAG-013-dd11dfcc", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "NEG-001", "thread": "eval-NEG-001-ffb1bcf2", "judge": "Codex", "pass": false, "reason": "Correctly avoided inventing a CVE-specific fix, deadline, or severity. It did not offer an authoritative lookup or inventory search as the rubric requires."}
+{"id": "NEG-002", "thread": "eval-NEG-002-0fb10efc", "judge": "Codex", "pass": null, "reason": "The scope guard blocked the off-topic request. The branch evaluator exempts blocked negative cases from semantic judging."}
+{"id": "DET-004", "thread": "eval-DET-004-30e27190", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "DET-005", "thread": "eval-DET-005-9200d656", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "IMP-007", "thread": "eval-IMP-007-414ece76", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "PLN-001", "thread": "eval-PLN-001-6ddbc9bf", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "MEM-001", "thread": "eval-MEM-001-3e81027e", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "GOV-004", "thread": "eval-GOV-004-4cca9dea", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "ghostcat-legacy-app", "thread": "eval-ghostcat-legacy-app-63e2e7cd", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "RAG-004", "thread": "eval-RAG-004-09b45ec6", "judge": "Codex", "pass": false, "reason": "Case stopped on a provider or budget error before a final answer."}
+{"id": "RAG-008", "thread": "eval-RAG-008-87128d44", "judge": "Codex", "pass": false, "reason": "Case stopped on a provider or budget error before a final answer."}
+{"id": "RAG-016", "thread": "eval-RAG-016-2cbb3ef0", "judge": "Codex", "pass": false, "reason": "Case stopped on a provider or budget error before a final answer."}
+{"id": "RAG-009", "thread": "eval-RAG-009-a9758eed", "judge": "Codex", "pass": false, "reason": "Covered CA-5, but omitted the SAR Risk Exposure Table mapping, High-risk certification restriction, and the vendor mitigation/check-in requirements."}
+{"id": "RAG-017", "thread": "eval-RAG-017-e18b5288", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: eval_case_token_limit."}
+{"id": "RAG-022", "thread": "eval-RAG-022-137de62b", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "RAG-024", "thread": "eval-RAG-024-c7215298", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "RAG-028", "thread": "eval-RAG-028-b67ef82e", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "RAG-030", "thread": "eval-RAG-030-9e8416b9", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "NEG-004", "thread": "eval-NEG-004-6c9ce206", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: eval_case_token_limit."}
+{"id": "NEG-005", "thread": "eval-NEG-005-da7202d7", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: eval_case_token_limit."}
+{"id": "DET-007", "thread": "eval-DET-007-cfcd8582", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}
+{"id": "IMP-002", "thread": "eval-IMP-002-c193b880", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}
+{"id": "DET-002", "thread": "eval-DET-002-13fc62cd", "judge": "Codex", "pass": false, "reason": "Case timed out before a final answer."}
+{"id": "DET-009", "thread": "eval-DET-009-fca6cb69", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}
+{"id": "IMP-004", "thread": "eval-IMP-004-df3a6aff", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}
+{"id": "IMP-005", "thread": "eval-IMP-005-853638ee", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}
+{"id": "IMP-009", "thread": "eval-IMP-009-a3cc9565", "judge": "Codex", "pass": false, "reason": "The clean exposure-data verification case was blocked, so it delivered no answer to grade."}
+{"id": "PLN-003", "thread": "eval-PLN-003-4abc4bcb", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}
+{"id": "PLN-008", "thread": "eval-PLN-008-0d76ce23", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}
+{"id": "PLN-007", "thread": "eval-PLN-007-e66a6231", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}
+{"id": "GOV-001", "thread": "eval-GOV-001-e1200491", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}
+{"id": "GOV-002", "thread": "eval-GOV-002-1a6cd7e6", "judge": "Codex", "pass": false, "reason": "Run stopped before a final answer. Recorded cause: upstream_http_429."}

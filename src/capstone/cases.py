@@ -47,16 +47,11 @@ def mcp_tools(mcp_dir: Path | str = "MCP") -> dict[str, Tool]:
 
 
 def writes(call: ast.Call | None) -> bool:
-    """`readOnlyHint=False` in the annotations. Without hints, the `[server | write]` tag at the
-    end of the description."""
     for keyword in call.keywords if call else []:
         if keyword.arg == "annotations" and isinstance(keyword.value, ast.Call):
             for hint in keyword.value.keywords:
                 if hint.arg == "readOnlyHint" and isinstance(hint.value, ast.Constant):
                     return hint.value.value is False
-    for keyword in call.keywords if call else []:
-        if keyword.arg == "description" and isinstance(keyword.value, ast.Constant):
-            return str(keyword.value.value).rstrip().endswith("| write]")
     return False
 
 

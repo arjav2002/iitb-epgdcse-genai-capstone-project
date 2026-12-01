@@ -8,6 +8,8 @@
     uv run python scripts/start.py --provider local --base-url http://host:8000/v1 --model m
     uv run python scripts/start.py --thread <id> --refresh   # rewrite that thread's file only
     uv run python scripts/start.py --api                     # then keep the LangGraph API running
+    uv run python scripts/start.py --case DET-001            # score one eval case (cases/dev/)
+    uv run python scripts/start.py --eval cases/dev/         # score all the cases of a folder
 
 Settings: `--config NAME` activates `configs/NAME.json` (`cve` paid OpenRouter, `free` free
 OpenRouter models, `local` a local server, `base`). To add a setting, add a file to `configs/`.
@@ -32,6 +34,9 @@ Steps:
    checkpoint as it is saved, in JSON (`capstone.checkpoint_log`).
 5. With `--api`, start `langgraph dev` (API and Studio on port 2024) and wait.
 
+With `--eval` or `--case`, steps 3 and 4 change: the script scores the cases with
+`capstone eval` and writes the report to `artifacts/eval/<thread>.json` (or `--out`).
+
 Ctrl+C stops what this script started."""
 
 import argparse
@@ -47,6 +52,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parent.parent
 BIN = Path(sys.executable).parent
 DEFAULT_REQUEST = "Assess CVE-2021-44228 (Log4Shell) for our assets and propose a decision."
+DEFAULT_CASES = "cases/dev/"
 WAIT = 300  # rag_mcp loads two local models on the CPU first
 CONFIGS = ROOT / "configs"
 LOCAL_URL = "http://127.0.0.1:11434/v1"
@@ -201,15 +207,35 @@ def main() -> int:
     parser.add_argument("--workflow", help="The workflow, as module:Class.")
     parser.add_argument("--thread", help="The thread id. The default is a new id.")
     parser.add_argument(
-        "--out", help="The transcript file. Default: artifacts/transcripts/<thread>.txt"
+        "--out",
+        help="The transcript file, or with --eval the report file. "
+        "Default: artifacts/transcripts/<thread>.txt or artifacts/eval/<thread>.json",
     )
     parser.add_argument(
         "--refresh", action="store_true", help="Only rewrite the transcript of --thread (no run)."
     )
     parser.add_argument("--api", action="store_true", help="Then run `langgraph dev` and wait.")
+    parser.add_argument(
+        "--eval",
+        metavar="CASES",
+        help=f"Score eval cases (a JSONL file or a folder) instead of a request. "
+        f"With --case only, the default is {DEFAULT_CASES}.",
+    )
+    parser.add_argument(
+        "--case", action="append", help="Only this eval case ID. Give it again for more cases."
+    )
+    parser.add_argument("--repeat", type=int, help="Eval: run each case this many times.")
+    parser.add_argument("--min-pass-rate", type=float, help="Eval: fail below this pass rate.")
+    parser.add_argument(
+        "--reflect", action="store_true", help="Eval: propose prompt changes from failed cases."
+    )
     args = parser.parse_args()
     if args.refresh and not args.thread:
         parser.error("--refresh needs --thread")
+    if args.case and not args.eval:
+        args.eval = DEFAULT_CASES
+    if args.eval and (args.refresh or args.api):
+        parser.error("--eval does not go with --refresh or --api")
 
     os.chdir(ROOT)
     sys.path.insert(0, str(ROOT / "src"))
@@ -229,6 +255,8 @@ def main() -> int:
     )
     if not preflight(settings):
         return 1
+    if args.eval:
+        return run_eval(args, settings, thread)
     default = ROOT / "artifacts" / "transcripts" / f"{thread}.txt"
     out = Path(args.out).resolve() if args.out else default
     print(f"[..] thread {thread}")
@@ -277,6 +305,53 @@ def main() -> int:
     finally:
         if servers is not None:
             stop_tree(servers)
+    return 0
+
+
+def run_eval(args, settings, thread: str) -> int:
+    """Start the servers, score the cases with `capstone eval`, and write one report file."""
+    default = ROOT / "artifacts" / "eval" / f"{thread}.json"
+    out = Path(args.out).resolve() if args.out else default
+    extra = [f"--case={c}" for c in args.case or []]
+    if args.repeat:
+        extra += ["--repeat", str(args.repeat)]
+    if args.min_pass_rate is not None:
+        extra += ["--min-pass-rate", str(args.min_pass_rate)]
+    if args.reflect:
+        extra.append("--reflect")
+    print(f"[..] eval {args.eval} {' '.join(args.case or [])}".rstrip())
+    print(f"     report file: {out}")
+    servers = start_servers(settings, args.config)
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "capstone.cli",
+                "--config",
+                args.config,
+                "--log-level",
+                "WARNING",
+                "eval",
+                args.eval,
+                "--out",
+                str(out),
+                *extra,
+            ],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            text=True,
+            encoding="utf-8",
+        )
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if servers is not None:
+            stop_tree(servers)
+    if result.returncode:
+        print(f"[x] capstone eval failed with code {result.returncode}")
+        return 1
+    print(f"[ok] eval report written to one file: {out}")
     return 0
 
 

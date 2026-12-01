@@ -159,7 +159,13 @@ uv run python scripts/start.py --config local "Your request"
 uv run python scripts/start.py --model openai/gpt-4.1 --api-key sk-or-... "Your request"
 uv run python scripts/start.py --thread <thread> --refresh     # rewrite the same file, no run
 uv run python scripts/start.py --api "Your request"            # then keep langgraph dev running
+uv run python scripts/start.py --config free --case DET-001    # score one case of cases/dev/
+uv run python scripts/start.py --eval cases/held_out/ --repeat 3 --out artifacts/e1-c0.json
 ```
+
+With `--eval CASES` or `--case ID`, the script starts the servers, scores the cases with
+`capstone eval`, and writes the report to `artifacts/eval/<thread>.json` (or `--out`).
+`--repeat`, `--min-pass-rate`, and `--reflect` go to `capstone eval`.
 
 With an override, the script writes the config that it uses to `artifacts/configs/<thread>.json`.
 A run that waits for a review prints the `capstone review` command. After the review, run
@@ -210,7 +216,7 @@ Do the steps in this order:
 1. Dev phase. Run the dev cases, and change the agent only on what you see here:
 
    ```
-   uv run capstone --config configs/cve.json eval cases/dev/ --reflect
+   uv run python scripts/start.py --eval cases/dev/ --reflect
    ```
 
    `--reflect` proposes prompt changes from the failed cases. Review them as a code change.
@@ -223,7 +229,7 @@ Do the steps in this order:
    them:
 
    ```
-   uv run capstone --config configs/experiments/e1-c0.json eval cases/held_out/ --repeat 3 --out artifacts/e1-c0.json
+   uv run python scripts/start.py --config configs/experiments/e1-c0.json --eval cases/held_out/ --repeat 3 --out artifacts/e1-c0.json
    ```
 
    `eval` does not close a session, so held-out cases never become memory.

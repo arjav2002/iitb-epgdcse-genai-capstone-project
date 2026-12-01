@@ -17,13 +17,13 @@ file (`eval --out`). To make one table of the reports, run
 | 2026-11-28 | Kavan, `fix/prompt-config` | C2 with `gpt-oss-safeguard-20b` | Saved answers and `SNAPSHOT-EXPOSURE-03` | guard comparison, live run | Safeguard allowed 2 defensive answers that Llama Guard blocked. Live run passed, 23,089 tokens, $0.0065 | Safeguard enabled in `cve.json` |
 | 2026-11-28 | Kavan, `fix/prompt-config` | C2, Ghostcat case | 1 dev | retries at 160k and 240k token caps | Stopped at the supervisor limits | None. A passing setup is not found |
 | 2026-11 | `3c73995` | C1, several models | `DET-001` | `eval case.jsonl --repeat 3` | See [evals/det-001-c1/README.md](../evals/det-001-c1/README.md) | Citation quote fix, Ollama tool-call fix, decision-brief prompt. DET-001 is now a dev case |
-| 2026-12-01 | `7374f99` | C1, `free.json` (`nemotron-3-ultra:free`, judge `ernie-5.5-flash:free`) | `MEM-001` | `start.py --config free --case MEM-001` | Failed (blocked), 51,074 tokens, $0. See the memory finding below. Report `artifacts/eval/f5d6758f9ca44a15a88259daac17a484.json` | None yet |
+| 2026-12-01 | `7374f99` | C1, `free.json` (`nemotron-3-ultra:free`, judge `ernie-5.5-flash:free`) | `MEM-001` | `start.py --config free --case MEM-001` | Failed (blocked), 51,074 tokens, $0. See the memory finding below. Report `artifacts/eval/f5d6758f9ca44a15a88259daac17a484.json` | None yet. The recall part of `MEM-001` must ask for a general fact |
 
 
-## Finding: memory facts cannot be cited, and the close drops specific facts
+## Finding: memory facts cannot be cited
 
-`MEM-001` shows two engine gaps. The case is fair: the session and recall questions ask only
-for facts that the user gave, or that a tool returned.
+`MEM-001` shows one engine gap. Its session question is fair: it asks only for facts that the
+user gave, or that a tool returned.
 
 
 **Session memory works, but its answer is blocked.** Session upkeep kept the user's fact
@@ -36,17 +36,18 @@ a tool returned in the run (`citation_unknown_passage`). With `answer_needs_cita
 correct answer that comes from memory is always blocked.
 
 
-**The close drops the specific fact.** Reflexion proposed 4 general facts, and the harness
-approved all of them. All 4 were generic (for example "change ticket tracks fix for
-vulnerability affecting a service"). CHG-48213 was not among them.
+**The close works as designed.** Reflexion proposed 4 general facts, and the harness approved
+all of them. All 4 were generic (for example "change ticket tracks fix for vulnerability
+affecting a service"). CHG-48213 was not among them, and that is correct: general memory
+holds only general knowledge, not facts about one case (`MEMORY_POLICY.md`).
 
 
-So the new thread could not recall the ticket. It used its token budget on tool calls, and
-it was blocked with `answer_without_citations`.
+**So the recall part of `MEM-001` is wrong.** It asks a new thread for CHG-48213, a fact about
+one case, which by design does not go into general memory. The recall question must ask for
+a general fact or lesson that the session teaches.
 
 
-To decide: how memory facts become citable evidence, and whether the general-memory curator
-must keep user-given specific facts or only general knowledge (`docs/MEMORY_POLICY.md`).
+To decide: how memory facts become citable evidence.
 The transcripts are in [eval-traces/mem-001/](eval-traces/mem-001/).
 
 

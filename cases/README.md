@@ -97,10 +97,14 @@ These engine keys are optional:
 - `review`: the answer to the human-review pause, for example `{"decision": "approve"}`. If you
   leave it out, the run stops at `awaiting_review`.
 - `memory`: a case that shows session memory and long-term memory (see MEM-001):
-  `{"turns": [earlier requests], "recall": {"question": ..., "answer_key": ..., "expect": ...}}`.
+  `{"turns": [earlier requests], "recall": {"question": ..., "answer_key": ..., "expect": ...},
+  "general_contains": [texts], "general_excludes": [texts]}`.
   The harness takes away all general memory first. It runs `turns` and then `question` on one
-  thread (session memory), closes the session, and approves each general-memory request. Then
-  it runs `recall` on a new thread (general memory). At the end, it deletes the memory of both
+  thread. The agents see no thread history, so `question` can use the earlier turns only
+  through session memory. Then it closes the session and approves each general-memory request.
+  General memory must hold each `general_contains` text, for example a team rule, and no
+  `general_excludes` text, for example a ticket of the session. Then it runs `recall` on a new
+  thread (general memory). At the end, it deletes the memory of both
   threads and puts the old general memory back. This case runs with session upkeep and
   reflexion on.
 - `expect`: checks in code. The keys are `status`, `answer_contains`, `citations_include`,

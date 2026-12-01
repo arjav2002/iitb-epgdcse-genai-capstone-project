@@ -172,6 +172,16 @@ async def test_a_memory_case_leaves_memory_as_it_found_it(store):
     assert sorted(left) == sorted([("general", "semantic"), ("session", "other", "semantic")])
 
 
+def test_a_memory_case_checks_its_general_memory_texts():
+    from capstone.cases import memory_problems
+
+    recall = {"question": "q", "expect": {"answer_contains": ["x"]}}
+    assert memory_problems({"turns": ["t"], "general_excludes": ["CHG-1"], "recall": recall}) == []
+    assert memory_problems({"general_contains": "rule", "recall": recall}) == [
+        "memory.general_contains must be a list of texts"
+    ]
+
+
 @pytest.mark.parametrize(
     ("which", "new_prompt", "proposed"),
     [(["planner"], "Plan with care.", {"planner": "Plan with care."}), (["critic"], "", {})],

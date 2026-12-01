@@ -125,7 +125,9 @@ async def evaluate(args) -> int:
         memory_graph = None
         if any("memory" in c for c in cases):
             # A memory case shows session memory and approved general memory, so it needs
-            # session upkeep and the close, and it reads general memory, not a playbook.
+            # session upkeep and the close, and it reads general memory, not a playbook. It
+            # shows no thread history (`history_tokens` 0), so an earlier turn reaches a later
+            # one only through session memory.
             on = settings.features.model_copy(
                 update={
                     "session_memory": True,
@@ -135,7 +137,9 @@ async def evaluate(args) -> int:
                     "procedural_memory": False,
                 }
             )
-            kept = settings.memory.model_copy(update={"playbook": ""})
+            kept = settings.memory.model_copy(
+                update={"playbook": "", "history_tokens": 0, "summarize": False}
+            )
             memory_graph = await stack.enter_async_context(
                 open_graph(settings.model_copy(update={"features": on, "memory": kept}))
             )

@@ -66,13 +66,18 @@ def known_tools(mcp_dir: Path | str = "MCP", workflow_path: str = "") -> set[str
 
 
 def memory_problems(spec) -> list[str]:
-    """`memory`: {"turns": [earlier requests], "recall": {"question": ..., checks}}."""
+    """`memory`: {"turns": [earlier requests], "recall": {"question": ..., checks},
+    "general_contains": [texts], "general_excludes": [texts]}."""
     if not isinstance(spec, dict):
         return ["memory must be an object"]
     found = []
     turns = spec.get("turns", [])
     if not isinstance(turns, list) or not all(isinstance(t, str) and t.strip() for t in turns):
         found.append("memory.turns must be a list of requests")
+    for key in ("general_contains", "general_excludes"):
+        texts = spec.get(key, [])
+        if not isinstance(texts, list) or not all(isinstance(t, str) and t.strip() for t in texts):
+            found.append(f"memory.{key} must be a list of texts")
     recall = spec.get("recall")
     if not isinstance(recall, dict):
         return [*found, "memory.recall must be an object with a question"]

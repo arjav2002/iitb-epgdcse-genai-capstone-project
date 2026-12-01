@@ -19,6 +19,7 @@ file (`eval --out`). To make one table of the reports, run
 | 2026-11 | `3c73995` | C1, several models | `DET-001` | `eval case.jsonl --repeat 3` | See [evals/det-001-c1/README.md](../evals/det-001-c1/README.md) | Citation quote fix, Ollama tool-call fix, decision-brief prompt. DET-001 is now a dev case |
 | 2026-12-01 | `7374f99` | C1, `free.json` (`nemotron-3-ultra:free`, judge `ernie-5.5-flash:free`) | `MEM-001` | `start.py --config free --case MEM-001` | Failed (blocked), 51,074 tokens, $0. See the memory finding below. Report `artifacts/eval/f5d6758f9ca44a15a88259daac17a484.json` | None yet. The recall part of `MEM-001` must ask for a general fact |
 | 2026-12-01 | `ace542b` and the `MEM-001` rewrite | C1, `free.json` | `MEM-001` (new) | `start.py --config free --case MEM-001` | Session part passed, with no thread history. Close and recall failed, 51,942 tokens, $0. Report `artifacts/eval/c77182ad44d14d2ca1fcbe81eaa3b116.json` | None yet. See "The close removes the value of a rule" below |
+| 2026-12-01 | `cbfd2a6` | C1, `free.json` | `MEM-001` (normal history) | `start.py --config free --case MEM-001` | Session part passed: session memory held CHG-48213 and the rule. The close kept only 2 Log4Shell facts and dropped the rule. The recall answered "the P1 label". 43,113 tokens, $0. Report `artifacts/eval/576b0cda7a454d679a8bf67263be7121.json` | None yet |
 
 
 ## Finding: memory facts cannot be cited

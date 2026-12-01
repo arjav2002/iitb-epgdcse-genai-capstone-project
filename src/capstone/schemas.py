@@ -82,7 +82,10 @@ class Result(Strict):
 
     answer: Annotated[
         Answer,
-        Field(description="A concise executive summary; put per-asset detail in `assets`."),
+        Field(
+            description="The answer to the request, in sentences, with each fact that it asks "
+            "for and its value. Not a title. Per-asset rows also go in `assets`."
+        ),
     ]
     assets: Annotated[list[AssetAction], Field(max_length=100)] = []
     """Each affected asset and its remediation; keeps `answer` short on multi-asset runs."""

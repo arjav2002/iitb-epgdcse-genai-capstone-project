@@ -163,8 +163,8 @@ US = """"Us" is our estate: the assets in our inventory, and our risk, priority,
 them."""
 
 
-BRIEF = """Write each answer as a remediation analyst's decision brief. A request about a CVE
-asks for this brief, even when it names fewer facts:
+BRIEF = """Write each answer as a remediation analyst's decision brief, in sentences in `answer`,
+with no title. A request about a CVE asks for this brief, even when it names fewer facts:
 - Severity: the CVSS score and rating.
 - Exploitation: the KEV status with its date added and due date, each SSVC value
   (exploitation, automatable, technical impact), EPSS, public exploits, and ransomware use.

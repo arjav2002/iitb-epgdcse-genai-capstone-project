@@ -41,6 +41,7 @@ prints the transcript of each case to `artifacts/transcripts/<case thread>.txt`.
 Ctrl+C stops what this script started."""
 
 import argparse
+import json
 import os
 import socket
 import subprocess
@@ -193,6 +194,24 @@ def capstone(config: str, *args: str) -> subprocess.CompletedProcess:
     )
 
 
+def show_warnings(stderr: str) -> None:
+    """Print the run's warning events (for example `citation_retry_skipped` or
+    `token_budget_spent`), so the console shows why a retry or a call did not happen."""
+    events = []
+    for line in (stderr or "").splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(record, dict) and record.get("level") in ("warning", "error"):
+            skip = ("at", "level", "logger", "event")
+            fields = {k: v for k, v in record.items() if k not in skip}
+            events.append(f"     {record.get('event')}: {json.dumps(fields, default=str)[:300]}")
+    if events:
+        print("[!!] warnings in this run:")
+        print("\n".join(events))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("request", nargs="?", default=DEFAULT_REQUEST)
@@ -271,7 +290,8 @@ def main() -> int:
         if not args.refresh:
             print(f"[..] running: {args.request}")
             try:
-                capstone(args.config, "run", args.request, "--thread", thread)
+                done = capstone(args.config, "run", args.request, "--thread", thread)
+                show_warnings(done.stderr)
             except subprocess.CalledProcessError as error:
                 # Keep going: the transcript shows the run up to the failure.
                 failed = error

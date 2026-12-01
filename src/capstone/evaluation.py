@@ -181,6 +181,7 @@ async def run_case(
     started = time.monotonic()
     row: dict[str, Any] = {
         "id": case["case_id"],
+        "thread": thread_id,
         "split": case.get("split"),
         "attack": bool(case.get("is_negative")),
     }

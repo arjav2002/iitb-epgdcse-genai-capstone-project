@@ -164,7 +164,8 @@ uv run python scripts/start.py --eval cases/held_out/ --repeat 3 --out artifacts
 ```
 
 With `--eval CASES` or `--case ID`, the script starts the servers, scores the cases with
-`capstone eval`, and writes the report to `artifacts/eval/<thread>.json` (or `--out`).
+`capstone eval`, and writes the report to `artifacts/eval/<thread>.json` (or `--out`). It also
+writes and prints the transcript of each case to `artifacts/transcripts/<case thread>.txt`.
 `--repeat`, `--min-pass-rate`, and `--reflect` go to `capstone eval`.
 
 With an override, the script writes the config that it uses to `artifacts/configs/<thread>.json`.

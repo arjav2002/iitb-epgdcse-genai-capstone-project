@@ -35,7 +35,8 @@ Steps:
 5. With `--api`, start `langgraph dev` (API and Studio on port 2024) and wait.
 
 With `--eval` or `--case`, steps 3 and 4 change: the script scores the cases with
-`capstone eval` and writes the report to `artifacts/eval/<thread>.json` (or `--out`).
+`capstone eval`, writes the report to `artifacts/eval/<thread>.json` (or `--out`), and writes and
+prints the transcript of each case to `artifacts/transcripts/<case thread>.txt`.
 
 Ctrl+C stops what this script started."""
 
@@ -348,11 +349,36 @@ def run_eval(args, settings, thread: str) -> int:
     finally:
         if servers is not None:
             stop_tree(servers)
+    if out.is_file():
+        print_transcripts(args.config, out)
     if result.returncode:
         print(f"[x] capstone eval failed with code {result.returncode}")
         return 1
     print(f"[ok] eval report written to one file: {out}")
     return 0
+
+
+def print_transcripts(config: str, report: Path) -> None:
+    """Write and print the transcript of each case, as for one request."""
+    import json
+
+    folder = ROOT / "artifacts" / "transcripts"
+    folder.mkdir(parents=True, exist_ok=True)
+    for run in json.loads(report.read_text("utf-8"))["runs"]:
+        for row in run["rows"]:
+            thread = row.get("thread")
+            if not thread:
+                continue
+            try:
+                text = capstone(config, "transcript", thread).stdout
+            except subprocess.CalledProcessError as error:
+                print(f"[x] transcript of {thread}: {(error.stderr or '').strip()[-300:]}")
+                continue
+            path = folder / f"{thread}.txt"
+            path.write_text(text, "utf-8")
+            print(text)
+            verdict = "passed" if row.get("passed") else f"failed ({row.get('status')})"
+            print(f"[ok] case {row['id']} {verdict}. Transcript of thread {thread}: {path}")
 
 
 def stop_tree(proc: subprocess.Popen) -> None:

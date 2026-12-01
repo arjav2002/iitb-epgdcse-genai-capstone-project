@@ -43,7 +43,7 @@
     "tool_calls": 6,
     "revision_rounds": 2,
     "replans": 1,
-    "run_tokens": 36000
+    "run_tokens": 50000
   },
   "features": {
     "critic": true,

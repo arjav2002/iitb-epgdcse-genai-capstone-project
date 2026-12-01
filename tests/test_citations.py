@@ -110,37 +110,27 @@ def test_a_quote_can_join_lines_with_a_space():
 
 def test_a_quote_of_json_can_leave_out_the_quote_marks():
     evidence = {"score_risk": '{"risk_score": 90.0, "priority": "P1", "factors": {}}'}
-    good = ['"risk_score": 90.0', "risk_score: 90.0, priority: P1", "P1"]
+    good = ['"risk_score": 90.0', "risk_score: 90.0, priority: P1"]
     assert citations.check([{"passage_id": "score_risk", "quote": q} for q in good], evidence) == []
     bad = [{"passage_id": "score_risk", "quote": "risk_score: 90.0 priority: P1"}]
     assert citations.check(bad, evidence) == ["citation_quote_not_in_passage:score_risk"]
 
 
-def test_a_quote_can_join_whole_fields_of_a_json_reply():
+def test_parts_of_a_json_reply_that_are_not_next_to_each_other_need_two_citations():
     reply = {
         "risk_score": 90.0,
         "priority": "P1",
-        "factors": {"in_kev": True},
-        "context": {"installed_versions": ["2.14.1"], "fixed_versions": ["2.15.0"]},
-        "title": "Log4j2 JNDI features do not protect against LDAP endpoints",
-        "description": "Log4j2 has a flaw. An attacker who controls log messages can run code.",
+        "factors": {"in_kev": True, "epss": 0.99},
+        "exploits_summary": "3 public exploit(s) (exploitdb); latest 2023-04-01",
     }
     evidence = {"p": json.dumps(reply)}
     good = [
-        "risk_score: 90.0, priority: P1, installed_versions: [2.14.1], fixed_versions: [2.15.0]",
-        "priority: P1; in_kev: true",
-        "Log4j2 JNDI features do not protect against LDAP endpoints. An attacker who controls "
-        "log messages can run code.",
+        "risk_score: 90.0, priority: P1",
+        "factors: {in_kev: true",
+        "exploits_summary: 3 public exploit(s)",
     ]
-    for quote in good:
-        assert citations.check([{"passage_id": "p", "quote": quote}], evidence) == [], quote
-    bad = [
-        "risk_score: 90.0, priority: P2",
-        "installed_versions: [2.15.0]",
-        "fixed_versions: [2.14.1, 2.15.0]",
-        "priority: P1, risk_score: 10.0",
-        "priority: P1, an attacker can run code remotely",
-    ]
+    assert citations.check([{"passage_id": "p", "quote": q} for q in good], evidence) == []
+    bad = ["risk_score: 90.0, in_kev: true", "factors: {in_kev: true}", "priority: P2"]
     for quote in bad:
         assert citations.check([{"passage_id": "p", "quote": quote}], evidence), quote
 

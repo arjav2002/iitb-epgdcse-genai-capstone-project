@@ -49,14 +49,7 @@ def is_write(tool: BaseTool) -> bool:
 async def load_tools(settings: Settings) -> list[BaseTool]:
     if not settings.servers:
         return []
-    tools = await MultiServerMCPClient(settings.servers).get_tools()
-    for tool in tools:
-        # A server without MCP hints: a write is an action tool or has the `| write]` tag.
-        if "readOnlyHint" not in (tool.metadata or {}):
-            tagged = (tool.description or "").rstrip().endswith("| write]")
-            hint = {"readOnlyHint": not tagged and tool.name not in settings.action_tools}
-            tool.metadata = {**(tool.metadata or {}), **hint}
-    return tools
+    return await MultiServerMCPClient(settings.servers).get_tools()
 
 
 def key(call: dict) -> tuple[str, str]:

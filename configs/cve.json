@@ -4,7 +4,7 @@
   "database": "postgresql://capstone@localhost:1465/capstone",
   "checkpoint_log": "runs",
   "models": {
-    "default": "openai/gpt-5.4-nano",
+    "default": "openai/gpt-5-mini",
     "judge": "google/gemini-3.1-flash-lite",
     "judge_retries": 4,
     "guard": "openai/gpt-oss-safeguard-20b",

@@ -23,7 +23,7 @@ class Models(Strict):
     """Retries of a failed judge call (for example a rate limit), with exponential backoff."""
     guard: str = ""
     """A safety classifier, for example Llama Guard. Empty: no classifier."""
-    max_tokens: int = 12000
+    max_tokens: int = 16000
     timeout: int = 90
     """Seconds for one model request."""
     max_retries: int = 2

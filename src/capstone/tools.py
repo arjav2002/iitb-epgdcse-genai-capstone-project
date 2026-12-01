@@ -11,6 +11,7 @@ clears old results only in what the model sees, so the state still has them. Cal
 the built-in limit middleware."""
 
 import json
+import re
 import time
 
 from langchain.agents.middleware import (
@@ -108,6 +109,9 @@ def untrusted(content):
     blocks.append({"type": "text", "text": UNTRUSTED})
     return citations.labelled(pid, blocks) if pid else blocks
 
+PLACEHOLDER = re.compile(r"CVE-YYYY-NNNNN|^unknown$", re.IGNORECASE)
+"""A tool argument that copies the format example instead of the request's value. The model
+gets an error and calls again with the real id, instead of an empty result it then cites."""
 
 class ToolHooks(AgentMiddleware):
     def __init__(self, agent: str, allowed: set[str]):
@@ -120,6 +124,16 @@ class ToolHooks(AgentMiddleware):
         if tool is not None and (call["name"] not in self.allowed or writes):
             log.warning("tool_denied", agent=self.agent, tool=call["name"])
             return refusal(call, "tool_not_permitted_for_agent")
+        if any(
+            isinstance(value, str) and PLACEHOLDER.fullmatch(value)
+            for value in call.get("args", {}).values()
+        ):
+            log.warning(
+                "tool_placeholder", agent=self.agent, tool=call["name"], args=call["args"]
+            )
+            return refusal(
+                call, "placeholder_argument: use the real CVE id or CI from the request"
+            )
         state = getattr(request, "state", None)
         state = state if isinstance(state, dict) else {}
         if (before := earlier(call, state.get("messages", []))) is not None:

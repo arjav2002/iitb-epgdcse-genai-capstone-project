@@ -7,8 +7,8 @@ from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue
 
-Text = Annotated[str, Field(min_length=1, max_length=8000)]
-Answer = Annotated[str, Field(min_length=1, max_length=12000)]
+Text = Annotated[str, Field(min_length=1, max_length=12000)]
+Answer = Annotated[str, Field(min_length=1, max_length=30000)]
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")

@@ -78,7 +78,7 @@ class Budget(Strict):
     an error (`tool_reply_too_large`), so it asks for a smaller page or part."""
     output_retries: int = 3
     """Answers that do not fit the output schema before the agent run stops."""
-    run_tokens: int = 30000
+    run_tokens: int = 50000
     """Model tokens (input and output) in one agent run. When it has room for only the answer
     and one retry, the model can only answer. A call that would go over it does not run, and
     the agent run stops. A CVE fact lookup takes about 9k tokens, and a citation retry 4k."""

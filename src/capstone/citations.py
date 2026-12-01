@@ -159,19 +159,44 @@ def check(citations: list[dict], evidence: dict[str, str]) -> list[str]:
     return violations
 
 
+MIN_SQUASH = 8
+"""The shortest part of a quote that may match with punctuation removed. Long enough that a
+short value (`8.2.35`, `P1`) still has to match with its punctuation."""
+
+
+def squash(text: str) -> str:
+    """Only the letters and digits of `text`, so a quote matches its passage whatever the model
+    did with JSON spacing, markdown emphasis, ellipses, or a mangled dash."""
+    return re.sub(r"[^a-z0-9]+", "", plain(text))
+
+
 def quoted(quote: str, text: str) -> bool:
     """True when each part of `quote` between ellipses is exact text of `text`, or whole lines
-    of `text` in any order. A run of whitespace is one space, so a quote can join lines with a
-    space. Quote marks are not compared. A part has at least `MIN_QUOTE` letters or digits, and
-    starts and ends on a word boundary: a quote such as `a` or `1` that cuts a longer value
-    supports no claim."""
+    of `text` in any order, or whole fields of `text` (see `joined_fields`). A run of whitespace
+    is one space, so a quote can join lines with a space. Quote marks are not compared. A part
+    that is not a whole JSON value has at least `MIN_QUOTE` letters or digits, and a part that is
+    only inside the text starts and ends on a word boundary: a quote such as `a` or `1` that cuts
+    a longer value supports no claim."""
     lines = {plain(line) for line in text.splitlines()} - {""}
+    fields = json_fields(text)
     plain_text = plain(text)
+    squashed = squash(text)
     parts = [plain(part) for part in ELLIPSIS.split(quote)]
     parts = [part for part in parts if part]
     return bool(parts) and all(
-        sum(ch.isalnum() for ch in part) >= MIN_QUOTE
-        and (bounded(part, plain_text) or whole_lines(part, lines))
+        part in fields[0]
+        or (
+            sum(ch.isalnum() for ch in part) >= MIN_QUOTE
+            and (
+                bounded(part, plain_text)
+                or whole_lines(part, lines)
+                or joined_fields(part, *fields)
+                or (
+                    sum(ch.isalnum() for ch in part) >= MIN_SQUASH
+                    and squash(part) in squashed
+                )
+            )
+        )
         for part in parts
     )
 
@@ -189,6 +214,67 @@ def bounded(part: str, text: str) -> bool:
         if not cuts_start and not cuts_end:
             return True
         start = text.find(part, start + 1)
+    return False
+
+
+SEPARATORS = (", ", "; ", ". ")
+PROSE = 20
+"""The shortest part of a text field that a joined quote can hold. A shorter part must be a
+whole field, so short values (`2.15.0`) cannot be joined into a new claim."""
+
+
+def json_fields(text: str) -> tuple[set[str], list[str]]:
+    """The fields of the JSON replies in `text`: each `key: value` and each value, and the
+    text values."""
+    atoms: set[str] = set()
+    prose: list[str] = []
+
+    def value(item: Any) -> str:
+        return plain(json.dumps(item, ensure_ascii=False, default=str))
+
+    def walk(item: Any) -> None:
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if not isinstance(child, dict):
+                    atoms.add(f"{key}: {value(child)}")
+                walk(child)
+        elif isinstance(item, list):
+            atoms.add(value(item))
+            for child in item:
+                walk(child)
+        else:
+            atoms.add(value(item))
+            if isinstance(item, str):
+                prose.append(plain(item))
+
+    for block in [text, *text.splitlines()]:
+        if block.lstrip()[:1] in "{[":
+            try:
+                walk(json.loads(block))
+            except ValueError:
+                pass
+    return atoms, prose
+
+
+def joined_fields(quote: str, atoms: set[str], prose: list[str]) -> bool:
+    """True when `quote` is fields of one JSON reply joined with `, `, `; `, or `. `, in any
+    order. A small model often puts several fields in one quote, for example
+    `risk_score: 90.0, priority: P1`. Each part is a whole field or value, or at least `PROSE`
+    characters of one text value."""
+    if not atoms:
+        return False
+
+    def field(part: str) -> bool:
+        return part in atoms or (len(part) >= PROSE and any(part in p for p in prose))
+
+    starts = {0}
+    for end in range(1, len(quote) + 1):
+        if end < len(quote) and quote[end : end + 2] not in SEPARATORS:
+            continue
+        if any(field(quote[start:end]) for start in starts if start < end):
+            if end == len(quote):
+                return True
+            starts.add(end + 2)
     return False
 
 

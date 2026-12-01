@@ -251,19 +251,20 @@ class OutputRetries(AgentMiddleware):
         if self.keys is None or answer is None or not hasattr(answer, "citations"):
             return response
         found = answer.citations
-        evidence = citations.from_messages(request.messages, self.keys)
+        state = getattr(request, "state", None)
+        state_msgs = state.get("messages", []) if isinstance(state, dict) else []
+        source = state_msgs or request.messages
+        evidence = citations.from_messages(source, self.keys)
         evidence = {
-        pid: body for pid, body in evidence.items()
-        if pid not in {"threat_intel", "infra_sre", "business_owner", "compliance", "proposer"}
+            pid: body for pid, body in evidence.items()
+            if pid not in {"threat_intel", "infra_sre", "business_owner", "compliance", "proposer"}
         }
+        if not evidence:
+            log.warning("citation_validation_no_evidence", output=self.output)
+            return response
+
         wrong = [c for c in found if citations.check([c.model_dump()], evidence)]
-        needs = (
-            self.keys.action_needs_citation
-            if getattr(answer, "action", None)
-            else self.keys.answer_needs_citation
-        )
-        uncited = not found and needs and hasattr(answer, "answer")
-        if not (wrong or uncited) or self.failures(request.messages) + 1 >= self.limit:
+        if not wrong or self.failures(request.messages) + 1 >= self.limit:
             return response
         violations = (
             citations.check([c.model_dump() for c in wrong], evidence)

@@ -465,7 +465,11 @@ def parts(
             result, messages = await ask(worker, content, history(state), fallback=_salvage_result)
             return {
                 "result": result,
-                "evidence": citations.from_messages(messages, keys),
+                "evidence": {
+                    pid: body
+                    for pid, body in citations.from_messages(messages, keys).items()
+                    if pid not in {"threat_intel", "infra_sre", "business_owner", "compliance", "proposer"}
+                },
                 "messages": messages,
             }
 

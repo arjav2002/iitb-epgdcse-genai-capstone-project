@@ -89,7 +89,13 @@ class Result(Strict):
     ]
     assets: Annotated[list[AssetAction], Field(max_length=100)] = []
     """Each affected asset and its remediation; keeps `answer` short on multi-asset runs."""
-    citations: Citations
+    citations: Annotated[
+        Citations,
+        Field(
+            description="Passages that a tool returned in this run. A memory fact ID is not a "
+            "passage ID, so do not cite it."
+        ),
+    ]
     contradiction: str = ""
     action: Action | None = None
 

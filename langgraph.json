@@ -13,11 +13,7 @@
     }
   },
   "http": {
-    "app": "capstone.api:app",
-    "enable_custom_route_auth": true
-  },
-  "auth": {
-    "path": "capstone.auth:auth"
+    "app": "capstone.api:app"
   },
   "env": ".env"
 }

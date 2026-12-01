@@ -80,7 +80,7 @@ uv sync                          # add --extra ingest for rag.py's PDF and HTML 
 
 #### Keys
 
-Put `OPENROUTER_API_KEY` and `CAPSTONE_API_TOKEN` in `.env` (git-ignored) or in the environment.
+Put `OPENROUTER_API_KEY` in `.env` (git-ignored) or in the environment.
 For the other keys, see [Select a config](#select-a-config).
 
 
@@ -382,7 +382,7 @@ file with `"extends": "cve.json"` and write only the changes, as in
 
 A config file holds the engine settings and, in `server_env`, the settings of the MCP servers
 (the CVE database, the RAG models, and web search). Secrets are not in the config files. Put them
-in `.env`: `OPENROUTER_API_KEY`, `DB_PASS`, `TAVILY_API_KEY`, and the `CAPSTONE_*` tokens. A
+in `.env`: `OPENROUTER_API_KEY`, `DB_PASS`, and `TAVILY_API_KEY`. A
 config with a key, password, token, or DSN in `server_env` fails to load.
 
 `server_env` applies only when the script starts the servers. If the servers already run, the
@@ -691,11 +691,9 @@ to approve them, with the LangChain human-in-the-loop format.
   route `DELETE /threads/{id}`.
 - `store.index`: the vector index of the server's store. `embed_texts` uses `memory.index` of
   the JSON settings. Keep `dims` the same in both files.
-- `auth`: [`capstone.auth:auth`](src/capstone/auth.py) checks `Authorization: Bearer <CAPSTONE_API_TOKEN>` on all routes.
-  Without the token, every request is refused. Studio still works in `langgraph dev`.
-  `CAPSTONE_API_TOKEN` is the operator: it starts runs. `CAPSTONE_REVIEWER_TOKEN` is the
-  reviewer (`CAPSTONE_REVIEWER_NAME`): only it can resume a thread, and the server writes its
-  name into the resume value. No token can write a thread's state or the store directly.
+- `auth`: none. The server and the custom routes take no token, so the UI and `langgraph dev`
+  work without credentials. A reviewer still names themself in an action review, and the
+  `act` node records that name when `reviewer_argument` is set.
 
 
 The LangGraph server gives the run routes: threads, runs, streaming, and resume.
@@ -757,9 +755,7 @@ All code logs through `capstone.logs.get_logger(name)`. Each event is one JSON l
 with secrets removed. [`capstone.metrics`](src/capstone/metrics.py) counts the events.
 Set the level with `--log-level`.
 
-`GET /capstone/metrics` gives our Prometheus metrics, with the same bearer token as the other
-routes. The LangGraph server keeps `GET /metrics` for its own `lg_api_*` worker metrics, without a
-token.
+`GET /metrics` gives Prometheus metrics.
 [`capstone.metrics`](src/capstone/metrics.py) counts them from the log events: the cost of each model, tool calls, blocks,
 reviews, and the run seconds by status. The labels never hold thread IDs or user text. Runs are
 counted from `run_end`. The `runtime.RunLog` callback writes it for

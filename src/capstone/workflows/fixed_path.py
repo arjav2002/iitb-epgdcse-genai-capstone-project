@@ -23,7 +23,7 @@ import json
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 
-from capstone import guardrails, policies
+from capstone import activity, guardrails, policies
 from capstone.graph import RETRY, Models, ask, parts
 from capstone.logs import get_logger
 from capstone.schemas import InputState, Result, State
@@ -46,6 +46,7 @@ async def case_data(
         pid = f"case:{name}" if f"case:{name}" not in data else f"case:{name}#{len(data) + 1}"
         tool = by_name.get(name)
         runs[name] = runs.get(name, 0) + 1
+        activity.emit("tool_call", name=name, id=pid, args=call.get("args") or {})
         if tool is None or is_write(tool):
             output = {"error": "not a read tool"}
         elif runs[name] > limit:
@@ -55,6 +56,13 @@ async def case_data(
                 output = policies.payload(await tool.ainvoke(call.get("args") or {}))
             except Exception as error:  # noqa: BLE001
                 output = {"error": type(error).__name__}
+        activity.emit(
+            "tool_result",
+            name=name,
+            id=pid,
+            status="error" if isinstance(output, dict) and output.get("error") else "success",
+            content=activity.text(output, 1200),
+        )
         data[pid] = guardrails.scrub(json.dumps(output, indent=1, default=str))
     return data
 

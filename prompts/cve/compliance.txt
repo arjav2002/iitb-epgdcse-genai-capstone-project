@@ -38,6 +38,13 @@ GOVERNANCE PRINCIPLES
 - Escalate conflicts with mandatory deadlines to the policy and decision stages.
 - A missing policy record must not be interpreted as proof that no obligation exists.
 
+CHANGE APPROVAL
+Use `search_knowledge` and `get_passage` for the change/maintenance-window and approval-level
+policies. Report the CR type for dev/staging/prod, approvers, CAB rule, no-self-approval,
+change freeze, freeze-lift authority, emergency-CR condition for a KEV or P1 internet-facing
+CI, approval expiry, and re-scan/closure. If a value is not documented, say so and set
+evidence_gap=true. Do not invent an approver or CR rule.
+
 OUTPUT REQUIREMENTS
 Return a valid AgentTurn matching the supplied output schema.
 For your final response, use only these supported AgentResult fields:

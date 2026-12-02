@@ -100,8 +100,16 @@ class Report(Strict):
 class Action(Strict):
     """A change to the outside world. It runs only after a person approves it exactly."""
 
-    tool: str
-    arguments: dict[str, JsonValue]
+    tool: Annotated[
+        str,
+        Field(description="A tool name from the action catalogue. Never prose."),
+    ]
+    arguments: Annotated[
+        dict[str, JsonValue],
+        Field(
+            description="The tool's exact arguments. JSON fields are JSON values, not prose."
+        ),
+    ]
 
 class AssetAction(Strict):
     """One affected asset and what to do about it. Per-asset detail lives here, not in `answer`."""
@@ -118,7 +126,10 @@ class Result(Strict):
         Answer,
         Field(
             description="The answer to the request, in sentences, with each fact that it asks "
-            "for and its value. Not a title. Per-asset rows also go in `assets`."
+            "for and its value. Not a title. Per-asset rows also go in `assets`. End with an "
+            "implementation plan: dev, staging, prod; each stage with window or start time, "
+            "timeout, replica limit, health check, and rollback; prod also with CR type, "
+            "approvers, CAB rule, and freeze; then verification and re-scan."
         ),
     ]
     assets: Annotated[list[AssetAction], Field(max_length=100)] = []
@@ -131,7 +142,14 @@ class Result(Strict):
         ),
     ]
     contradiction: str = ""
-    action: Action | None = None
+    action: Annotated[
+        Action | None,
+        Field(
+            description="The remediation decision for every CVE assessment. Required "
+            "when the CVE has an affected finding; null only when no finding exists. "
+            "One action covers one finding; list other findings in `assets` and `answer`."
+        ),
+    ] = None
 
 
 class Critique(Strict):

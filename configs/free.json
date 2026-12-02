@@ -4,8 +4,8 @@
   "database": "postgresql://capstone@localhost:1465/capstone",
   "checkpoint_log": "runs",
   "models": {
-    "default": "nvidia/nemotron-3.5-super-vl:free",
-    "judge": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "default": "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "judge": "baidu/ernie-5.5-flash-preview:free",
     "judge_retries": 4,
     "guard": "",
     "max_tokens": 16000,
@@ -43,7 +43,7 @@
     "tool_calls": 6,
     "revision_rounds": 2,
     "replans": 1,
-    "run_tokens": 50000
+    "run_tokens": 160000
   },
   "features": {
     "critic": true,

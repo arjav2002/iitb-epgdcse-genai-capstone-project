@@ -498,9 +498,13 @@ def compute_due_date(cve_id: str) -> str:
             sla_due = (first_seen + timedelta(days=sla)) if (first_seen and sla) else None
             kev_due = (kev or {}).get("due_date")
             candidates = [d for d in [sla_due, kev_due] if d]
+            today = date.today()
+            effective = min(candidates) if candidates else None
             return ok({
+                "today": today,
                 "priority": priority, "sla_days": sla, "first_seen": first_seen, "sla_due_date": sla_due,
-                "kev_due_date": kev_due, "effective_due_date": min(candidates) if candidates else None,
+                "kev_due_date": kev_due, "effective_due_date": effective,
+                "days_overdue": max((today - effective).days, 0) if effective else None,
                 "approved_due_date": (approved or {}).get("due_date"),
                 "approval_status": (approved or {}).get("approval_status"),
             })
@@ -629,6 +633,8 @@ def create_assessment_draft(finding_id: int, decision: Decision, priority: str, 
             ls = parse_jsonish(lens_scores)
             sp = parse_jsonish(specialists)
             md = parse_jsonish(models)
+            if isinstance(md, str):
+             md = [part.strip() for part in md.split(",") if part.strip()]
             # hash the due date as record_assessment reads it back: ISO date or None
             due = date.fromisoformat(due_date).isoformat() if due_date else None
             # One pending draft per content: a repeat from any client gets DUPLICATE and the
@@ -647,7 +653,8 @@ def create_assessment_draft(finding_id: int, decision: Decision, priority: str, 
                     return err("DUPLICATE", "A pending draft with the same content exists for this finding",
                                {"assessment_id": row["assessment_id"], "payload_hash": payload_hash_of(payload)})
             cur.execute("INSERT INTO app.deliberation_run (run_id, finding_id, specialists, models, rounds, status, started_at) VALUES (gen_random_uuid(), %s, %s::text[], %s::jsonb, %s, 'decided', now()) RETURNING run_id, finding_id",
-                        (int(finding_id), sp if isinstance(sp, list) else [str(sp)], json.dumps(md) if not isinstance(md, str) else md, int(rounds)))
+                        (int(finding_id), sp if isinstance(sp, list) else [str(sp)], json.dumps(md), int(rounds)))
+
             run = cur.fetchone()
             run_id = str(run["run_id"])
             payload = {

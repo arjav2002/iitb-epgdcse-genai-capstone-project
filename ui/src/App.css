@@ -357,3 +357,33 @@ details.activity-item > summary .activity-title { display: inline-flex; }
 .topbar { position: sticky; top: 0; z-index: 20; }
 .replay-bar { position: sticky; top: 65px; z-index: 19; }
 .sidebar { position: sticky; top: 0; height: 100vh; align-self: flex-start; box-sizing: border-box; flex-shrink: 0; overflow-y: auto; }
+
+/* The page does not scroll: the chat and the assessment scroll in their own columns. */
+.app-shell { height: 100vh; overflow: hidden; }
+.main-panel { height: 100vh; min-height: 0; }
+.topbar, .replay-bar { flex-shrink: 0; }
+.workspace { flex: 1; min-height: 0; display: flex; }
+.chat-column { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.chat-area { min-height: 0; }
+.assessment-panel {
+  width: 440px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  border-left: 1px solid #e7e9ed;
+  background: #f7f8fa;
+  padding: 20px 18px;
+  box-sizing: border-box;
+}
+.assessment-panel .assessment { width: auto; box-sizing: border-box; }
+
+/* The collapsed sidebar is a rail of icons on the left. */
+.sidebar-toggle { margin-left: auto; color: #aab4c1; padding: 2px; display: grid; place-items: center; }
+.sidebar.collapsed { width: 64px; padding: 23px 10px; overflow: hidden; align-items: center; }
+.sidebar.collapsed .label { display: none; }
+.sidebar.collapsed .brand { flex-direction: column; gap: 14px; }
+.sidebar.collapsed .sidebar-toggle { margin-left: 0; }
+.sidebar.collapsed .new-chat { padding: 10px; justify-content: center; }
+
+@media (max-width: 1000px) {
+  .assessment-panel { width: 340px; }
+}

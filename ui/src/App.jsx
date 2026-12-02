@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import {
   ShieldCheck, Plus, MessageSquare, Send, Bot, User,
   FileDown, FileSpreadsheet, CheckCircle, XCircle,
-  Menu, Activity, LoaderCircle, ClipboardCheck, Archive
+  Activity, LoaderCircle, ClipboardCheck, Archive, PanelLeftClose, PanelLeftOpen
 } from "lucide-react";
 import jsPDF from "jspdf";
 import * as XLSX from "xlsx";
@@ -738,32 +738,33 @@ function App() {
       <aside className={`sidebar ${sidebarOpen ? "" : "collapsed"}`}>
         <div className="brand">
           <ShieldCheck size={25} />
-          <span>CVE Assistant</span>
+          <span className="label">CVE Assistant</span>
+          <button
+            className="icon-button sidebar-toggle"
+            aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+            title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+          >
+            {sidebarOpen ? <PanelLeftClose size={19} /> : <PanelLeftOpen size={19} />}
+          </button>
         </div>
 
-        <button className="new-chat" onClick={newChat}>
-          <Plus size={18} /> New assessment
+        <button className="new-chat" onClick={newChat} title="New assessment">
+          <Plus size={18} /> <span className="label">New assessment</span>
         </button>
 
-        <p className="sidebar-label">YOUR WORKSPACE</p>
-        <div className="history-item">
-          <MessageSquare size={16} /> CVE Intelligence
+        <p className="sidebar-label label">YOUR WORKSPACE</p>
+        <div className="history-item" title="CVE Intelligence">
+          <MessageSquare size={16} /> <span className="label">CVE Intelligence</span>
         </div>
 
-        <div className="sidebar-footer">
-          <Activity size={17} /> Governed Security Assistant
+        <div className="sidebar-footer" title="Governed Security Assistant">
+          <Activity size={17} /> <span className="label">Governed Security Assistant</span>
         </div>
       </aside>
 
       <main className="main-panel">
         <header className="topbar">
-          <button
-            className="icon-button"
-            aria-label="Toggle sidebar"
-            onClick={() => setSidebarOpen(!sidebarOpen)}
-          >
-            <Menu size={21} />
-          </button>
           <span>New CVE Assessment</span>
           <button
             className="close-session"
@@ -795,6 +796,8 @@ function App() {
           </div>
         )}
 
+        <div className="workspace">
+        <div className="chat-column">
         <section className="chat-area">
           {error && <div className="error-message">{error}</div>}
 
@@ -838,7 +841,6 @@ function App() {
 
               {busy && <ActivityFeed items={activity} busy />}
 
-              {snapshot && !busy && renderAssessment()}
               {renderReviews()}
 
               {busy && (
@@ -871,6 +873,12 @@ function App() {
             AI-generated assessments require evidence review and human approval.
           </p>
         </footer>
+        </div>
+
+        {snapshot && !busy && (
+          <aside className="assessment-panel">{renderAssessment()}</aside>
+        )}
+        </div>
       </main>
     </div>
   );

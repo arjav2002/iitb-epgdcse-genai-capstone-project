@@ -356,3 +356,11 @@ details.activity-item > summary .activity-title { display: inline-flex; }
 
 .topbar { position: sticky; top: 0; z-index: 20; }
 .replay-bar { position: sticky; top: 65px; z-index: 19; }
+.sidebar { position: sticky; top: 0; height: 100vh; align-self: flex-start; box-sizing: border-box; flex-shrink: 0; overflow-y: auto; }
+
+.output-heading { padding: 6px 12px 2px; font-size: 10px; font-weight: 700; letter-spacing: .5px; color: #8a929c; text-transform: uppercase; }
+.output-key { font-family: ui-monospace, Consolas, monospace; color: #2b6cb0; }
+.output-preview { font-weight: 400; color: #5b6570; }
+details.activity-item.output > summary .activity-title { display: flex; }
+details.activity-item.output > summary { display: flex; }
+details.activity-item.output .activity-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

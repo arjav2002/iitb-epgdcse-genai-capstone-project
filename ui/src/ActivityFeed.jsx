@@ -55,9 +55,54 @@ function Event({ item }) {
   );
 }
 
+function messageLines(messages) {
+  return messages.map((message) => {
+    const fields = message?.kwargs || message || {};
+    const type = Array.isArray(message?.id) ? message.id.at(-1) : fields.type;
+    const calls = (fields.tool_calls || []).map((call) => call.name).join(", ");
+    const content = typeof fields.content === "string"
+      ? fields.content
+      : JSON.stringify(fields.content);
+    return `${type}${fields.name ? ` (${fields.name})` : ""}${calls ? ` → ${calls}` : ""}: ${content}`;
+  }).join("\n\n");
+}
+
+function outputText(key, value) {
+  if (key === "messages" && Array.isArray(value)) return pretty(messageLines(value), 8000);
+  return pretty(value, 8000);
+}
+
+function preview(key, value) {
+  if (value == null || value === "") return "empty";
+  if (key === "messages" && Array.isArray(value)) return `${value.length} message(s)`;
+  if (typeof value === "object" && !Array.isArray(value) && typeof value.answer === "string") {
+    return value.answer;
+  }
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text.length > 140 ? `${text.slice(0, 140)}…` : text;
+}
+
+function Output({ name, value }) {
+  return (
+    <details className="activity-item output">
+      <summary>
+        <span className="activity-title">
+          <span className="activity-text">
+            <span className="output-key">{name}</span>
+            <span className="output-preview"> {preview(name, value)}</span>
+          </span>
+        </span>
+      </summary>
+      <pre className="activity-detail">{outputText(name, value)}</pre>
+    </details>
+  );
+}
+
 function Node({ item, number }) {
   const children = item.children || [];
-  const hasOutput = item.output && Object.keys(item.output).length > 0;
+  const outputs = item.output && typeof item.output === "object"
+    ? Object.entries(item.output)
+    : [];
 
   return (
     <details className="activity-item node">
@@ -76,17 +121,9 @@ function Node({ item, number }) {
       <div className="activity-children">
         {children.map((child) => <Event item={child} key={child.id} />)}
         {item.error && <pre className="activity-detail">{pretty(item.error)}</pre>}
-        {hasOutput && (
-          <details className="activity-item output">
-            <summary>
-              <span className="activity-title">
-                <span className="activity-text">State update</span>
-              </span>
-            </summary>
-            <pre className="activity-detail">{pretty(item.output)}</pre>
-          </details>
-        )}
-        {!children.length && !hasOutput && !item.error && (
+        {outputs.length > 0 && <div className="output-heading">Node output</div>}
+        {outputs.map(([name, value]) => <Output name={name} value={value} key={name} />)}
+        {!children.length && !outputs.length && !item.error && (
           <div className="activity-empty">
             {item.status === "running" ? "Running…" : "No state change."}
           </div>

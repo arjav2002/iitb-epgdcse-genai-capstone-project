@@ -353,3 +353,6 @@ details.activity-item > summary .activity-title { display: inline-flex; }
 .activity-empty { padding: 5px 12px; font-size: 11px; color: #8a929c; }
 .activity-list { max-height: 480px; }
 .activity-panel { width: 100%; box-sizing: border-box; }
+
+.topbar { position: sticky; top: 0; z-index: 20; }
+.replay-bar { position: sticky; top: 65px; z-index: 19; }

@@ -145,7 +145,9 @@ function describeCustom(data) {
       return {
         kind: "guardrail",
         title: `Guardrail · ${titleCase(data.stage)} · ${titleCase(data.status)}`,
-        detail: pretty(data.findings),
+        detail: [data.reason && `Scope: ${data.reason}`, pretty(data.findings)]
+          .filter(Boolean)
+          .join("\n"),
         status
       };
     case "progress":

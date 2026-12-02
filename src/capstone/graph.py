@@ -362,6 +362,7 @@ def parts(
             "critique": {},
             "rounds": 0,
             "violations": [],
+            "scope_reason": "",
             "policy_notes": [],
             "payload_sha256": "",
             "review": {},
@@ -382,27 +383,34 @@ def parts(
         )
         findings = guardrails.rule_findings(state["request"])
         findings += await guardrails.classify(models.guard, request)
+        reason = ""
         if not findings and settings.guardrails.scope:
             earlier = [m.text for m in state.get("messages", []) if isinstance(m, HumanMessage)]
-            if not await guardrails.in_scope(
+            scope = await guardrails.in_scope(
                 models.default, settings.guardrails.scope, request, earlier
-            ):
+            )
+            reason = scope.reason
+            if not scope.in_scope:
                 findings = ["out_of_scope"]
         if findings:
             log.warning("guardrail_block", thread_id=thread(), stage="input", findings=findings)
-            activity.emit("guardrail", stage="input", status="blocked", findings=findings)
+            activity.emit(
+                "guardrail", stage="input", status="blocked", findings=findings, reason=reason
+            )
             # The checkpoint keeps only the masked request.
             return {
                 **fresh,
                 "status": "blocked",
                 "guardrail_findings": findings,
+                "scope_reason": reason,
                 "request": request,
             }
-        activity.emit("guardrail", stage="input", status="clear", findings=masked)
+        activity.emit("guardrail", stage="input", status="clear", findings=masked, reason=reason)
         return {
             **fresh,
             "status": "running",
             "guardrail_findings": findings + masked,
+            "scope_reason": reason,
             "request": request,
             "messages": [HumanMessage(request)],
         }

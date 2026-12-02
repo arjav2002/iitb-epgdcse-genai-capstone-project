@@ -162,6 +162,7 @@ def node_events(name: str, task_writes: list[dict]) -> list[dict]:
                 "stage": "input",
                 "status": "blocked" if blocked else "clear",
                 "findings": wrote.get("guardrail_findings", []),
+                "reason": wrote.get("scope_reason", ""),
             }
         ]
     if name == "remember" and isinstance(wrote.get("baseline"), dict):

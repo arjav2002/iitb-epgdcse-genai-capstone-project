@@ -252,7 +252,7 @@ async def test_the_guard_and_scope_models_get_only_the_masked_request(
 
     async def in_scope(model, scope, text, earlier=None):
         scoped.append(text)
-        return True
+        return guardrails.Scope(in_scope=True, reason="asks about CVEs")
 
     class Spy(Guard):
         async def ainvoke(self, messages):
@@ -264,10 +264,11 @@ async def test_the_guard_and_scope_models_get_only_the_masked_request(
     models.guard = Spy("safe")
     config = single(settings, guardrails={"scope": "questions about CVEs"})
     async with open_graph(config, models, local_tools[0]) as graph:
-        await ask(graph, f"Ask ana@example.com, the key is {SECRET}")
+        outcome = await ask(graph, f"Ask ana@example.com, the key is {SECRET}")
     masked = "Ask [EMAIL], the key is [REDACTED]"
     assert scoped == [masked]
     assert guarded[0] == masked  # guarded[1] is the output check
+    assert outcome["state"]["scope_reason"] == "asks about CVEs"
 
 
 async def test_c0_marks_instruction_like_case_data_as_untrusted(settings, scripted, local_tools):

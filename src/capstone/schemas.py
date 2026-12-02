@@ -151,6 +151,8 @@ class State(InputState, total=False):
     node's tool calls and replies, and each reviewed action as a tool call and its reply."""
     status: Literal["running", "blocked", "awaiting_review", "rejected", "done"]
     guardrail_findings: list[str]
+    scope_reason: str
+    """The scope model's reason for its verdict on the request. Empty when no scope check ran."""
     violations: list[str]
     policy_notes: list[str]
     """Policy findings that do not block. The reviewer sees them with the action."""

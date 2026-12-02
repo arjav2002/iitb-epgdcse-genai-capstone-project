@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import socket
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -309,6 +310,13 @@ def main() -> int:
         print(f"[!!] not found: {', '.join(missing)}", file=sys.stderr)
         return 1
     replay = Replay(files, args.delay)
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", args.port)) == 0:
+            print(
+                f"[!!] port {args.port} is in use. Stop `langgraph dev` or the other replay.",
+                file=sys.stderr,
+            )
+            return 1
     for i, step in enumerate(replay.steps, 1):
         print(f"[..] step {i}: {step['kind']:<7} {step['text'][:90]}")
     print(f"[ok] replay API on http://localhost:{args.port}")

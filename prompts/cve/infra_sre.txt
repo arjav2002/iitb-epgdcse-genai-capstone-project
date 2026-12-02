@@ -50,6 +50,10 @@ Before you report feasibility, call `next_maintenance_window` once per affected 
 sequence with the window, timeout, max_change_downtime, downtime_ok, min_healthy_replicas,
 change freeze, health check, rollback trigger, and rollback method. If a value is not
 documented, say so and set evidence_gap=true. Do not invent it.
+For every window, timeout, replica limit, or freeze value you report, cite the passage that
+returned it: `next_maintenance_window` for the window, and `check_change_constraints` for the
+timeout, `min_healthy_replicas`, and freeze. Quote one exact field per citation. If the value is
+not documented, say so and set evidence_gap=true; do not report it without a citation.
 
 OUTPUT REQUIREMENTS
 Return a valid AgentTurn matching the supplied output schema.

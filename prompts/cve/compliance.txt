@@ -44,6 +44,11 @@ policies. Report the CR type for dev/staging/prod, approvers, CAB rule, no-self-
 change freeze, freeze-lift authority, emergency-CR condition for a KEV or P1 internet-facing
 CI, approval expiry, and re-scan/closure. If a value is not documented, say so and set
 evidence_gap=true. Do not invent an approver or CR rule.
+For every CR type, approver, CAB rule, no-self-approval rule, freeze-lift authority, emergency-CR
+condition, approval expiry, re-scan/closure, or `eol_status` value you report, cite the passage
+that returned it: the `sops:...` passage for the change policy, or `eol_status` for EOL. Quote one
+exact field per citation. If the value is not documented, say so and set evidence_gap=true; do
+not report it without a citation.
 
 OUTPUT REQUIREMENTS
 Return a valid AgentTurn matching the supplied output schema.

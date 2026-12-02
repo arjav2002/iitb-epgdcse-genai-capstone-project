@@ -1,6 +1,6 @@
 {
   "version": "free",
-  "workflow": "capstone.workflows:SingleAgent",
+  "workflow": "capstone.workflows:Supervisor",
   "database": "postgresql://capstone@localhost:1465/capstone",
   "checkpoint_log": "runs",
   "models": {

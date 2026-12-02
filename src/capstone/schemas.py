@@ -85,7 +85,7 @@ def opened(value: Any) -> Any:
     return value
 
 
-Citations = Annotated[list[Citation], Field(max_length=50), BeforeValidator(opened)]
+Citations = Annotated[list[Citation], Field(max_length=60), BeforeValidator(opened)]
 
 
 class Report(Strict):

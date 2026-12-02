@@ -190,4 +190,19 @@ export function resumeAssessment(
   );
 }
 
+// The replay server (`scripts/replay_ui.py`) plays stored runs with no model calls.
+// The LangGraph server has no `/replay`, so there this gives null.
+export async function getReplay() {
+  try {
+    const response = await fetch(`${LANGGRAPH_URL}/replay`);
+    return response.ok ? response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function resetReplay() {
+  return apiRequest("/replay/reset", { method: "POST", body: "{}" });
+}
+
 export { LANGGRAPH_URL, ASSISTANT_ID };

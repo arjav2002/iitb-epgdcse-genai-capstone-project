@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ShieldCheck, Plus, MessageSquare, Send, Bot, User,
   FileDown, FileSpreadsheet, CheckCircle, XCircle,
@@ -12,7 +12,9 @@ import {
   getThreadState,
   streamAssessment,
   closeAssessment,
-  resumeAssessment
+  resumeAssessment,
+  getReplay,
+  resetReplay
 } from "./langgraphApi";
 import ActivityFeed from "./ActivityFeed";
 import "./App.css";
@@ -248,8 +250,8 @@ function App() {
     return refreshSnapshot(id);
   };
 
-  const sendMessage = async () => {
-    const question = input.trim();
+  const sendMessage = async (text, fresh = false) => {
+    const question = (typeof text === "string" ? text : input).trim();
 
     if (!question || busy) return;
 
@@ -266,7 +268,7 @@ function App() {
     controllerRef.current = new AbortController();
 
     try {
-      let activeThreadId = threadId;
+      let activeThreadId = fresh ? null : threadId;
 
       if (!activeThreadId) {
         await findAssistant();
@@ -450,6 +452,31 @@ function App() {
     setLoading(false);
     setReviewing(false);
     setClosing(false);
+  };
+
+  const [replay, setReplay] = useState(null);
+
+  useEffect(() => {
+    getReplay().then(setReplay);
+  }, []);
+
+  const playNext = async () => {
+    const next = replay?.next;
+    if (!next || busy) return;
+    if (next.kind === "request") {
+      if (next.new_thread) newChat();
+      await sendMessage(next.text, next.new_thread);
+    } else if (next.kind === "close") {
+      await closeSession();
+    } else {
+      await handleMemoryReview();
+    }
+    setReplay(await getReplay());
+  };
+
+  const restartReplay = async () => {
+    newChat();
+    setReplay(await resetReplay());
   };
 
   const exportPDF = () => {
@@ -692,6 +719,24 @@ function App() {
             ● {busy ? "Running" : "Ready"}
           </span>
         </header>
+
+        {replay && (
+          <div className="replay-bar">
+            <span>
+              Replay of {replay.files.join(", ")} · step {replay.position} of{" "}
+              {replay.steps.length}
+              {replay.next
+                ? ` · next: ${replay.next.kind}${replay.next.text ? ` "${replay.next.text}"` : ""}`
+                : " · finished"}
+            </span>
+            <button onClick={playNext} disabled={!replay.next || busy}>
+              Play next step
+            </button>
+            <button onClick={restartReplay} disabled={busy}>
+              Restart
+            </button>
+          </div>
+        )}
 
         <section className="chat-area">
           {error && <div className="error-message">{error}</div>}

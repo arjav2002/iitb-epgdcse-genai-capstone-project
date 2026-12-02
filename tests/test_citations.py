@@ -78,6 +78,18 @@ def test_check_needs_a_known_passage_and_an_exact_quote():
     ]
 
 
+def test_an_id_with_an_added_argument_is_the_passage_of_its_tool():
+    evidence = {"get_asset": '{"ci": "CI-1", "environment": "prod"}'}
+    cite = lambda pid, quote: [{"passage_id": pid, "quote": quote}]  # noqa: E731
+    assert citations.check(cite("get_asset:CI-1", "environment: prod"), evidence) == []
+    assert citations.check(cite("get_asset:CI-1", "environment: dev"), evidence) == [
+        "citation_quote_not_in_passage:get_asset"
+    ]
+    assert citations.check(cite("get_cve:CI-1", "prod"), evidence) == [
+        "citation_unknown_passage:get_cve:CI-1"
+    ]
+
+
 def test_a_quote_can_join_exact_parts_with_an_ellipsis():
     evidence = {"p1": "data.risk_score: 80.4\ndata.priority: P1\ndata.factors.in_kev: true"}
     ok = [

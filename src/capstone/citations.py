@@ -148,10 +148,14 @@ def text(content: Any) -> str:
 
 
 def check(citations: list[dict], evidence: dict[str, str]) -> list[str]:
-    """Violations for citations that are not in the evidence of this run."""
+    """Violations for citations that are not in the evidence of this run. An unknown ID such as
+    `get_asset:CI-1` is the passage of its tool, `get_asset`, when that tool has one passage:
+    models often add the argument to the ID. The quote is still checked against that passage."""
     violations = []
     for citation in citations:
         pid, quote = citation.get("passage_id", ""), citation.get("quote", "")
+        if pid not in evidence and pid.split(":", 1)[0] in evidence:
+            pid = pid.split(":", 1)[0]
         if pid not in evidence:
             violations.append(f"citation_unknown_passage:{pid}")
         elif not quoted(quote, evidence[pid]):

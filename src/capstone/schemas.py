@@ -30,14 +30,23 @@ class Handoff(Strict):
 class Citation(Strict):
     """A passage ID that a tool returned in this run, and an exact quote from that passage."""
 
-    passage_id: Annotated[str, Field(min_length=1, max_length=200)]
+    passage_id: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=200,
+            description="A passage ID exactly as listed, such as the tool name. Do not add "
+            "arguments to it.",
+        ),
+    ]
     quote: Annotated[
         str,
         Field(
             min_length=1,
             max_length=1000,
-            description="An exact substring of the passage. For another part of the same "
-            "passage, use another citation.",
+            description="An exact substring of the passage, such as one field `key: value`. "
+            "Do not join fields or paraphrase. For another part of the same passage, use "
+            "another citation with the same passage ID.",
         ),
     ]
 

@@ -288,7 +288,7 @@ class OutputRetries(AgentMiddleware):
             f"Error: {problem}. Do not cite specialist "
             f"names (threat_intel, infra_sre, business_owner, compliance, "
             f"proposer). Use only these "
-            f"passage IDs: {ids}. Copy each quote exactly, then call "
+            f"passage IDs: {ids}. Copy each quote exactly, one field per citation, then call "
             f"{self.output} again.",
             tool_call_id=reply.tool_call_id,
             name=reply.name,

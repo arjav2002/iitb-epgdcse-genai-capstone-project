@@ -158,6 +158,8 @@ uv run python scripts/start.py --config free "Your request"
 uv run python scripts/start.py --config local "Your request"
 uv run python scripts/start.py --model openai/gpt-4.1 --api-key sk-or-... "Your request"
 uv run python scripts/start.py --thread <thread> --refresh     # rewrite the same file, no run
+uv run python scripts/start.py --api                           # langgraph dev, no run first
+uv run python scripts/start.py --ui                            # the same, and the UI on port 5173
 uv run python scripts/start.py --api "Your request"            # then keep langgraph dev running
 uv run python scripts/start.py --config free --case DET-001    # score one case of cases/dev/
 uv run python scripts/start.py --eval cases/held_out/ --repeat 3 --out artifacts/e1-c0.json
@@ -440,8 +442,9 @@ blobs, which only the saver can read.
 
 The messages use LangChain's own serialization. `langchain_core.load.load(m,
 allowed_objects="messages")` turns them back into message objects. The values are scrubbed
-of secrets. The LangGraph server (`langgraph dev`) uses its own checkpointer, so it does not
-write this file.
+of secrets. The LangGraph server (`langgraph dev`) uses the same saver
+([`langgraph.json`](langgraph.json) -> `checkpointer`), so a UI or Studio thread also writes
+this file.
 
 
 ## Graph
@@ -682,15 +685,18 @@ to approve them, with the LangChain human-in-the-loop format.
 
 
 **The API is the LangGraph server.** [`langgraph.json`](langgraph.json) sets these parts:
-- `graphs`: [`capstone.server:graph`](src/capstone/server.py) builds the graph. The server supplies the checkpointer
-  and the store. It loads the MCP tools only for a run.
+- `graphs`: [`capstone.server:graph`](src/capstone/server.py) builds the graph. It loads the
+  MCP tools only for a run.
+- `checkpointer` and `store`: `capstone.server:checkpointer` and `capstone.server:store` give
+  the same Postgres saver and store as the CLI. So the server and the CLI share the threads and
+  the memory, a server thread writes `<checkpoint_log>/<thread>.jsonl`, and
+  `capstone transcript <thread>` reads it. The store index uses `memory.index` of the JSON
+  settings.
 - `http.app`: [`capstone.api:app`](src/capstone/api.py) adds only the routes that LangGraph does not have:
   `GET /memory/{kind}?archived=`, `POST /playbooks/{name}/freeze`, and
   `POST /threads/{id}/forget`. `kind` is `semantic` or `episodic`. The forget route deletes the
   store items. Delete the threads with the LangGraph
   route `DELETE /threads/{id}`.
-- `store.index`: the vector index of the server's store. `embed_texts` uses `memory.index` of
-  the JSON settings. Keep `dims` the same in both files.
 - `auth`: none. The server and the custom routes take no token, so the UI and `langgraph dev`
   work without credentials. A reviewer still names themself in an action review, and the
   `act` node records that name when `reviewer_argument` is set.

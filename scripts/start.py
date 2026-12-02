@@ -7,7 +7,9 @@
     uv run python scripts/start.py --model openai/gpt-4.1 --api-key sk-or-...      # OpenRouter
     uv run python scripts/start.py --provider local --base-url http://host:8000/v1 --model m
     uv run python scripts/start.py --thread <id> --refresh   # rewrite that thread's file only
-    uv run python scripts/start.py --api                     # then keep the LangGraph API running
+    uv run python scripts/start.py --api                     # start langgraph dev, no run first
+    uv run python scripts/start.py --ui                      # the same, and the UI on port 5173
+    uv run python scripts/start.py --api "Your question"     # run it, then keep langgraph dev
     uv run python scripts/start.py --case DET-001            # score one eval case (cases/dev/)
     uv run python scripts/start.py --eval cases/dev/         # score all the cases of a folder
 
@@ -32,7 +34,10 @@ Steps:
    answers, and the end state. With `checkpoint_log` in the config (`runs` in all of
    `configs/`), the checkpointer also writes `runs/<thread>.jsonl` during the run: each
    checkpoint as it is saved, in JSON (`capstone.checkpoint_log`).
-5. With `--api`, start `langgraph dev` (API and Studio on port 2024) and wait.
+5. With `--api`, start `langgraph dev` (API and Studio on port 2024) and wait. With `--api` and no
+   request, steps 3 and 4 do not run. `--ui` also starts the UI. The server uses the same
+   Postgres checkpointer and store as the CLI (`langgraph.json`), so each UI or Studio thread also
+   writes `runs/<thread>.jsonl`, and `--thread <id> --refresh` writes its transcript.
 
 With `--eval` or `--case`, steps 3 and 4 change: the script scores the cases with
 `capstone eval`, writes the report to `artifacts/eval/<thread>.json` (or `--out`), and writes and
@@ -59,6 +64,7 @@ WAIT = 300  # rag_mcp loads two local models on the CPU first
 CONFIGS = ROOT / "configs"
 LOCAL_URL = "http://127.0.0.1:11434/v1"
 LOCAL_KEY_ENV = "LOCAL_API_KEY"
+API_PORT = 2024
 
 
 def config_names() -> list[str]:
@@ -214,7 +220,7 @@ def show_warnings(stderr: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("request", nargs="?", default=DEFAULT_REQUEST)
+    parser.add_argument("request", nargs="?")
     parser.add_argument(
         "--config",
         default="cve",
@@ -234,7 +240,12 @@ def main() -> int:
     parser.add_argument(
         "--refresh", action="store_true", help="Only rewrite the transcript of --thread (no run)."
     )
-    parser.add_argument("--api", action="store_true", help="Then run `langgraph dev` and wait.")
+    parser.add_argument(
+        "--api",
+        action="store_true",
+        help="Run `langgraph dev` and wait. With no request, start it without a run first.",
+    )
+    parser.add_argument("--ui", action="store_true", help="With --api, also start the UI.")
     parser.add_argument(
         "--eval",
         metavar="CASES",
@@ -256,6 +267,10 @@ def main() -> int:
         args.eval = DEFAULT_CASES
     if args.eval and (args.refresh or args.api):
         parser.error("--eval does not go with --refresh or --api")
+    if args.ui:
+        args.api = True
+    serve_only = args.api and args.request is None and not args.refresh
+    args.request = args.request or DEFAULT_REQUEST
 
     os.chdir(ROOT)
     sys.path.insert(0, str(ROOT / "src"))
@@ -277,6 +292,8 @@ def main() -> int:
         return 1
     if args.eval:
         return run_eval(args, settings, thread)
+    if serve_only:
+        return serve(args, settings)
     default = ROOT / "artifacts" / "transcripts" / f"{thread}.txt"
     out = Path(args.out).resolve() if args.out else default
     print(f"[..] thread {thread}")
@@ -314,15 +331,53 @@ def main() -> int:
             print(f"[x] capstone run failed with code {failed.returncode}. The last lines:\n{tail}")
             return 1
         if args.api:
-            env = {**os.environ, "CAPSTONE_CONFIG": args.config}
-            print("[..] langgraph dev: API and Studio on http://127.0.0.1:2024. Ctrl+C stops it.")
-            subprocess.run([str(BIN / "langgraph"), "dev", "--no-browser"], cwd=ROOT, env=env)
+            langgraph_dev(args, settings)
     except subprocess.CalledProcessError as error:
         print(f"[x] capstone {error.cmd[7]} failed with code {error.returncode}")
         print(error.stderr or error.stdout or "")
         return 1
     except KeyboardInterrupt:
         pass
+    finally:
+        if servers is not None:
+            stop_tree(servers)
+    return 0
+
+
+def langgraph_dev(args, settings) -> None:
+    """Run `langgraph dev` until Ctrl+C. `langgraph.json` gives it the Postgres checkpointer and
+    store of the CLI (`capstone.server`), so each UI or Studio thread also writes
+    `<checkpoint_log>/<thread>.jsonl`, and `--thread <id> --refresh` writes its transcript."""
+    if listening("127.0.0.1", API_PORT):
+        raise SystemExit(f"[x] port {API_PORT} is in use. Stop the other server (or replay) first.")
+    ui = None
+    if args.ui:
+        print("[..] UI (Vite) on http://localhost:5173")
+        ui = subprocess.Popen("npm run dev", cwd=ROOT / "ui", shell=True)
+    env = {**os.environ, "CAPSTONE_CONFIG": args.config, "PYTHONIOENCODING": "utf-8"}
+    print(f"[..] langgraph dev: API and Studio on http://127.0.0.1:{API_PORT}. Ctrl+C stops it.")
+    if settings.checkpoint_log:
+        folder = (ROOT / settings.checkpoint_log).resolve()
+        print(f"     checkpoint files: {folder / '<thread>.jsonl'}")
+    print(
+        f"     transcript of a thread: uv run python scripts/start.py --config {args.config} "
+        "--thread <thread> --refresh"
+    )
+    try:
+        subprocess.run([str(BIN / "langgraph"), "dev", "--no-browser"], cwd=ROOT, env=env)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if ui is not None:
+            stop_tree(ui)
+
+
+def serve(args, settings) -> int:
+    """`--api` with no request: start the MCP servers and `langgraph dev` (and the UI with
+    `--ui`), with no run first."""
+    servers = start_servers(settings, args.config)
+    try:
+        langgraph_dev(args, settings)
     finally:
         if servers is not None:
             stop_tree(servers)

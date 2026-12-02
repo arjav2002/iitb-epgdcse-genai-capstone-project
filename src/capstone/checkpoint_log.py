@@ -21,8 +21,10 @@ of secrets, as the logs are.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,8 @@ from langgraph.types import Send
 from pydantic import BaseModel
 
 from capstone.guardrails import scrub
+
+_WRITE = threading.Lock()
 
 
 def plain(value: Any) -> Any:
@@ -71,15 +75,22 @@ class LoggedSaver(AsyncPostgresSaver):
             "checkpoint_ns": configurable.get("checkpoint_ns", ""),
             **row,
         }
-        self.log_dir.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(plain(row), ensure_ascii=False) + "\n"
         name = "".join(c if c.isalnum() or c in "-_" else "_" for c in thread_id)
-        with (self.log_dir / f"{name}.jsonl").open("a", encoding="utf-8") as file:
-            file.write(json.dumps(plain(row), ensure_ascii=False) + "\n")
+        with _WRITE:
+            self.log_dir.mkdir(parents=True, exist_ok=True)
+            with (self.log_dir / f"{name}.jsonl").open("a", encoding="utf-8") as file:
+                file.write(line)
+
+    async def _log(self, config: dict, row: dict) -> None:
+        # In a thread: the LangGraph server does not let a node block its event loop with file I/O.
+        if self.log_dir is not None:
+            await asyncio.to_thread(self._append, config, row)
 
     async def aput(self, config, checkpoint, metadata, new_versions):
         saved = await super().aput(config, checkpoint, metadata, new_versions)
         values = checkpoint.get("channel_values", {})
-        self._append(
+        await self._log(
             config,
             {
                 "kind": "checkpoint",
@@ -94,7 +105,7 @@ class LoggedSaver(AsyncPostgresSaver):
 
     async def aput_writes(self, config, writes, task_id, task_path=""):
         await super().aput_writes(config, writes, task_id, task_path)
-        self._append(
+        await self._log(
             config,
             {
                 "kind": "writes",

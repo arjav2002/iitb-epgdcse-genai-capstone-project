@@ -468,7 +468,14 @@ def parts(
                 "evidence": {
                     pid: body
                     for pid, body in citations.from_messages(messages, keys).items()
-                    if pid not in {"threat_intel", "infra_sre", "business_owner", "compliance", "proposer"}
+                    if pid
+                    not in {
+                        "threat_intel",
+                        "infra_sre",
+                        "business_owner",
+                        "compliance",
+                        "proposer",
+                    }
                 },
                 "messages": messages,
             }

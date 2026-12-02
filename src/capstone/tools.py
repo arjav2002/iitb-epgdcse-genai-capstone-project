@@ -264,7 +264,13 @@ class OutputRetries(AgentMiddleware):
             return response
 
         wrong = [c for c in found if citations.check([c.model_dump()], evidence)]
-        if not wrong or self.failures(request.messages) + 1 >= self.limit:
+        needs = (
+            self.keys.action_needs_citation
+            if getattr(answer, "action", None)
+            else self.keys.answer_needs_citation
+        )
+        uncited = not found and needs and hasattr(answer, "answer")
+        if not (wrong or uncited) or self.failures(request.messages) + 1 >= self.limit:
             return response
         violations = (
             citations.check([c.model_dump() for c in wrong], evidence)
@@ -280,7 +286,8 @@ class OutputRetries(AgentMiddleware):
             problem = "the answer cites no passage, and it must cite at least one"
         error = ToolMessage(
             f"Error: {problem}. Do not cite specialist "
-            f"names (threat_intel, infra_sre, business_owner, compliance, proposer). Use only these "
+            f"names (threat_intel, infra_sre, business_owner, compliance, "
+            f"proposer). Use only these "
             f"passage IDs: {ids}. Copy each quote exactly, then call "
             f"{self.output} again.",
             tool_call_id=reply.tool_call_id,

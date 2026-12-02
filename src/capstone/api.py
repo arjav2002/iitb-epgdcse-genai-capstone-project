@@ -31,8 +31,8 @@ app = FastAPI(title="capstone")
 
 @app.get("/capstone/metrics")
 async def prometheus_metrics():
-    """Prometheus metrics. The same bearer token as the other routes is needed. Not `/metrics`:
-    the LangGraph server keeps that path for its own `lg_api_*` metrics, without auth."""
+    """Prometheus metrics. Not `/metrics`: the LangGraph server keeps that path for its own
+    `lg_api_*` metrics."""
     return Response(metrics.render(), media_type=CONTENT_TYPE_LATEST)
 
 

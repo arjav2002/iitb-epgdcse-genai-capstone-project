@@ -16,9 +16,9 @@ All replies of one tool join into that passage. So a model can cite a structured
 example `get_cve` with the quote `"base_score": 10.0`. Quote marks do not count, because a model
 must escape them to put a JSON quote into its JSON tool call: `base_score: 10.0` is the same
 quote. Two parts of a passage that are not next to each other need two citations."""
-import unicodedata
 import json
 import re
+import unicodedata
 from typing import Any
 
 from langchain_core.messages import BaseMessage, ToolMessage
@@ -158,15 +158,6 @@ def check(citations: list[dict], evidence: dict[str, str]) -> list[str]:
             violations.append(f"citation_quote_not_in_passage:{pid}")
     return violations
 
-MIN_SQUASH = 8
-"""The shortest part of a quote that may match with punctuation removed. Long enough that a
-short value (`8.2.35`, `P1`) still has to match with its punctuation."""
-
-
-def squash(text: str) -> str:
-    """Only the letters and digits of `text`, so a quote matches its passage whatever the model
-    did with JSON spacing, markdown emphasis, ellipses, or a mangled dash."""
-    return re.sub(r"[^a-z0-9]+", "", plain(text))
 
 def quoted(quote: str, text: str) -> bool:
     """True when each part of `quote` between ellipses is exact text of `text`, or whole lines
@@ -176,28 +167,11 @@ def quoted(quote: str, text: str) -> bool:
     supports no claim."""
     lines = {plain(line) for line in text.splitlines()} - {""}
     plain_text = plain(text)
-    squashed = squash(text)
     parts = [plain(part) for part in ELLIPSIS.split(quote)]
     parts = [part for part in parts if part]
     return bool(parts) and all(
-<<<<<<< HEAD
-        part in fields[0]
-        or (
-            sum(ch.isalnum() for ch in part) >= MIN_QUOTE
-            and (
-                bounded(part, plain_text)
-                or whole_lines(part, lines)
-                or joined_fields(part, *fields)
-                or (
-                    sum(ch.isalnum() for ch in part) >= MIN_SQUASH
-                    and squash(part) in squashed
-                )
-            )
-        )
-=======
         sum(ch.isalnum() for ch in part) >= MIN_QUOTE
         and (bounded(part, plain_text) or whole_lines(part, lines))
->>>>>>> 10d0291ed94fbe57c2fc4edd2f5f989f0bfffe0d
         for part in parts
     )
 

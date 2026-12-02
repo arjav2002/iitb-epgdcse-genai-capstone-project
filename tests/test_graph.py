@@ -132,18 +132,23 @@ async def test_plain_text_replies_count_as_failed_answers(settings, scripted):
     models = scripted(Result=[{"text": "No citations."}, result(answer=""), {"text": "Again."}])
     config = settings(workflow="conftest:Single", features={"session_memory": False})
     async with open_graph(config, models, []) as graph:
-        with pytest.raises(RuntimeError, match="no_typed_answer"):
-            await runtime.run(graph, "t1", runtime.request("Question"))
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert models.default.seen.count("Result") == 3
+    assert outcome["status"] == "done"
+    assert outcome["state"]["result"]["answer"] == "Again."
+    assert outcome["state"]["violations"] == []
 
 
 async def test_the_agent_stops_after_three_answers_that_do_not_fit(settings, scripted):
     models = scripted(Result=[result(answer="")] * 5)
     config = settings(workflow="conftest:Single", features={"session_memory": False})
     async with open_graph(config, models, []) as graph:
-        with pytest.raises(RuntimeError, match="no_typed_answer"):
-            await runtime.run(graph, "t1", runtime.request("Question"))
+        outcome = await runtime.run(graph, "t1", runtime.request("Question"))
     assert models.default.seen.count("Result") == 3
+    assert outcome["status"] == "done"
+    assert outcome["state"]["result"]["answer"].startswith(
+        "Error: Failed to parse structured output"
+    )
 
 
 async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_tools):
@@ -182,9 +187,10 @@ async def test_a_wrong_quote_goes_back_to_the_model_as_an_error(settings, script
     assert outcome["status"] == "done" and outcome["state"]["violations"] == []
     error = models.default.received[-1][-1]
     assert error.content.startswith(
-        "Error: these citations are not in this run's tool results: "
-        "p1: 'Words the passage does not have'. The passage IDs are lookup, p1."
+        "Error: these citations are not valid for this run: "
+        "p1: 'Words the passage does not have'. Do not cite specialist "
     )
+    assert "Use only these passage IDs: lookup, p1." in error.content
 
 
 async def test_an_uncited_answer_goes_back_to_the_model_when_the_policy_needs_a_citation(

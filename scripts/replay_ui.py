@@ -146,6 +146,67 @@ def resume_events(resume: dict, values: dict) -> list[tuple[str, dict]]:
     return events
 
 
+def node_events(name: str, task_writes: list[dict]) -> list[dict]:
+    """The guardrail, policy, and memory events that the node emits in `capstone.graph`. Runs
+    logged before `capstone.activity` have none, so they are rebuilt from the node's writes
+    with the same rules as the node."""
+    wrote = {w["channel"]: w["value"] for w in task_writes}
+    if name == "guard_input" and "status" in wrote:
+        # The node writes `request` only when the guardrails are on.
+        if "request" not in wrote:
+            return [{"type": "guardrail", "stage": "input", "status": "off", "findings": []}]
+        blocked = wrote["status"] == "blocked"
+        return [
+            {
+                "type": "guardrail",
+                "stage": "input",
+                "status": "blocked" if blocked else "clear",
+                "findings": wrote.get("guardrail_findings", []),
+            }
+        ]
+    if name == "remember" and isinstance(wrote.get("baseline"), dict):
+        baseline = wrote["baseline"]
+        return [
+            {
+                "type": "memory_store",
+                "scope": "session",
+                "action": "seed",
+                "count": len(baseline),
+                "items": [
+                    item.get("content", item) if isinstance(item, dict) else item
+                    for item in baseline.values()
+                ],
+            }
+        ]
+    if name == "policy" and "violations" in wrote:
+        violations = wrote["violations"] or []
+        return [
+            {
+                "type": "policy",
+                "status": "blocked" if violations else "clear",
+                "violations": violations,
+                "notes": wrote.get("policy_notes", []),
+            }
+        ]
+    if name == "guard_output" and "status" in wrote:
+        if wrote["status"] == "blocked":
+            findings = wrote.get("guardrail_findings", [])
+            return [
+                {"type": "guardrail", "stage": "output", "status": "blocked", "findings": findings}
+            ]
+        action = (wrote.get("result") or {}).get("action")
+        return [
+            {
+                "type": "guardrail",
+                "stage": "output",
+                "status": "clear",
+                "findings": [],
+                "has_action": bool(action),
+            }
+        ]
+    return []
+
+
 def events_of(
     step: dict, values: dict, nodes: dict[str, list[str]], shown: set[str]
 ) -> tuple[list[tuple[str, dict]], list]:
@@ -196,6 +257,7 @@ def events_of(
                         events.extend(custom(e) for e in activity(message))
                     shown.add(key)
             raised = [w["value"] for w in task_writes if w["channel"] == "__interrupt__"]
+            events.extend(custom(e) for e in node_events(name, task_writes))
             for value in raised:
                 interrupts = value
                 for item in value:

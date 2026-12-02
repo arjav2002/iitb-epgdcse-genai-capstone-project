@@ -150,6 +150,18 @@ def test_citations_sent_as_json_text_are_opened():
     assert report.citations[0].passage_id == "get_cve"
 
 
+def test_citations_sent_as_broken_json_text_are_read():
+    sent = (
+        '[{"passage_id": "get_cve:summary", "quote": "published": "2026-08-13""}, '
+        '{"passage_id": "run", "quote": "\\"outcome\\": \\"pass\\""}]'
+    )
+    report = Report.model_validate({"findings": ["x"], "citations": sent, "gaps": []})
+    assert [(c.passage_id, c.quote) for c in report.citations] == [
+        ("get_cve:summary", 'published": "2026-08-13"'),
+        ("run", '"outcome": "pass"'),
+    ]
+
+
 def test_a_json_reply_to_a_call_with_a_part_is_the_passage_of_the_tool_and_part():
     call = {"name": "get_cve", "args": {"cve_id": "C", "part": "scores"}, "id": "c1"}
     messages = [

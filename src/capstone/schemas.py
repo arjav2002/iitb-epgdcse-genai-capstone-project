@@ -1,6 +1,7 @@
 """Typed state and the typed outputs of the model calls."""
 
 import json
+import re
 from typing import Annotated, Any, Literal, NotRequired, TypedDict
 
 from langchain_core.messages import AnyMessage
@@ -41,13 +42,37 @@ class Citation(Strict):
     ]
 
 
+def _unquote(text: str) -> str:
+    try:
+        return json.loads(f'"{text}"')
+    except ValueError:
+        return text.replace('\\"', '"')
+
+
+# A citation list whose quotes have raw or escaped quote marks inside, as models send when they
+# quote JSON. A quote ends only at the `"}` before the next citation or the end of the list.
+_CITATION = re.compile(
+    r'\{\s*"passage_id"\s*:\s*"(?P<id>[^"]*)"\s*,\s*"quote"\s*:\s*"(?P<quote>.*?)"\s*\}'
+    r'(?=\s*(?:,\s*\{\s*"passage_id"|\]\s*$))',
+    re.DOTALL,
+)
+
+
 def opened(value: Any) -> Any:
-    """Some models send a list as its JSON text. Open it, so the list is checked as usual."""
+    """Some models send a list as its JSON text. Open it, so the list is checked as usual. When
+    the text is not valid JSON, read the citations from it; the citation check later still
+    matches each quote against its passage."""
     if isinstance(value, str) and value.strip()[:1] == "[":
         try:
-            return json.loads(value)
+            return json.loads(value, strict=False)
         except ValueError:
             pass
+        found = [
+            {"passage_id": m["id"], "quote": _unquote(m["quote"])}
+            for m in _CITATION.finditer(value.strip())
+        ]
+        if found:
+            return found
     return value
 
 

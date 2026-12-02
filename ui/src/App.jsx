@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   ShieldCheck, Plus, MessageSquare, Send, Bot, User,
   FileDown, FileSpreadsheet, CheckCircle, XCircle,
@@ -203,29 +203,79 @@ function App() {
     ].slice(-300));
   };
 
+  const currentNodeRef = useRef(null);
+  const activityRef = useRef([]);
+
+  useEffect(() => {
+    activityRef.current = activity;
+  }, [activity]);
+
   const recordEvent = (eventName, data) => {
     if (eventName === "custom" && data && data.type) {
-      pushActivity(describeCustom(data));
-      return;
-    }
-
-    if (eventName === "updates" && data) {
-      const nodes = Object.keys(data || {});
-      if (nodes.length) {
-        pushActivity({
-          kind: "step",
-          title: `Graph step · ${nodes.map(titleCase).join(", ")}`
-        });
+      const entry = {
+        id: `${Date.now()}-${Math.random()}`,
+        at: Date.now(),
+        detail: "",
+        status: "",
+        ...describeCustom(data)
+      };
+      const nodeId = currentNodeRef.current;
+      if (nodeId) {
+        setActivity((previous) => previous.map((item) => (
+          item.id === nodeId
+            ? { ...item, children: [...item.children, entry] }
+            : item
+        )));
+      } else {
+        pushActivity(entry);
       }
       return;
     }
 
+    // `tasks` gives one event when a graph node starts and one when it ends. Each node is one
+    // step; the custom events between them are its children.
     if (eventName === "tasks" && data?.name) {
-      pushActivity({
-        kind: "step",
-        title: `Task · ${titleCase(data.name)}`,
-        status: "running"
-      });
+      const nodeId = `node-${data.id}`;
+      const ended = "result" in data || "error" in data;
+
+      if (!ended) {
+        currentNodeRef.current = nodeId;
+        setActivity((previous) => [
+          ...previous,
+          {
+            id: nodeId,
+            at: Date.now(),
+            kind: "node",
+            title: titleCase(data.name),
+            status: "running",
+            detail: "",
+            children: [],
+            output: null
+          }
+        ].slice(-300));
+        return;
+      }
+
+      if (currentNodeRef.current === nodeId) currentNodeRef.current = null;
+      const output = Array.isArray(data.result)
+        ? Object.fromEntries(data.result.filter((pair) => Array.isArray(pair)))
+        : data.result;
+      const status = data.error
+        ? "error"
+        : data.interrupts?.length ? "waiting" : "done";
+      setActivity((previous) => previous.map((item) => (
+        item.id === nodeId
+          ? {
+              ...item,
+              status,
+              output,
+              error: data.error || null,
+              children: item.children.map((child) => (
+                child.status === "running" ? { ...child, status: "done" } : child
+              ))
+            }
+          : item
+      )));
     }
   };
 
@@ -236,6 +286,7 @@ function App() {
   };
 
   const runStream = async (stream, id) => {
+    currentNodeRef.current = null;
     for await (const event of stream) {
       recordEvent(event.event, event.data);
 
@@ -290,6 +341,7 @@ function App() {
         ...previous,
         {
           role: "assistant",
+          activity: activityRef.current,
           text: answer
             ? readable(answer)
             : "The assessment run finished. Review the activity and assessment details below."
@@ -328,6 +380,7 @@ function App() {
         ...previous,
         {
           role: "assistant",
+          activity: activityRef.current,
           text: pendingReview
             ? "Reflection finished. Review the proposed general-memory changes below."
             : "The session was closed and reflected on."
@@ -380,6 +433,7 @@ function App() {
         ...previous,
         {
           role: "assistant",
+          activity: activityRef.current,
           text: decision === "approve"
             ? "The reviewer submitted approval."
             : "The reviewer submitted rejection."
@@ -426,6 +480,7 @@ function App() {
         ...previous,
         {
           role: "assistant",
+          activity: activityRef.current,
           text: `Memory review submitted: ${approved} of ${decisions.length} change(s) approved.`
         }
       ]);
@@ -741,8 +796,6 @@ function App() {
         <section className="chat-area">
           {error && <div className="error-message">{error}</div>}
 
-          <ActivityFeed items={activity} busy={busy} />
-
           {messages.length === 0 ? (
             <div className="welcome">
               <div className="welcome-icon">
@@ -764,19 +817,26 @@ function App() {
           ) : (
             <div className="messages">
               {messages.map((message, index) => (
-                <div className={`message ${message.role}`} key={index}>
-                  <div className="message-avatar">
-                    {message.role === "user"
-                      ? <User size={19} />
-                      : <Bot size={19} />}
+                <Fragment key={index}>
+                  {message.activity?.length > 0 && (
+                    <ActivityFeed items={message.activity} title="Run activity" />
+                  )}
+                  <div className={`message ${message.role}`}>
+                    <div className="message-avatar">
+                      {message.role === "user"
+                        ? <User size={19} />
+                        : <Bot size={19} />}
+                    </div>
+                    <div className="message-content">
+                      {message.text}
+                    </div>
                   </div>
-                  <div className="message-content">
-                    {message.text}
-                  </div>
-                </div>
+                </Fragment>
               ))}
 
-              {snapshot && renderAssessment()}
+              {busy && <ActivityFeed items={activity} busy />}
+
+              {snapshot && !busy && renderAssessment()}
               {renderReviews()}
 
               {busy && (

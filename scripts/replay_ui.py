@@ -109,88 +109,131 @@ def load_steps(path: Path, first: bool) -> list[dict]:
     return steps
 
 
-def events_of(
-    step: dict, values: dict, nodes: dict[str, str], shown: set[str]
-) -> tuple[list[tuple[str, dict]], list]:
-    """The SSE events of one step and the review requests that are still open after it.
-    `values` is the thread state. `nodes` (checkpoint id to node) and `shown` (agent message
-    ids) carry over from the earlier steps. All three change in place."""
-    events: list[tuple[str, dict]] = []
-    interrupts: list = []
-    if step["kind"] == "resume":
-        decisions = (step.get("resume") or {}).get("decisions", [])
+def custom(data: dict) -> tuple[str, dict]:
+    return "custom", data
+
+
+def resume_events(resume: dict, values: dict) -> list[tuple[str, dict]]:
+    """The events that `memory_review` in `capstone.graph` emits for a review reply."""
+    if isinstance(resume, list):
+        resume = resume[0] if resume else {}
+    decisions = (resume or {}).get("decisions", [])
+    events = [
+        custom(
+            {
+                "type": "review_decision",
+                "review": "memory",
+                "decision": "submitted",
+                "count": len(decisions),
+            }
+        )
+    ]
+    for asked, decision in zip(values.get("memory_requests") or [], decisions, strict=False):
+        if decision.get("type") == "reject":
+            continue
+        args = decision.get("args") or asked.get("args") or {}
         events.append(
-            (
-                "custom",
+            custom(
                 {
-                    "type": "review_decision",
-                    "review": "memory",
-                    "decision": "submitted",
-                    "count": len(decisions),
-                },
+                    "type": "memory_store",
+                    "scope": "general",
+                    "action": args.get("action"),
+                    "memory_kind": asked.get("name", "").removeprefix("manage_general_"),
+                    "content": args.get("content"),
+                }
             )
         )
-        for asked, decision in zip(values.get("memory_requests") or [], decisions, strict=False):
-            if decision.get("type") == "reject":
-                continue
-            args = decision.get("args") or asked.get("args") or {}
-            events.append(
-                (
-                    "custom",
-                    {
-                        "type": "memory_store",
-                        "scope": "general",
-                        "action": args.get("action"),
-                        "memory_kind": asked.get("name", "").removeprefix("manage_general_"),
-                        "content": args.get("content"),
-                    },
-                )
-            )
-    for row in step["rows"]:
-        if row.get("checkpoint_ns", "") != "":
-            if row["kind"] != "checkpoint":
-                continue
-            for message in row["channel_values"].get("messages", []) or []:
-                k = kwargs(message)
-                key = k.get("id") or json.dumps(k.get("content"), default=str)
-                if key in shown or message_type(message) == "HumanMessage":
+    return events
+
+
+def events_of(
+    step: dict, values: dict, nodes: dict[str, list[str]], shown: set[str]
+) -> tuple[list[tuple[str, dict]], list]:
+    """The SSE events of one step, in the order the graph ran, and the review requests that
+    are still open after it.
+
+    The log is not in run order: a task's writes can come after the next checkpoint. So the
+    order comes from the root checkpoints (by `metadata.step`). After each checkpoint, its
+    tasks run: `tasks` (start), the agent's tool events, `updates`, `tasks` (result). Then
+    the next checkpoint gives `values`, as in LangGraph's stream.
+
+    `values` is the thread state. `nodes` (checkpoint id to its next nodes) and `shown` (agent
+    message ids) carry over from the earlier steps. All three change in place."""
+    rows = step["rows"]
+    root = [r for r in rows if r.get("checkpoint_ns", "") == ""]
+    checkpoints = sorted(
+        (r for r in root if r["kind"] == "checkpoint"), key=lambda r: r["metadata"].get("step", 0)
+    )
+    writes: dict[str, dict[str, list]] = {}
+    for row in root:
+        if row["kind"] == "writes":
+            tasks = writes.setdefault(row["checkpoint_id"], {})
+            tasks.setdefault(row["task_id"], []).extend(row["writes"])
+    agents: dict[str, list[dict]] = {}
+    for row in rows:
+        ns = row.get("checkpoint_ns", "")
+        if ns and row["kind"] == "checkpoint":
+            agents.setdefault(ns.split("|")[0].split(":", 1)[-1], []).append(row)
+
+    events: list[tuple[str, dict]] = []
+    interrupts: list = []
+
+    def run_tasks(checkpoint_id: str) -> None:
+        nonlocal interrupts
+        branches = nodes.get(checkpoint_id, [])
+        for index, (task_id, task_writes) in enumerate(writes.get(checkpoint_id, {}).items()):
+            name = branches[min(index, len(branches) - 1)] if branches else "step"
+            channels = [w["channel"] for w in task_writes]
+            events.append(("tasks", {"id": task_id, "name": name, "input": None, "triggers": []}))
+            if "__resume__" in channels:
+                resume = next(w["value"] for w in task_writes if w["channel"] == "__resume__")
+                events.extend(resume_events(resume, values))
+            for row in agents.get(task_id, []):
+                for message in row["channel_values"].get("messages", []) or []:
+                    k = kwargs(message)
+                    key = k.get("id") or json.dumps(k.get("content"), default=str)
+                    if key not in shown and message_type(message) != "HumanMessage":
+                        events.extend(custom(e) for e in activity(message))
                     shown.add(key)
-                    continue
-                shown.add(key)
-                events.extend(("custom", e) for e in activity(message))
-            continue
-        if row["kind"] == "checkpoint":
-            changed = {k: v for k, v in row["channel_values"].items() if not k.startswith(HIDDEN)}
-            branches = [
-                k.removeprefix("branch:to:")
-                for k in row["channel_values"]
-                if k.startswith("branch:to:")
-            ]
-            if branches:
-                nodes[row["checkpoint_id"]] = branches[0]
-                for name in branches:
-                    events.append(("tasks", {"id": uuid4().hex, "name": name, "input": None}))
-            values.update(changed)
-            events.append(("values", dict(values)))
-            continue
-        for write in row["writes"]:
-            channel, value = write["channel"], write["value"]
-            if channel == "__interrupt__":
+            raised = [w["value"] for w in task_writes if w["channel"] == "__interrupt__"]
+            for value in raised:
                 interrupts = value
                 for item in value:
                     requests = (item.get("value") or {}).get("action_requests")
                     events.append(
-                        (
-                            "custom",
-                            {"type": "review_request", "review": "memory", "requests": requests},
-                        )
+                        custom({"type": "review_request", "review": "memory", "requests": requests})
                     )
-                events.append(("updates", {"__interrupt__": value}))
-        changes = {
-            w["channel"]: w["value"] for w in row["writes"] if not w["channel"].startswith(HIDDEN)
-        }
-        if changes and (node := nodes.get(row["checkpoint_id"])):
-            events.append(("updates", {node: changes}))
+            changes = {
+                w["channel"]: w["value"] for w in task_writes if not w["channel"].startswith(HIDDEN)
+            }
+            if changes:
+                events.append(("updates", {name: changes}))
+            events.append(
+                (
+                    "tasks",
+                    {
+                        "id": task_id,
+                        "name": name,
+                        "error": None,
+                        "result": [[c, v] for c, v in changes.items()],
+                        "interrupts": raised[0] if raised else [],
+                    },
+                )
+            )
+
+    # A reply to a review runs the task of a checkpoint from the step before.
+    known = {c["checkpoint_id"] for c in checkpoints}
+    for checkpoint_id in writes:
+        if checkpoint_id not in known and checkpoint_id in nodes:
+            run_tasks(checkpoint_id)
+    for checkpoint in checkpoints:
+        delta = checkpoint["channel_values"]
+        values.update({k: v for k, v in delta.items() if not k.startswith(HIDDEN)})
+        events.append(("values", dict(values)))
+        nodes[checkpoint["checkpoint_id"]] = [
+            k.removeprefix("branch:to:") for k in delta if k.startswith("branch:to:")
+        ]
+        run_tasks(checkpoint["checkpoint_id"])
     if step["kind"] == "resume":
         interrupts = []
     return events, interrupts
@@ -205,7 +248,7 @@ class Replay:
         self.steps = [s for i, f in enumerate(self.files) for s in load_steps(f, i == 0)]
         self.position = 0
         self.threads: dict[str, dict] = {}
-        self.nodes: dict[str, str] = {}
+        self.nodes: dict[str, list[str]] = {}
         self.shown: set[str] = set()
 
     def summary(self) -> dict:

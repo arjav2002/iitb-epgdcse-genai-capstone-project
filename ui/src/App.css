@@ -329,3 +329,27 @@
   opacity: 0.5;
   cursor: default;
 }
+
+details.activity-item { display: block; }
+details.activity-item > summary { list-style: none; cursor: pointer; }
+details.activity-item > summary::-webkit-details-marker { display: none; }
+details.activity-item > summary::before {
+  content: "▸";
+  display: inline-block;
+  width: 12px;
+  margin-right: 4px;
+  color: #8a929c;
+  font-size: 11px;
+}
+details.activity-item[open] > summary::before { content: "▾"; }
+details.activity-item > summary .activity-title { display: inline-flex; }
+.activity-text { flex: 1; }
+.activity-count { color: #8a929c; font-weight: 400; }
+.activity-children {
+  margin: 6px 0 0 16px;
+  border-left: 2px solid #eef1f4;
+}
+.activity-children .activity-item { padding: 5px 12px; }
+.activity-empty { padding: 5px 12px; font-size: 11px; color: #8a929c; }
+.activity-list { max-height: 480px; }
+.activity-panel { width: 100%; box-sizing: border-box; }

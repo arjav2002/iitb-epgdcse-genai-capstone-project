@@ -45,7 +45,7 @@ async def test_single_agent_calls_tools_directly(settings, scripted, local_tools
 async def test_c0_is_one_model_call_on_the_case_text_with_no_tools_in_the_graph(
     settings, scripted, local_tools
 ):
-    cite = {"passage_id": "case:lookup", "quote": '"text": "About Ghostcat"'}
+    cite = {"passage_id": "case:lookup", "verbatim_quote": '"text": "About Ghostcat"'}
     models = scripted(Result=[result(citations=[cite])])
     context = [
         {"tool": "lookup", "args": {"query": "Ghostcat"}},
@@ -70,7 +70,7 @@ async def test_c0_is_one_model_call_on_the_case_text_with_no_tools_in_the_graph(
 
 
 async def test_c0_does_not_ask_again_after_an_invalid_citation(settings, scripted, local_tools):
-    made_up = {"passage_id": "case:lookup", "quote": "Words the passage does not have"}
+    made_up = {"passage_id": "case:lookup", "verbatim_quote": "Words the passage does not have"}
     models = scripted(Result=[result(citations=[made_up]), result(citations=[])])
     context = [{"tool": "lookup", "args": {"query": "Ghostcat"}}]
     async with open_graph(settings(workflow="conftest:Fixed"), models, local_tools[0]) as graph:
@@ -152,8 +152,8 @@ async def test_the_agent_stops_after_three_answers_that_do_not_fit(settings, scr
 
 
 async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_tools):
-    wrong_quote = {"passage_id": "p1", "quote": "Words the passage does not have"}
-    made_up = {"passage_id": "p9", "quote": "About topic"}
+    wrong_quote = {"passage_id": "p1", "verbatim_quote": "Words the passage does not have"}
+    made_up = {"passage_id": "p9", "verbatim_quote": "About topic"}
     models = scripted(
         Plan=[PLAN],
         Result=[
@@ -173,7 +173,7 @@ async def test_citations_not_in_evidence_are_blocked(settings, scripted, local_t
 
 
 async def test_a_wrong_quote_goes_back_to_the_model_as_an_error(settings, scripted, local_tools):
-    wrong_quote = {"passage_id": "p1", "quote": "Words the passage does not have"}
+    wrong_quote = {"passage_id": "p1", "verbatim_quote": "Words the passage does not have"}
     models = scripted(
         Result=[
             {"call": "lookup", "args": {"query": "topic"}},
@@ -218,7 +218,7 @@ async def test_an_uncited_answer_goes_back_to_the_model_when_the_policy_needs_a_
 async def test_no_citation_retry_when_the_retry_would_go_over_the_token_budget(
     settings, scripted, local_tools
 ):
-    wrong_quote = {"passage_id": "p1", "quote": "Words the passage does not have"}
+    wrong_quote = {"passage_id": "p1", "verbatim_quote": "Words the passage does not have"}
     models = scripted(
         Result=[
             {"call": "lookup", "args": {"query": "topic"}, "usage": {"total_tokens": 3000}},
@@ -519,7 +519,7 @@ async def test_a_run_logs_its_nodes_through_the_logger(settings, scripted, local
         Plan=[PLAN],
         Result=[
             {"call": "lookup", "args": {"query": "sk-abcdefghijklmnopqrstuv"}},
-            result(citations=[{"passage_id": "p1", "quote": "About"}], action=ACTION),
+            result(citations=[{"passage_id": "p1", "verbatim_quote": "About"}], action=ACTION),
         ],
         Critique=[NO_OBJECTIONS],
     )

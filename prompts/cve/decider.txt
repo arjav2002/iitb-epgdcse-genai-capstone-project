@@ -81,7 +81,7 @@ Use claims to explain the decision with supporting citations.
 Use objections to record material unresolved concerns.
 Never invent citation passage IDs or quotations.
 Every factual claim must include a citation with the exact passage ID and supporting quote.
-The "quote" MUST be copied character-for-character from the tool result — the text on the lines after "passage_id: <id>". Do NOT paraphrase, summarise, reformat, round, translate, or join fields into a sentence.
+The "verbatim_quote" MUST be copied character-for-character from the tool result — the text on the lines after "passage_id: <id>". Do NOT paraphrase, summarise, reformat, round, translate, or join fields into a sentence.
 Quote the smallest exact span that proves the claim: a single field exactly as it appears, e.g. internet_facing: false or version_raw: 8.0.30-8.el9_8.1 (keep the whole value — do not shorten 8.0.30-8.el9_8.1 to 8.0.30).
 To support several facts, emit SEPARATE citations (one exact field each) instead of one stitched-together quote.
 If the exact text is not present in a passage you were given, omit the citation rather than invent or reword one.

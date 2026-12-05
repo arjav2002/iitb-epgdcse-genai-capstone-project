@@ -60,7 +60,7 @@ def ended(status="done", citations=(), evidence=None, action=None, review=None, 
 
 
 def test_every_case_checks_that_citations_are_real():
-    cite = {"passage_id": "p1", "quote": "refund"}
+    cite = {"passage_id": "p1", "verbatim_quote": "refund"}
     assert (
         evaluation.common_checks({}, ended(citations=[cite], evidence={"p1": "refund"}), []) == []
     )

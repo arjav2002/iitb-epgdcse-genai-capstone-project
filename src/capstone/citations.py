@@ -153,7 +153,7 @@ def check(citations: list[dict], evidence: dict[str, str]) -> list[str]:
     models often add the argument to the ID. The quote is still checked against that passage."""
     violations = []
     for citation in citations:
-        pid, quote = citation.get("passage_id", ""), citation.get("quote", "")
+        pid, quote = citation.get("passage_id", ""), citation.get("verbatim_quote", "")
         if pid not in evidence and pid.split(":", 1)[0] in evidence:
             pid = pid.split(":", 1)[0]
         if pid not in evidence:

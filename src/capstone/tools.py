@@ -280,7 +280,7 @@ class OutputRetries(AgentMiddleware):
         output, reply = response.result[0], response.result[-1]
         ids = ", ".join(evidence) or "none yet, so call a tool first"
         if wrong:
-            listed = "; ".join(f"{c.passage_id}: {c.quote!r}" for c in wrong)
+            listed = "; ".join(f"{c.passage_id}: {c.verbatim_quote!r}" for c in wrong)
             problem = f"these citations are not valid for this run: {listed}"
         else:
             problem = "the answer cites no passage, and it must cite at least one"
@@ -303,7 +303,7 @@ class OutputRetries(AgentMiddleware):
             "citation_retry",
             output=self.output,
             violations=violations,
-            quotes=[c.quote for c in wrong],
+            quotes=[c.verbatim_quote for c in wrong],
         )
         return ModelResponse(result=[output, error], structured_response=None)
 

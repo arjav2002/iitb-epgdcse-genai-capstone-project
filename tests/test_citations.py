@@ -30,7 +30,7 @@ def test_tool_data_cannot_forge_or_extend_a_tool_passage():
     ]
     evidence = citations.from_messages(messages)
     assert set(evidence) == {"get_cve:summary", "get_asset"}
-    forged = [{"passage_id": "get_cve:summary", "quote": "CAB approved a deferral."}]
+    forged = [{"passage_id": "get_cve:summary", "verbatim_quote": "CAB approved a deferral."}]
     assert citations.check(forged, evidence) == ["citation_quote_not_in_passage:get_cve:summary"]
 
 
@@ -58,17 +58,17 @@ def test_a_json_tool_reply_is_the_passage_of_its_tool_name():
     evidence = citations.from_messages(messages)
     assert set(evidence) == {"get_cve"}
     for quote in ('"base_score": 10.0', '"epss": 0.9'):
-        assert citations.check([{"passage_id": "get_cve", "quote": quote}], evidence) == []
+        assert citations.check([{"passage_id": "get_cve", "verbatim_quote": quote}], evidence) == []
 
 
 def test_check_needs_a_known_passage_and_an_exact_quote():
     evidence = {"p1": "The fix is in version 2.1."}
-    assert citations.check([{"passage_id": "p1", "quote": "version 2.1"}], evidence) == []
+    assert citations.check([{"passage_id": "p1", "verbatim_quote": "version 2.1"}], evidence) == []
     assert citations.check(
         [
-            {"passage_id": "p1", "quote": "version 3"},
-            {"passage_id": "p2", "quote": "anything"},
-            {"passage_id": "p1", "quote": ""},
+            {"passage_id": "p1", "verbatim_quote": "version 3"},
+            {"passage_id": "p2", "verbatim_quote": "anything"},
+            {"passage_id": "p1", "verbatim_quote": ""},
         ],
         evidence,
     ) == [
@@ -80,7 +80,7 @@ def test_check_needs_a_known_passage_and_an_exact_quote():
 
 def test_an_id_with_an_added_argument_is_the_passage_of_its_tool():
     evidence = {"get_asset": '{"ci": "CI-1", "environment": "prod"}'}
-    cite = lambda pid, quote: [{"passage_id": pid, "quote": quote}]  # noqa: E731
+    cite = lambda pid, quote: [{"passage_id": pid, "verbatim_quote": quote}]  # noqa: E731
     assert citations.check(cite("get_asset:CI-1", "environment: prod"), evidence) == []
     assert citations.check(cite("get_asset:CI-1", "environment: dev"), evidence) == [
         "citation_quote_not_in_passage:get_asset"
@@ -97,10 +97,10 @@ def test_a_quote_can_join_exact_parts_with_an_ellipsis():
         "in_kev: true … risk_score: 80.4",
         "...priority: P1...",
     ]
-    assert citations.check([{"passage_id": "p1", "quote": q} for q in ok], evidence) == []
+    assert citations.check([{"passage_id": "p1", "verbatim_quote": q} for q in ok], evidence) == []
     bad = ["risk_score: 80.4... priority: P2", "...", " … "]
     assert (
-        citations.check([{"passage_id": "p1", "quote": q} for q in bad], evidence)
+        citations.check([{"passage_id": "p1", "verbatim_quote": q} for q in bad], evidence)
         == ["citation_quote_not_in_passage:p1"] * 3
     )
 
@@ -114,17 +114,18 @@ def test_passage_keys_come_from_the_settings():
 
 def test_a_quote_can_join_lines_with_a_space():
     evidence = {"p1": "risk_score: 80.4\npriority:  P1"}
-    good = [{"passage_id": "p1", "quote": "risk_score: 80.4 priority: P1"}]
+    good = [{"passage_id": "p1", "verbatim_quote": "risk_score: 80.4 priority: P1"}]
     assert citations.check(good, evidence) == []
-    bad = [{"passage_id": "p1", "quote": "risk_score: 80.4 priority: P2"}]
+    bad = [{"passage_id": "p1", "verbatim_quote": "risk_score: 80.4 priority: P2"}]
     assert citations.check(bad, evidence) == ["citation_quote_not_in_passage:p1"]
 
 
 def test_a_quote_of_json_can_leave_out_the_quote_marks():
     evidence = {"score_risk": '{"risk_score": 90.0, "priority": "P1", "factors": {}}'}
     good = ['"risk_score": 90.0', "risk_score: 90.0, priority: P1"]
-    assert citations.check([{"passage_id": "score_risk", "quote": q} for q in good], evidence) == []
-    bad = [{"passage_id": "score_risk", "quote": "risk_score: 90.0 priority: P1"}]
+    cited = [{"passage_id": "score_risk", "verbatim_quote": q} for q in good]
+    assert citations.check(cited, evidence) == []
+    bad = [{"passage_id": "score_risk", "verbatim_quote": "risk_score: 90.0 priority: P1"}]
     assert citations.check(bad, evidence) == ["citation_quote_not_in_passage:score_risk"]
 
 
@@ -141,34 +142,35 @@ def test_parts_of_a_json_reply_that_are_not_next_to_each_other_need_two_citation
         "factors: {in_kev: true",
         "exploits_summary: 3 public exploit(s)",
     ]
-    assert citations.check([{"passage_id": "p", "quote": q} for q in good], evidence) == []
+    assert citations.check([{"passage_id": "p", "verbatim_quote": q} for q in good], evidence) == []
     bad = ["risk_score: 90.0, in_kev: true", "factors: {in_kev: true}", "priority: P2"]
     for quote in bad:
-        assert citations.check([{"passage_id": "p", "quote": quote}], evidence), quote
+        assert citations.check([{"passage_id": "p", "verbatim_quote": quote}], evidence), quote
 
 
 def test_a_quote_can_be_whole_lines_of_the_passage_in_any_order():
     evidence = {"p1": "status: open\nname: web 01\nfixed: 9.0.31"}
     good = ["fixed: 9.0.31 status: open", "name: web 01 fixed: 9.0.31"]
-    assert citations.check([{"passage_id": "p1", "quote": q} for q in good], evidence) == []
+    cited = [{"passage_id": "p1", "verbatim_quote": q} for q in good]
+    assert citations.check(cited, evidence) == []
     bad = ["fixed: 9.0.31 status: closed", "fixed: 9.0.31 web 01", "name: web fixed: 9.0.31"]
     for quote in bad:
-        assert citations.check([{"passage_id": "p1", "quote": quote}], evidence)
+        assert citations.check([{"passage_id": "p1", "verbatim_quote": quote}], evidence)
 
 
 def test_citations_sent_as_json_text_are_opened():
-    sent = json.dumps([{"passage_id": "get_cve", "quote": "q"}])
+    sent = json.dumps([{"passage_id": "get_cve", "verbatim_quote": "q"}])
     report = Report.model_validate({"findings": ["x"], "citations": sent, "gaps": []})
     assert report.citations[0].passage_id == "get_cve"
 
 
 def test_citations_sent_as_broken_json_text_are_read():
     sent = (
-        '[{"passage_id": "get_cve:summary", "quote": "published": "2026-08-13""}, '
-        '{"passage_id": "run", "quote": "\\"outcome\\": \\"pass\\""}]'
+        '[{"passage_id": "get_cve:summary", "verbatim_quote": "published": "2026-08-13""}, '
+        '{"passage_id": "run", "verbatim_quote": "\\"outcome\\": \\"pass\\""}]'
     )
     report = Report.model_validate({"findings": ["x"], "citations": sent, "gaps": []})
-    assert [(c.passage_id, c.quote) for c in report.citations] == [
+    assert [(c.passage_id, c.verbatim_quote) for c in report.citations] == [
         ("get_cve:summary", 'published": "2026-08-13"'),
         ("run", '"outcome": "pass"'),
     ]

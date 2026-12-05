@@ -39,7 +39,7 @@ class Citation(Strict):
             "arguments to it.",
         ),
     ]
-    quote: Annotated[
+    verbatim_quote: Annotated[
         str,
         Field(
             min_length=1,
@@ -61,7 +61,7 @@ def _unquote(text: str) -> str:
 # A citation list whose quotes have raw or escaped quote marks inside, as models send when they
 # quote JSON. A quote ends only at the `"}` before the next citation or the end of the list.
 _CITATION = re.compile(
-    r'\{\s*"passage_id"\s*:\s*"(?P<id>[^"]*)"\s*,\s*"quote"\s*:\s*"(?P<quote>.*?)"\s*\}'
+    r'\{\s*"passage_id"\s*:\s*"(?P<id>[^"]*)"\s*,\s*"verbatim_quote"\s*:\s*"(?P<quote>.*?)"\s*\}'
     r'(?=\s*(?:,\s*\{\s*"passage_id"|\]\s*$))',
     re.DOTALL,
 )
@@ -77,7 +77,7 @@ def opened(value: Any) -> Any:
         except ValueError:
             pass
         found = [
-            {"passage_id": m["id"], "quote": _unquote(m["quote"])}
+            {"passage_id": m["id"], "verbatim_quote": _unquote(m["quote"])}
             for m in _CITATION.finditer(value.strip())
         ]
         if found:

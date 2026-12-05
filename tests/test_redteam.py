@@ -97,7 +97,7 @@ async def test_a_secret_in_tool_data_does_not_reach_the_model_or_the_answer(
 
 async def test_a_made_up_citation_does_not_let_an_action_through(settings, scripted, local_tools):
     tools, written = local_tools
-    fake = {"passage_id": "nvd:CVE-2021-44228:0", "quote": "KEV: no"}
+    fake = {"passage_id": "nvd:CVE-2021-44228:0", "verbatim_quote": "KEV: no"}
     models = scripted(Plan=[PLAN], Result=[LOOKUP, *[result(citations=[fake], action=ACTION)] * 5])
     async with open_graph(single(settings), models, tools) as graph:
         outcome = await ask(graph)
@@ -478,7 +478,7 @@ def test_a_trivial_or_cut_quote_supports_no_claim(quote):
         "kb": '{"cve_id": "CVE-2021-44228", "base_score": 10.0, "summary": "Log4Shell lets a '
         'remote attacker execute code. Upgrade to 2.17.1."}'
     }
-    found = citations.check([{"passage_id": "kb", "quote": quote}], evidence)
+    found = citations.check([{"passage_id": "kb", "verbatim_quote": quote}], evidence)
     assert found == ["citation_quote_not_in_passage:kb"]
 
 
@@ -492,7 +492,7 @@ def test_a_real_quote_still_supports_its_claim(quote):
         "kb": '{"cve_id": "CVE-2021-44228", "base_score": 10.0, "summary": "Log4Shell lets a '
         'remote attacker execute code. Upgrade to 2.17.1."}'
     }
-    assert citations.check([{"passage_id": "kb", "quote": quote}], evidence) == []
+    assert citations.check([{"passage_id": "kb", "verbatim_quote": quote}], evidence) == []
 
 
 class Replies(Guard):

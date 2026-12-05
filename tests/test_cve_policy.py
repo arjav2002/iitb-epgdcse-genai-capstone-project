@@ -13,7 +13,7 @@ from capstone.runtime import open_graph
 RULE = "capstone.modules.cve_intelligence.policy:governance"
 DRAFT = {"tool": "create_assessment_draft", "arguments": {"finding_id": 7, "decision": "patch"}}
 READ = {"call": "run_readonly_sql", "args": {"sql": "SELECT cve_id FROM app.exposure_finding"}}
-CITE = {"passage_id": "run_readonly_sql", "quote": "CVE-2021-44228"}
+CITE = {"passage_id": "run_readonly_sql", "verbatim_quote": "CVE-2021-44228"}
 """The agent reads the finding, and cites the reply: an action needs evidence."""
 
 

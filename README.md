@@ -601,9 +601,11 @@ earlier turns of the thread in its messages (the checkpointer).
   reads no session facts.
 - Each agent sees at most `memory.facts_in_prompt` facts in its prompt.
 - After each run, the `episode` node calls LangMem's `create_memory_store_manager`
-  (`features.session_upkeep`). It adds the facts that the user states and that later turns
-  need, and it changes or removes the facts that the run shows are no longer true. It needs no
-  approval. It does not change the general facts.
+  (`features.session_upkeep`). It adds the facts that the user states, the tool results, and
+  other facts that later turns need. It changes or removes the facts that the run shows are no
+  longer true. It needs no approval. It does not change the general facts.
+- `models.memory` sets the model that writes memory: session upkeep, episodes, and the
+  reflexion at session close. Empty: `models.default`.
 - `capstone eval` turns session upkeep off: each case is one turn, so no later turn reads a
   session fact.
 - There is no user. Session memory belongs to the thread, and it is only for that session.

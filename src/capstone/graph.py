@@ -134,7 +134,12 @@ class Recall(AgentMiddleware):
 class Models:
     default: BaseChatModel
     guard: BaseChatModel | None = None
+    memory: BaseChatModel | None = None
+    """Writes memory. None: `default`."""
 
+    @property
+    def writer(self) -> BaseChatModel:
+        return self.memory or self.default
 
 def payload_hash(action: dict) -> str:
     canonical = json.dumps(action, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -619,7 +624,7 @@ def parts(
         if features.session_memory and features.session_upkeep:
             run = [*state.get("messages", [])[state.get("run_start", 0) :], summary]
             try:
-                await memory.upkeep(store, models.default, thread(), run, prompts["upkeep"])
+                await memory.upkeep(store, models.writer, thread(), run, prompts["upkeep"])
             except Exception as error:  # noqa: BLE001 - the run is done; the facts stay as they are
                 log.warning("upkeep_failed", thread_id=thread(), error=type(error).__name__)
         if features.session_memory:
@@ -637,7 +642,7 @@ def parts(
             run = [HumanMessage(state["request"]), summary]
             try:
                 keys = await memory.record_episode(
-                    store, models.default, thread(), run, prompts["episode"]
+                    store, models.writer, thread(), run, prompts["episode"]
                 )
                 log.info("episode", thread_id=thread(), episodes=len(keys))
                 activity.emit(
@@ -712,7 +717,7 @@ def parts(
                 candidates += [b["general"] for b in baseline.values() if b.get("general")]
                 requests += await memory.curate(
                     store,
-                    models.default,
+                    models.writer,
                     "semantic",
                     thread(),
                     candidates,
@@ -727,7 +732,7 @@ def parts(
                 candidates += await memory.similar(store, "episodic", found, limit, indexed)
             requests += await memory.curate(
                 store,
-                models.default,
+                models.writer,
                 "episodic",
                 thread(),
                 candidates,
@@ -743,7 +748,7 @@ def parts(
                 else "No feedback was recorded."
             )
             update["proposed_prompts"] = await memory.optimize_prompts(
-                models.default,
+                models.writer,
                 settings.memory.optimizer,
                 defaults,
                 [(messages[start:], feedback)],

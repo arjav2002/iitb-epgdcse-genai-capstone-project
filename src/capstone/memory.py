@@ -36,6 +36,10 @@ log = get_logger("capstone.memory")
 Kind = Literal["semantic", "episodic"]
 KINDS: dict[str, type[BaseModel]] = {"semantic": Triple, "episodic": Episode}
 DRAFT_LIMIT = 10
+ONE_ATTEMPT = {"configurable": {"max_attempts": 1}}
+"""trustcall sends each invalid memory edit back to the model to repair, at most `max_attempts`
+times and for every invalid edit at once. One attempt makes no repair calls: an invalid edit is
+dropped, so a reply with many invalid edits does not cost many more calls."""
 PAGE = 1000
 
 
@@ -196,7 +200,7 @@ async def upkeep(
         store=store,
         query_limit=DRAFT_LIMIT,
     )
-    await manager.ainvoke({"messages": run})
+    await manager.ainvoke({"messages": run}, config=ONE_ATTEMPT)
 
 
 # Episodic memory in the session
@@ -336,7 +340,9 @@ async def curate(
         query_limit=DRAFT_LIMIT,
     )
     try:
-        await manager.ainvoke({"messages": [HumanMessage(json.dumps(evidence, default=str))]})
+        await manager.ainvoke(
+            {"messages": [HumanMessage(json.dumps(evidence, default=str))]}, config=ONE_ATTEMPT
+        )
         found = await snapshot(store, namespace)
     finally:
         await clear(store, namespace)

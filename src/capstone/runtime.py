@@ -36,10 +36,11 @@ def chat_model(settings: Settings, name: str):
 
 
 def default_models(settings: Settings) -> Models:
-    guard = settings.models.guard
+    guard, memory = settings.models.guard, settings.models.memory
     return Models(
         default=chat_model(settings, settings.models.default),
         guard=chat_model(settings, guard) if guard else None,
+        memory=chat_model(settings, memory) if memory else None,
     )
 
 

@@ -23,6 +23,9 @@ class Models(Strict):
     """Retries of a failed judge call (for example a rate limit), with exponential backoff."""
     guard: str = ""
     """A safety classifier, for example Llama Guard. Empty: no classifier."""
+    memory: str = ""
+    """The model that writes memory: session upkeep, episodes, and the reflexion at session
+    close. Empty: `default`."""
     max_tokens: int = 16000
     timeout: int = 90
     """Seconds for one model request."""

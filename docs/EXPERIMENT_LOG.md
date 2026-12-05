@@ -21,7 +21,9 @@ file (`eval --out`). To make one table of the reports, run
 | 2026-12-01 | `ace542b` and the `MEM-001` rewrite | C1, `free.json` | `MEM-001` (new) | `start.py --config free --case MEM-001` | Session part passed, with no thread history. Close and recall failed, 51,942 tokens, $0. Report `artifacts/eval/c77182ad44d14d2ca1fcbe81eaa3b116.json` | None yet. See "The close removes the value of a rule" below |
 | 2026-12-01 | `cbfd2a6` | C1, `free.json` | `MEM-001` (normal history) | `start.py --config free --case MEM-001` | Session part passed: session memory held CHG-48213 and the rule. The close kept only 2 Log4Shell facts and dropped the rule. The recall answered "the P1 label". 43,113 tokens, $0. Report `artifacts/eval/576b0cda7a454d679a8bf67263be7121.json` | None yet |
 | 2026-12-01 | `MEM-001` with an implied lesson | C1, `free.json`, original `facts` prompt | `MEM-001` (turn 2: "a log4j upgrade broke the records-service, and we had no way to undo it") | `start.py --config free --case MEM-001` | Session part passed. The close kept a rollback lesson and not CHG-48213, but only for log4j ("log4j upgrade must include rollback procedure"). The recall on CVE-2024-0985 was blocked: the model put raw `score_risk` output in `answer`. 64,653 tokens, $0. Report `artifacts/eval/ce033791540749248be8799e195bdedf.json`. Transcripts in [eval-traces/mem-001/implied-lesson/](eval-traces/mem-001/implied-lesson/) | `run_tokens` 36000 in `free.json` (`ceb68f6`): the budget stopped the recall before its answer |
-
+| 2026-12-05 | `01804cc` | C1, `gpt-4.1-nano`, replay of one upkeep call | `MEM-001` turn 2 upkeep | replay of the recorded call, twice | Both replays made the same bad PatchDoc edits: several replaces on one field, and "must be upgraded" written as "has been upgraded" | Memory writer model setting `models.memory`. See "The memory writer" below |
+| 2026-12-05 | `01804cc` | C1, `gpt-4.1-mini` for the agent and memory, judge `gpt-4.1-nano` | `MEM-001` | `start.py --config paid-memory --case MEM-001` | Stopped by hand at about $0.22: one upkeep reply had 163 PatchDoc calls (16,000 output tokens), and trustcall repaired them in 206 calls | `max_attempts` 1 for upkeep and the close. See "The memory writer" below |
+| 2026-12-05 | `01804cc` and the memory writer changes | same | `MEM-001` | same, thread `eval-MEM-001-007f8e8c` | Session part passed, $0.046, 3 upkeeps with good facts only. Memory-only blocked: it cited memory fact IDs. Recall blocked: one reply used all 16,000 output tokens, and the next reply had no citations. Transcripts in [eval-traces/mem-001/gpt-4.1-mini/](eval-traces/mem-001/gpt-4.1-mini/) | None yet |
 
 ## Finding: memory facts cannot be cited
 
@@ -79,6 +81,29 @@ CHG-48213, which is correct.
 **The recall failed.** The answer had no label, and the free model wrote raw tool output with no
 citations (`answer_without_citations`). To decide: whether the `facts` prompt must keep the
 exact values of a rule that the user gives for every case.
+
+
+## Finding: the memory writer
+
+Session upkeep is one LangMem call after each turn. It adds facts, edits them (PatchDoc),
+and removes them.
+
+
+**A cheap writer changes facts.** With `gpt-4.1-nano`, a replay of one upkeep call made the
+same bad edits two times. It changed "must be upgraded" to "has been upgraded", which is false.
+
+
+**A repair loop can run away.** One `gpt-4.1-mini` upkeep reply repeated 163 PatchDoc calls
+until it hit `max_tokens`. trustcall then repaired each bad call, up to 3 times, in 206 calls.
+
+
+**Changes.** `models.memory` selects the memory writer model (empty means `default`). Upkeep and
+the close make one trustcall attempt. After these changes, the session part passed with 3
+clean upkeeps, at $0.046.
+
+
+Still open: the memory-only step cites memory fact IDs, and the recall step used all 16,000 output
+tokens in one reply.
 
 
 ## Runs still to do

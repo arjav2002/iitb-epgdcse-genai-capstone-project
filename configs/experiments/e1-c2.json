@@ -1,0 +1,5 @@
+{
+  "extends": "../cve.json",
+  "version": "e1-c2",
+  "workflow": "capstone.workflows:Supervisor"
+}

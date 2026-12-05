@@ -1,0 +1,46 @@
+{
+  "product": {
+    "code": "payments",
+    "name": "Payments Service",
+    "type": "product",
+    "description": "Payment processing and settlement service.",
+    "owner_team": "billing-team",
+    "criticality": 5,
+    "customer_facing": true,
+    "slo_availability": 99.95,
+    "min_healthy_replicas": 2,
+    "max_change_downtime": "0 minutes",
+    "change_freeze": "Month-end billing run (last 3 days of each month)",
+    "data_classification": "confidential",
+    "compliance": ["SOC2", "ISO27001", "PCI-DSS"]
+  },
+
+  "environments": "all",
+
+  "cis": [
+    {
+      "name": "pay-db",
+      "kind": "db",
+      "technologies": [
+        { "name": "postgresql", "version": "15.4" }
+      ]
+    },
+    {
+      "name": "pay-cache",
+      "kind": "middleware",
+      "reuse_existing": true,
+      "technologies": [
+        { "name": "Redies", "version": "7.2" }
+      ]
+    },
+    {
+      "name": "pay-app",
+      "kind": "app",
+      "internet_facing": true,
+      "libraries": [
+        { "ecosystem": "composer", "name": "laravel/framework", "version": "10.48.0" },
+        { "ecosystem": "npm",      "name": "axios",             "version": "1.6.0" }
+      ]
+    }
+  ]
+}

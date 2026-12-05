@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG Explainer</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;
+    --good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+    --bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;
+    --good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;
+    --good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:900px;margin:0 auto;padding:26px 16px 72px}
+  h1{font-size:25px;margin:0 0 2px} h2{font-size:18px;margin:30px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:14px;margin-bottom:8px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .step{border-left:4px solid var(--accent)}
+  code{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+  .v{display:flex;gap:12px;align-items:flex-start;margin:10px 0}
+  .vn{flex:0 0 46px;height:46px;border-radius:10px;background:var(--accent);color:#fff;font-weight:800;
+      display:flex;align-items:center;justify-content:center;font-size:15px}
+  .vb{flex:1}
+  .vb b{color:var(--accent)}
+  .pill{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-size:12px;margin:2px 4px 2px 0}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)} .b{color:var(--bad);background:var(--badbg)} .m{color:var(--warn);background:var(--warnbg)}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:var(--chip);font-weight:600} td.n,th.n{text-align:center}
+  .muted{color:var(--muted)} .small{font-size:12px}
+  .flow{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:12.5px;background:var(--chip);
+        border:1px solid var(--line);border-radius:10px;padding:12px 14px;white-space:pre;overflow-x:auto}
+  ul{margin:6px 0 0;padding-left:20px} li{margin:4px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>The Policy RAG &mdash; what it is and how we built it</h1>
+  <div class="lead">A plain-language walkthrough of the retrieval system, and how it evolved from a naive baseline (v1)
+     to the production design (v5/v6).</div>
+
+  <!-- WHAT -->
+  <h2>1. What this RAG is for</h2>
+  <div class="card">
+    <p>It answers <b>policy, process and lifecycle questions</b> for the CVE intelligence / governance engine &mdash;
+    things like <i>"what's our SLA for a P1?"</i>, <i>"who approves a production upgrade?"</i>,
+    <i>"when is CentOS&nbsp;7 end-of-life?"</i>, <i>"how do we upgrade PostgreSQL?"</i></p>
+    <p><b>It does not store CVE data.</b> CVE facts live in the SQL database; this RAG holds <b>documents</b> only:</p>
+    <span class="pill">Company SOPs (SLA, ownership, approvals, change windows, upgrade process)</span>
+    <span class="pill">Public guidance (NIST, CISA, FedRAMP, NCSC, ASD, OWASP)</span>
+    <span class="pill">Vendor lifecycle &amp; upgrade pages (PostgreSQL, MySQL, RHEL, Kafka, &hellip;)</span>
+    <p class="small muted" style="margin-top:8px">Everything runs <b>offline</b> and stays on the machine &mdash; no external calls at query time.</p>
+  </div>
+
+  <!-- HOW -->
+  <h2>2. How it works (two pipelines)</h2>
+  <div class="card step">
+    <p><b>A. Ingest</b> (once per document change) &mdash; turn documents into searchable, embedded chunks:</p>
+    <div class="flow">document (PDF / HTML / Markdown / txt)
+   -> load text  -> split into chunks (1000 chars, 200 overlap; Markdown split by heading)
+   -> embed each chunk (bge-large-en-v1.5 -> 1024-dim vector)
+   -> store in PostgreSQL: app.knowledge_chunk (text + keyword index + vector + heading)</div>
+    <p style="margin-top:10px"><b>B. Search</b> (every question) &mdash; find the best passages:</p>
+    <div class="flow">question
+   -> KEYWORD arm : Postgres full-text (GIN index)        \
+   -> VECTOR  arm : embed query (bge) + cosine (HNSW index) >  take best candidates PER document type
+   -> FUSE        : Reciprocal Rank Fusion (combine the two ranked lists)
+   -> RERANK      : cross-encoder reads (question + chunk) -> true relevance 0..1
+   -> CUT OFF     : drop low-relevance -> return top-k, each with a citation (passage ID)</div>
+    <p class="small muted" style="margin-top:8px">Storage = <b>PostgreSQL + pgvector</b> only (GIN for keywords, HNSW for vectors). No external vector DB.</p>
+  </div>
+
+  <!-- EVOLUTION -->
+  <h2>3. How we built it, v1 &rarr; v6</h2>
+  <div class="lead">Each version added one idea. The numbers are Recall@3 on a 17-question eval (right document in the top&nbsp;3).</div>
+
+  <div class="card">
+    <div class="v"><div class="vn">v1</div><div class="vb">
+      <b>Dense vector only</b> &mdash; the baseline. Embed the question, return the nearest chunks by cosine (pgvector/HNSW).
+      <br><span class="muted small">Problem it exposed: semantic search alone ranks "on-topic" chunks high, but often buried the
+      <i>exact</i> answer under verbose policy text. Good recall-ish, weak precision.</span>
+    </div></div>
+    <div class="v"><div class="vn">v2</div><div class="vb">
+      <b>+ Keyword arm (hybrid), fused with RRF</b> &mdash; added Postgres full-text search next to the vector search and merged
+      the two ranked lists.
+      <br><span class="muted small">Why: exact terms (CVE ids, version strings, "KEV") now count, not just meaning. But with no
+      reranker it was noisy &mdash; one big document could dominate.</span>
+    </div></div>
+    <div class="v"><div class="vn">v3</div><div class="vb">
+      <b>+ Per-type candidates &amp; type weights</b> &mdash; take the best matches from <i>each</i> document type (SOP / policy /
+      lifecycle) and nudge own-docs up.
+      <br><span class="muted small">Lesson (the cautionary one): ranking by <i>position</i> + weights, with no reranker, actually
+      <b>buried correct lifecycle answers</b> &mdash; this stage scored the <b>worst</b> (47&ndash;59%). It proved a reranker was needed.</span>
+    </div></div>
+    <div class="v"><div class="vn">v4</div><div class="vb">
+      <b>+ Cross-encoder reranker + relevance cut-off</b> &mdash; a second model reads the question <i>and</i> each candidate together
+      and scores true relevance 0&ndash;1; low scores are dropped.
+      <br><span class="tag g">the quality jump</span> <span class="muted small">Jumped to <b>100%</b> and stayed there at every chunk size.
+      This is the heart of the system &mdash; ranking by relevance, not position.</span>
+    </div></div>
+    <div class="v"><div class="vn">v5</div><div class="vb">
+      <b>+ Heading-aware reranking + reserved slots</b> &mdash; the reranker also reads each chunk's heading (so a generic clause under
+      a telling title ranks fairly), and we reserved 2 slots for own-docs (SOP/policy).
+      <br><span class="muted small">The reserve was for governance queries that need <i>our process AND the vendor fact together</i>.
+      But at k=3 it backfired &mdash; it evicted correct lifecycle chunks. We later set <b>RESERVE=0</b>, and v5 went to <b>100% everywhere</b>.</span>
+    </div></div>
+    <div class="v"><div class="vn">v6</div><div class="vb">
+      <b>+ BM25 keyword arm (in Python)</b> &mdash; swapped Postgres full-text for true BM25 (IDF + length normalization) via
+      <code>rank_bm25</code>, computed in memory.
+      <br><span class="muted small">Why: a Windows-friendly way to get BM25 without a Postgres extension (on RHEL you'd use
+      <code>pg_search</code> instead). Result: roughly on par with v5 &mdash; BM25 is a marginal lever once the reranker does the work.</span>
+    </div></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:4px">The story in one table (Recall@3, RESERVE=0)</h2>
+    <table>
+      <tr><th>Version</th><th>Added</th><th class="n">500</th><th class="n">1000</th><th class="n">1500</th></tr>
+      <tr><td>v1</td><td>dense vector only</td><td class="n"><span class="tag m">82</span></td><td class="n"><span class="tag g">94</span></td><td class="n"><span class="tag g">94</span></td></tr>
+      <tr><td>v2</td><td>+ hybrid (keyword) + RRF</td><td class="n"><span class="tag m">88</span></td><td class="n"><span class="tag m">88</span></td><td class="n"><span class="tag g">94</span></td></tr>
+      <tr><td>v3</td><td>+ per-type + weights</td><td class="n"><span class="tag b">59</span></td><td class="n"><span class="tag b">47</span></td><td class="n"><span class="tag b">47</span></td></tr>
+      <tr><td>v4</td><td>+ cross-encoder rerank</td><td class="n"><span class="tag g">100</span></td><td class="n"><span class="tag g">100</span></td><td class="n"><span class="tag g">100</span></td></tr>
+      <tr><td>v5</td><td>+ heading-aware (prod)</td><td class="n"><span class="tag g">100</span></td><td class="n"><span class="tag g">100</span></td><td class="n"><span class="tag g">100</span></td></tr>
+      <tr><td>v6</td><td>+ BM25 keyword</td><td class="n"><span class="tag g">94</span></td><td class="n"><span class="tag g">94</span></td><td class="n"><span class="tag g">100</span></td></tr>
+    </table>
+    <div class="small muted">The jump at v4 is the lesson: <b>retrieval gets candidates; the reranker decides the answer.</b></div>
+  </div>
+
+  <!-- CURRENT -->
+  <h2>4. Where it landed (current production)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Piece</th><th>Choice</th><th>Why</th></tr>
+      <tr><td>Embedding model</td><td><code>bge-large-en-v1.5</code> (1024-dim, query prefix)</td><td>retrieval-tuned; doubled the cosine on right answers vs the old mpnet</td></tr>
+      <tr><td>Keyword arm</td><td>Postgres full-text (GIN); BM25 optional</td><td>exact terms (CVE ids, versions); BM25 marginal behind the reranker</td></tr>
+      <tr><td>Vector arm</td><td>pgvector HNSW, cosine</td><td>semantic match, fast approximate search</td></tr>
+      <tr><td>Fusion</td><td>Reciprocal Rank Fusion</td><td>combine keyword + vector fairly</td></tr>
+      <tr><td>Reranker</td><td>cross-encoder <code>ms-marco-MiniLM-L-6-v2</code></td><td>the precision step &mdash; ranks by true relevance</td></tr>
+      <tr><td>Reserved slots</td><td><b>off</b> (RESERVE=0)</td><td>let the reranker rank on merit &mdash; lifted v5 to 100% everywhere</td></tr>
+      <tr><td>Chunking</td><td>1000 chars / 200 overlap</td><td>best index-size balance; chunk size no longer limits recall</td></tr>
+      <tr><td>Store</td><td>PostgreSQL + pgvector (1024)</td><td>one database; GIN + HNSW; fully offline</td></tr>
+      <tr><td>Citations</td><td>passage ID <code>type:file:chunk</code></td><td>every answer is traceable; the critic can re-fetch and verify</td></tr>
+    </table>
+  </div>
+
+  <!-- LESSONS -->
+  <h2>5. What we learned</h2>
+  <div class="card">
+    <ul>
+      <li><b>The reranker is the system.</b> v1&ndash;v3 swing 47&ndash;94% with chunk size; v4/v5 are flat at 100%. Retrieval finds
+          candidates; the cross-encoder decides.</li>
+      <li><b>A better embedder helps the first stage</b> &mdash; bge fixed the "right answer has low cosine" problem (0.29&nbsp;&rarr;&nbsp;0.66)
+          and will matter more as the corpus grows.</li>
+      <li><b>Don't force structure the model can earn.</b> Reserved slots helped one scenario but hurt the eval; removing them was better.</li>
+      <li><b>BM25 is a marginal lever here</b> &mdash; valuable for rare exact tokens, but the reranker already carries precision.</li>
+      <li><b>Chunk size is an ingest-time knob</b> &mdash; it only matters if you re-ingest, and once the reranker runs it barely moves recall.</li>
+      <li><b>Measure on many cases, not one.</b> A single easy query can't rank versions; the 17-case eval (grow to ~40) is the real test.</li>
+    </ul>
+  </div>
+
+  <div class="small muted" style="margin-top:16px">Files: rag.py (production) &middot; versions/rag_v1&hellip;v6.py (the ladder) &middot;
+    eval_versions.py / collect_results.py / sweep_chunks.sh (evaluation) &middot; generated 2026-11-29 &middot; local, not published.</div>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,23 @@
+
+# Python packages for the single-file MCP server (cve_intel_mcp.py).
+# Install:   pip install -r requirements.txt
+# Python 3.10+ required (tested on 3.13). Everything else the server uses is standard library
+# (json, re, sys, html, hashlib, datetime, decimal, urllib) - including the optional
+# embedding and web_search HTTP calls, so no extra packages are needed for those.
+
+mcp<2               # MCP SDK + FastMCP; brings in starlette, uvicorn, anyio, pydantic for the HTTP transport
+psycopg[binary]>=3.1   # PostgreSQL driver (the [binary] extra bundles libpq - no system libpq or build tools needed)
+
+# rag-mcp imports the existing rag.py engine, which needs these at runtime:
+langchain-huggingface     # HuggingFaceEmbeddings (all-mpnet-base-v2, 768 dims)
+langchain-text-splitters  # chunking (ingest and fetch_reference)
+sentence-transformers     # cross-encoder reranker (ms-marco-MiniLM-L-6-v2)
+torch                     # required by the reranker
+# Only for rag.py's folder ingest CLI (not exposed as an MCP tool):
+#   pypdf (PDF), beautifulsoup4 (HTML)
+
+# Tested-good versions (2026-11): mcp 1.28.0, psycopg 3.3.9, starlette 0.52.1, uvicorn 0.40.0, pydantic 2.12.5
+# Only for "rag.py ask --llm" (local answer generation, as in the RAG Basics notebook):
+# transformers
+# accelerate
+#rank_bm25   # v6 only: in-Python BM25 keyword arm (Windows-friendly alt to pg_search)

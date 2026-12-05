@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG versions v1–v6</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:900px;margin:0 auto;padding:26px 16px 72px}
+  h1{font-size:25px;margin:0 0 2px}h2{font-size:18px;margin:28px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:14px;margin-bottom:10px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:var(--chip);padding:0 4px;border-radius:4px}
+  .v{display:flex;gap:14px;align-items:flex-start}
+  .vn{flex:0 0 52px;height:52px;border-radius:12px;background:var(--accent);color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:17px}
+  .vb{flex:1}.vb h3{margin:2px 0 4px;font-size:16px}
+  .meta{font-size:12px;color:var(--muted);margin:6px 0}
+  .score{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12px;margin:2px 6px 2px 0}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}ul{margin:6px 0 0;padding-left:20px}li{margin:4px 0}
+  .lesson{border-left:3px solid var(--accent);padding-left:10px;margin-top:8px;font-size:13px}
+</style></head><body><div class="wrap">
+
+  <h1>The RAG, version by version (v1 &rarr; v6)</h1>
+  <div class="lead">Each version adds one idea to the previous. Numbers are from the 100-case benchmark
+    (80 answer incl. 20 vague + 20 out-of-scope), k=5, bge-large embedder, bge-reranker-base.
+    <b>hit@k</b> = right document in the top-5; <b>abstain</b> = correctly declines an out-of-scope question.</div>
+
+  <div class="card"><b>Shared pipeline (all versions):</b> a question is embedded (bge-large, 1024-dim), candidates come
+    from a <b>keyword arm</b> (Postgres full-text / GIN) and a <b>vector arm</b> (pgvector / HNSW, cosine), and &mdash; from v4 on &mdash;
+    a <b>cross-encoder reranker</b> re-scores them. The versions differ only in <i>how candidates are combined and ranked</i>.
+    Chunking (1000/200) and storage (PostgreSQL + pgvector) are identical throughout.</div>
+
+  <!-- v1 -->
+  <div class="card"><div class="v"><div class="vn">v1</div><div class="vb">
+    <h3>Dense vector only &mdash; the baseline</h3>
+    <div class="meta">Mechanism: embed the question, return the nearest chunks by cosine distance (pgvector / HNSW). No keyword search, no fusion, no reranking.</div>
+    <span class="score">hit@k 0.912</span><span class="score">MRR 0.879</span><span class="score">abstain 0.00</span>
+    <div class="lesson"><b>Lesson:</b> semantic search alone is <b>strong</b> &mdash; best recall of all versions. But it has <b>no relevance score</b>,
+    so it can never say "nothing is relevant" (abstain 0) &mdash; it would answer every out-of-scope question.</div>
+  </div></div></div>
+
+  <!-- v2 -->
+  <div class="card"><div class="v"><div class="vn">v2</div><div class="vb">
+    <h3>+ Keyword arm (hybrid), fused with RRF</h3>
+    <div class="meta">Mechanism: add Postgres full-text search beside the vector search; merge the two ranked lists with Reciprocal Rank Fusion (1/(60+rank)).</div>
+    <span class="score">hit@k 0.863</span><span class="score">MRR 0.782</span><span class="score">abstain 0.00</span>
+    <div class="lesson"><b>Lesson:</b> adding keywords <b>hurt</b> recall (0.912 &rarr; 0.863). Our questions are natural-language and semantic, so the
+    keyword arm mostly adds distractors. It would help only for <b>exact-token</b> queries (CVE ids, version strings) &mdash; rare in this set.</div>
+  </div></div></div>
+
+  <!-- v3 -->
+  <div class="card"><div class="v"><div class="vn">v3</div><div class="vb">
+    <h3>+ Per-type candidates &amp; type weights</h3>
+    <div class="meta">Mechanism: take the best candidates from EACH document type (sops/policy/lifecycle) and nudge own-docs up with a weight. Still no reranker.</div>
+    <span class="score">hit@k 0.713</span><span class="score">MAP 0.422</span><span class="score">abstain 0.00</span>
+    <div class="lesson"><b>Lesson (the cautionary one):</b> ranking by <b>position + weight</b> with no reranker <b>buries correct answers</b> &mdash; the worst
+    stage. This is the failure that proved a reranker was needed.</div>
+  </div></div></div>
+
+  <!-- v4 -->
+  <div class="card"><div class="v"><div class="vn">v4</div><div class="vb">
+    <h3>+ Cross-encoder reranker + relevance cut-off</h3>
+    <div class="meta">Mechanism: a second model reads the question AND each candidate together and scores true relevance 0&ndash;1; anything below the cut-off is dropped.</div>
+    <span class="score">hit@k 0.762</span><span class="score">abstain <b>0.85</b></span>
+    <div class="lesson"><b>Lesson:</b> the reranker brings the thing nothing else has &mdash; a <b>calibrated relevance score</b>, so it can <b>abstain</b>
+    (0.85, best of all). On <i>recall</i> it doesn't help here (the embedder already nails that), but abstention is the governance win.</div>
+  </div></div></div>
+
+  <!-- v5 -->
+  <div class="card"><div class="v"><div class="vn">v5</div><div class="vb">
+    <h3>+ Heading-aware reranking (+ reserved slots, now off) &mdash; production</h3>
+    <div class="meta">Mechanism: the reranker also reads each chunk's heading path. (A "reserve N slots for own-docs" feature was added then set to 0 after it hurt recall.)</div>
+    <span class="score">hit@k 0.762</span><span class="score">abstain 0.80</span>
+    <div class="lesson"><b>Lesson:</b> the heading helps a generic clause under a telling title, but it slightly <b>lowers abstention</b> vs v4
+    (0.85 &rarr; 0.80) &mdash; more text for the reranker to latch onto. The reserve feature was a k=3 hack and is now disabled (<code>RESERVE=0</code>).</div>
+  </div></div></div>
+
+  <!-- v6 -->
+  <div class="card"><div class="v"><div class="vn">v6</div><div class="vb">
+    <h3>+ BM25 keyword arm (in Python)</h3>
+    <div class="meta">Mechanism: replace Postgres full-text with true BM25 (IDF + length normalization) via rank_bm25, computed in memory. A Windows-friendly way to get BM25 without a Postgres extension.</div>
+    <span class="score">hit@k 0.775</span><span class="score">abstain 0.80</span>
+    <div class="lesson"><b>Lesson:</b> roughly on par with v5 &mdash; BM25 is a <b>marginal</b> lever here because the reranker already carries precision and
+    the queries are semantic. Valuable mainly for exact-token recall; on RHEL you'd use <code>pg_search</code> instead of Python BM25.</div>
+  </div></div></div>
+
+  <!-- SUMMARY -->
+  <h2>The whole arc in one table</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th>Added</th><th class="n">hit@k</th><th class="n">abstain</th><th>Takeaway</th></tr>
+      <tr><td>v1</td><td>dense vector only</td><td class="n"><span class="tag g">0.912</span></td><td class="n"><span class="tag b">0.00</span></td><td class="small">best recall; can't refuse</td></tr>
+      <tr><td>v2</td><td>+ hybrid (keyword) + RRF</td><td class="n"><span class="tag g">0.863</span></td><td class="n"><span class="tag b">0.00</span></td><td class="small">keyword hurt &mdash; queries are semantic</td></tr>
+      <tr><td>v3</td><td>+ per-type + weights</td><td class="n"><span class="tag m">0.713</span></td><td class="n"><span class="tag b">0.00</span></td><td class="small">position-ranking buries answers</td></tr>
+      <tr><td>v4</td><td>+ cross-encoder rerank</td><td class="n"><span class="tag m">0.762</span></td><td class="n"><span class="tag g">0.85</span></td><td class="small">abstention appears (the real win)</td></tr>
+      <tr><td>v5</td><td>+ heading-aware (prod)</td><td class="n"><span class="tag m">0.762</span></td><td class="n"><span class="tag g">0.80</span></td><td class="small">heading helps clauses, costs a little abstain</td></tr>
+      <tr><td>v6</td><td>+ BM25 keyword</td><td class="n"><span class="tag m">0.775</span></td><td class="n"><span class="tag g">0.80</span></td><td class="small">BM25 marginal here</td></tr>
+    </table>
+  </div>
+
+  <!-- BIG LESSONS -->
+  <h2>What the ladder taught us</h2>
+  <div class="card"><ul>
+    <li><b>Retrieval has two jobs</b> &mdash; <i>finding</i> the answer and <i>a relevance score to filter/abstain</i>. The strong embedder (bge)
+        already owns <b>finding</b> (v1 = 0.91), so later stages add little recall; their value is the <b>relevance score for abstention</b>.</li>
+    <li><b>The reranker's value here is refusing, not finding.</b> Only v4&ndash;v6 can decline out-of-scope questions (0.80&ndash;0.85);
+        v1&ndash;v3 answer everything (0.00).</li>
+    <li><b>Our use case is semantic, not keyword</b> &mdash; proved by v2 &lt; v1 (adding keywords hurt). Keep a keyword arm only as insurance for exact tokens.</li>
+    <li><b>Don't force structure the model can earn</b> &mdash; the reserved-slots feature hurt and was turned off.</li>
+    <li><b>Next (rag_v7):</b> rank passages by <b>retrieval order</b> (v1's ~0.91 recall) and use the reranker <b>only as the abstain gate</b> (~0.85) &mdash; to get both at once.</li>
+  </ul></div>
+
+  <div class="card"><b>Current production (v5 / rag.py):</b> bge-large-en-v1.5 embedder (1024, query prefix) &middot; hybrid keyword + vector &middot;
+    bge-reranker-base cross-encoder &middot; relevance cut-off &middot; reserve off &middot; chunk 1000/200 &middot; PostgreSQL + pgvector, fully offline &middot;
+    every result carries a citable passage id.</div>
+
+  <div class="small muted" style="margin-top:14px">Files: versions/rag_v1&hellip;v6.py &middot; benchmark rag_eval/cases.jsonl (100) &middot; generated 2026-11-30 &middot; local, not published.</div>
+</div></body></html>

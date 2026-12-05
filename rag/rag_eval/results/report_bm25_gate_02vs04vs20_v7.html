@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BM25 gate sweep</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:940px;margin:0 auto;padding:26px 16px 64px}
+  h1{font-size:23px;margin:0 0 2px}h2{font-size:17px;margin:26px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--accent)}.warnbox{border-left:4px solid var(--warn);background:var(--warnbg)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:var(--chip);padding:0 4px;border-radius:4px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}.big{font-size:19px;font-weight:700}ul{margin:6px 0 0;padding-left:20px}li{margin:5px 0}
+  .pending{opacity:.6}
+</style></head><body><div class="wrap">
+
+  <h1>BM25 gate sweep &mdash; tuning <code>BM25_GATE</code> on v7</h1>
+  <div class="lead">Full 100 cases (80 answer + 20 hallucination) &middot; k=5 &middot; LLM=ON &middot; v7 (reranker ranks, BM25 abstains).
+    Sweeping the one knob that decides abstention. <b>Complete &mdash; 2.0 / 4.0 / 20.0 swept.</b></div>
+  <span class="chip">gate 2.0 ✓</span><span class="chip">gate 4.0 ✓</span><span class="chip">gate 20.0 ✓</span>
+
+  <div class="card verdict">
+    <h2 style="margin-top:0">So far: raising the gate 2.0 &rarr; 4.0 did NOTHING to retrieval &mdash; as predicted</h2>
+    <p><span class="big">Every retrieval metric is byte-identical across 2.0 and 4.0</span> (hit@k 0.90, abstain 0.85, MAP 0.848, nDCG 0.861, chunk 0.70).
+    That confirms the probe finding: <b>real BM25 scores cluster at ~10&ndash;33, so any gate below ~10 never fires</b> &mdash; the same passages come back, the same
+    queries pass. The gate is <b>inert</b> in this range.</p>
+    <p><span class="big">The small LLM wiggles are judge noise, not the gate.</span> faith 0.926&rarr;0.91, relev 0.75&rarr;0.768, correct 0.634&rarr;0.662 &mdash;
+    because retrieval was identical, these moves (&plusmn;0.02&ndash;0.03) are the LLM judge's run-to-run variance, <b>not</b> an effect of the threshold.</p>
+    <p><span class="big">The gate only starts to bite near ~20</span> &mdash; where real in-scope scores (as low as 19.4) and out-of-scope scores (up to 20.6)
+    finally overlap. That's the 20.0 run, and it's where we expect the first real trade-off to appear.</p>
+  </div>
+
+  <h2>Sweep table (100 cases)</h2>
+  <div class="card">
+    <table>
+      <tr><th>BM25_GATE</th><th class="n">hit@k</th><th class="n">ctx_rec</th><th class="n">MAP</th><th class="n">MRR</th><th class="n">nDCG</th><th class="n">chunk</th><th class="n">abstain</th><th class="n">faith</th><th class="n">relev</th><th class="n">correct</th></tr>
+      <tr><td><b>2.0</b> <span class="small muted">(start)</span></td><td class="n">0.90</td><td class="n">0.90</td><td class="n">0.848</td><td class="n">0.848</td><td class="n">0.861</td><td class="n">0.70</td><td class="n">0.85</td><td class="n">0.926</td><td class="n">0.75</td><td class="n">0.634</td></tr>
+      <tr><td><b>4.0</b></td><td class="n">0.90</td><td class="n">0.90</td><td class="n">0.848</td><td class="n">0.848</td><td class="n">0.861</td><td class="n">0.70</td><td class="n">0.85</td><td class="n">0.91</td><td class="n">0.768</td><td class="n">0.662</td></tr>
+      <tr><td><b>20.0</b></td><td class="n">0.90</td><td class="n">0.90</td><td class="n">0.848</td><td class="n">0.848</td><td class="n">0.861</td><td class="n">0.70</td><td class="n"><span class="tag g">0.90</span></td><td class="n">0.932</td><td class="n">0.77</td><td class="n">0.661</td></tr>
+    </table>
+    <div class="small muted">2.0 &rarr; 4.0: identical (gate never fired). 4.0 &rarr; 20.0: <b>abstain rose 0.85 &rarr; 0.90</b> &mdash; the gate finally fired and BM25 caught one more out-of-scope case; <b>hit@k held at 0.90</b> (no recall lost on this benchmark). LLM columns are judge variance throughout.</div>
+  </div>
+
+  <h2>What the 2.0 &rarr; 4.0 result proves</h2>
+  <div class="card"><ul>
+    <li><b>The gate is inert below ~10.</b> No query scores between 2 and 4 (nor below 10 at all), so passing/abstaining is unchanged &mdash; retrieval is identical.</li>
+    <li><b>abstain stayed 0.85 the whole time</b> &mdash; which means (as flagged before) the abstention is still coming from the <b>reranker's relevance</b> via the harness threshold, <b>not</b> BM25. BM25 hasn't begun to contribute.</li>
+    <li><b>The LLM metric changes are noise.</b> Same inputs to the judge, different run &rarr; &plusmn;0.02&ndash;0.03. Don't read a trend into faith/relev/correct between these two rows.</li>
+  </ul></div>
+
+  <h2>What the 20.0 run actually showed</h2>
+  <div class="card okbox">
+    <p><span class="big">The gate finally fired &mdash; and it helped, a little.</span> Abstain rose <b>0.85 &rarr; 0.90</b>: at gate 20, BM25
+    returned nothing for one more out-of-scope case that the reranker alone had let through. That <b>+0.05 is genuinely attributable to BM25</b>
+    (nothing else changed between the 4.0 and 20.0 runs), so this is the first point in the sweep where BM25 contributed at all.</p>
+    <p><span class="big">And hit@k did NOT drop (0.90).</span> My prediction was that gate 20 would wrongly refuse real questions scoring under 20.
+    It didn't &mdash; on <i>this benchmark</i>. Reason: the benchmark's in-scope questions are relatively keyword-rich and score comfortably above 20,
+    so none of them fell under the gate.</p>
+  </div>
+
+  <div class="card warnbox">
+    <b>But don't over-read it &mdash; the robustness risk is still real.</b> The manual probes (which were deliberately lay-worded) tell the
+    other half of the story: "updates for old Linux boxes" scored BM25 <b>19.4</b> and "PlayStation 5" scored <b>20.6</b>. At gate 20 the real
+    question would be <b>refused</b> and the out-of-scope one would still <b>pass</b>. The benchmark simply doesn't contain questions phrased that
+    casually, so it never exposes the overlap. A production stream of real user questions will.
+    <ul>
+      <li><b>On the benchmark:</b> gate 20 is a small net win (+0.05 abstain, no recall cost).</li>
+      <li><b>On realistic lay phrasing:</b> gate 20 sits inside the in-/out-of-scope overlap &mdash; it will start refusing genuine questions.</li>
+    </ul>
+    <b>Verdict unchanged:</b> keep the <b>reranker</b> as the primary abstain gate. BM25 at ~20 can be a cheap <i>secondary</i> that adds a touch of
+    abstention, but only if you accept that lay-worded real queries near the threshold may be wrongly refused. It is not a gate you can trust alone.
+  </div>
+
+  <div class="small muted" style="margin-top:14px">v7 gate sweep &middot; 100 cases, k=5 &middot; 2.0 + 4.0 done, 20.0 pending &middot; generated 2026-11-30 &middot; local, not published.</div>
+</div></body></html>

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bge vs mpnet</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --ink:#1a2330; --muted:#5b6676; --line:#dfe4ea;
+    --accent:#1a3b5d; --good:#1a7f49; --bad:#b4232a; --warn:#9a6a00;
+    --goodbg:#e7f5ec; --badbg:#fbe9ea; --warnbg:#fdf3df; --chip:#eef3f7;
+  }
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+    --bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;
+    --accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;
+    --goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;
+    --accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;
+    --goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1000px;margin:0 auto;padding:24px 16px 64px}
+  h1{font-size:23px;margin:0 0 4px}
+  h2{font-size:17px;margin:28px 0 10px;color:var(--accent)}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:14px 0}
+  .verdict{border-left:4px solid var(--accent)}
+  code{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:var(--chip);font-weight:600}
+  td.n,th.n{text-align:center;white-space:nowrap}
+  .tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600}
+  .ok{color:var(--good);background:var(--goodbg)} .no{color:var(--bad);background:var(--badbg)}
+  .mid{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)} .small{font-size:12px}
+  ul{margin:8px 0 0;padding-left:20px} li{margin:5px 0}
+  .big{font-size:20px;font-weight:700}
+  .pill{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12px}
+  .passage{color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>Embedder comparison &mdash; bge-large vs all-mpnet</h1>
+  <div class="sub">Query <code>"KEV deadline internet facing"</code> &middot; k = 3 &middot; same corpus, same cross-encoder &middot;
+     only the embedding model changed. Ground-truth answer = <b>SLA-02</b> ("P1: 7 days; 72h if on CISA KEV and internet-facing").</div>
+
+  <!-- SUMMARY -->
+  <div class="card verdict">
+    <h2 style="margin-top:0">What changed</h2>
+    <p><span class="big">bge fixed the retrieval layer.</span> With <b>mpnet</b>, vector-only search (v1) returned
+    three CISA policy chunks and <b>missed SLA-02 entirely</b>. With <b>bge</b>, v1 returns <b>SLA-02 at rank&nbsp;1</b>.
+    The embedder change alone solved the v1 failure we spent the most time on.</p>
+    <p><span class="big">Cosine roughly doubled on the right answer.</span> SLA-02's cosine to the query went from
+    <b>0.29 (mpnet) &rarr; 0.66 (bge)</b> &mdash; bge places the correct passage much closer to the query, which is
+    exactly the "why is the right answer's cosine so low" problem from before, now largely gone.</p>
+    <p><span class="big">The shipped system (v4/v5) is unchanged.</span> It already ranked SLA-02 at #1 with mpnet
+    (reranker-driven), and still does with bge &mdash; same order, same ~0.99 relevance. bge raised the <i>cosine</i>
+    of those results (0.29&rarr;0.66) but the reranker didn't need the help here.</p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Side by side &mdash; rank-1 result per version</h2>
+    <table>
+      <tr><th>Version</th><th>mpnet (768) rank-1</th><th>bge (1024) rank-1</th><th class="n">verdict</th></tr>
+      <tr><td><b>v1</b> vector only</td>
+        <td class="passage">policy:cisa-bod-22-01&hellip; "BOD&nbsp;26-04 prioritizing updates" &middot; cos 0.43 <span class="tag no">wrong</span></td>
+        <td class="passage">sops:&hellip;SLA.txt:3 <b>SLA-02</b> &middot; cos 0.66 <span class="tag ok">correct</span></td>
+        <td class="n">bge fixes it</td></tr>
+      <tr><td><b>v2</b> hybrid RRF</td>
+        <td class="passage">policy:NIST&nbsp;800-40r4:89 "median time&hellip;" &middot; cos 0.37 <span class="tag no">wrong</span></td>
+        <td class="passage">sops:&hellip;SLA.txt:12 Quick-ref (72h KEV) &middot; cos 0.65 <span class="tag mid">on-topic</span></td>
+        <td class="n">bge better</td></tr>
+      <tr><td><b>v3</b> +types/weights</td>
+        <td class="passage">sops:&hellip;SLA.txt:12 Quick-ref &middot; cos 0.33 <span class="tag mid">on-topic</span></td>
+        <td class="passage">sops:&hellip;SLA.txt:12 Quick-ref &middot; cos 0.65 <span class="tag mid">on-topic</span></td>
+        <td class="n">same hit, higher cos</td></tr>
+      <tr><td><b>v4</b> +cross-encoder</td>
+        <td class="passage">sops:&hellip;SLA.txt:3 <b>SLA-02</b> &middot; rel 0.998 &middot; cos 0.29 <span class="tag ok">correct</span></td>
+        <td class="passage">sops:&hellip;SLA.txt:3 <b>SLA-02</b> &middot; rel 0.998 &middot; cos 0.66 <span class="tag ok">correct</span></td>
+        <td class="n">same (cos up)</td></tr>
+      <tr><td><b>v5</b> prod</td>
+        <td class="passage">sops:&hellip;SLA.txt:3 <b>SLA-02</b> &middot; rel 0.997 &middot; cos 0.29 <span class="tag ok">correct</span></td>
+        <td class="passage">sops:&hellip;SLA.txt:3 <b>SLA-02</b> &middot; rel 0.997 &middot; cos 0.66 <span class="tag ok">correct</span></td>
+        <td class="n">same (cos up)</td></tr>
+      <tr><td><b>v6</b> +BM25</td>
+        <td class="passage">sops:&hellip;SLA.txt:3 <b>SLA-02</b> &middot; rel 0.997 <span class="tag ok">correct</span></td>
+        <td class="passage">sops:&hellip;SLA.txt:3 <b>SLA-02</b> &middot; rel 0.997 &middot; cos 0.66 <span class="tag ok">correct</span></td>
+        <td class="n">same</td></tr>
+    </table>
+    <div class="small muted">mpnet figures are from the earlier 1000/200 run of the same query.</div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">The cosine jump (the headline number)</h2>
+    <table>
+      <tr><th>Passage</th><th class="n">cosine (mpnet)</th><th class="n">cosine (bge)</th><th class="n">change</th></tr>
+      <tr><td>SLA-02 &mdash; P1 deadline (the answer)</td><td class="n">0.29</td><td class="n">0.66</td><td class="n"><span class="tag ok">+0.37</span></td></tr>
+      <tr><td>Quick-reference table (72h KEV)</td><td class="n">0.33</td><td class="n">0.65</td><td class="n"><span class="tag ok">+0.32</span></td></tr>
+      <tr><td>SLA-01 &mdash; how priority is assigned</td><td class="n">0.20</td><td class="n">0.53</td><td class="n"><span class="tag ok">+0.33</span></td></tr>
+    </table>
+    <div class="small muted">bge (an asymmetric retrieval model with a query instruction prefix) places the right
+      passages far closer to the query than mpnet (a symmetric STS model). Higher, better-separated cosine =
+      stronger first-stage recall, which is why v1 flips from wrong to correct.</div>
+  </div>
+
+  <!-- NOTES -->
+  <h2>Notes &amp; caveats</h2>
+  <div class="card">
+    <ul>
+      <li><b>Chunk size had no effect here &mdash; because no re-ingest happened.</b> The bge output was
+          <b>byte-identical</b> at 1500 / 1000 / 500. <code>CHUNK_SIZE</code> is only used by <code>ingest()</code>;
+          <code>search()</code> never reads it. To actually test chunk size you must run
+          <code>rag.py ingest ./documents --prune</code> after each change, and watch the printed chunk counts move.</li>
+      <li><b>Not a Recall table &mdash; one query.</b> This is a spot-check of a single question. The eval
+          <code>eval_versions.py</code> at k=3 on bge gave v1 94% / v4 100% / v5 100% &mdash; consistent with "bge
+          strengthens retrieval, reranker already perfect."</li>
+      <li><b>v4 vs v5 on the #3 slot</b> (rel 0.945 vs 0.602 for SLA-01): a version effect (v5's heading-aware
+          reranking), unchanged by the embedder.</li>
+      <li><b>Fair A/B still owed:</b> mpnet here is at the old 1000/200 ingest; for a strict comparison, run both
+          models on the same ingest and the full eval set at the same k.</li>
+    </ul>
+  </div>
+
+  <div class="small muted" style="margin-top:16px">Generated 2026-11-29 &middot; bge-large-en-v1.5 vs all-mpnet-base-v2 &middot; local report, not published.</div>
+
+</div>
+</body>
+</html>

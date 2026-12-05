@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>v7 vs v8</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:980px;margin:0 auto;padding:26px 16px 64px}
+  h1{font-size:23px;margin:0 0 2px}h2{font-size:17px;margin:26px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--good)}.warnbox{border-left:4px solid var(--warn);background:var(--warnbg)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--chip);padding:0 4px;border-radius:4px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}.big{font-size:19px;font-weight:700}ul{margin:6px 0 0;padding-left:20px}li{margin:5px 0}.best{outline:2px solid var(--good);outline-offset:-2px}
+  .chip{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12px;margin:2px 4px 2px 0}
+  .up{color:var(--good);font-weight:700}.dn{color:var(--bad);font-weight:700}
+</style></head><body><div class="wrap">
+
+  <h1>v7 vs v8 &mdash; multi-query lifts everything but abstention</h1>
+  <div class="lead">Full 100 cases (80 answer incl. 20 vague + 20 hallucination) &middot; k=5 &middot; LLM=ON &middot; same benchmark &middot;
+    v8 = v7's recipe + query rewrite (multi-query) with reranking against the best rewrite.</div>
+  <span class="chip">best recall ever</span><span class="chip">best correctness</span><span class="chip">best faithfulness</span><span class="chip">abstain regressed</span>
+
+  <div class="card verdict">
+    <h2 style="margin-top:0">v8 is the strongest retrieval/answer-quality version yet</h2>
+    <p><span class="big">hit@k 0.90 &rarr; 0.95</span> &mdash; the best recall of <i>any</i> version, beating even pure-vector v1 (0.912).
+    Multi-query's rewrites rescue the vague/paraphrased questions that defeated every earlier stage (the manual probes showed two go
+    from <i>abstain</i> to rel 0.99 / 0.77). MAP, nDCG, faithfulness (0.957) and correctness (0.687) are all best-in-class.</p>
+    <p><span class="big">But abstention fell 0.85 &rarr; 0.75.</span> The same rewrite that makes a vague real question answerable also
+    rewrites an <i>out-of-scope</i> question into a plausible security question &mdash; so the reranker finds a match and answers instead
+    of abstaining. That's the one regression, and it's the governance-critical metric.</p>
+  </div>
+
+  <h2>Head to head (100 cases, k=5)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th class="n">hit@k</th><th class="n">ctx_rec</th><th class="n">MAP</th><th class="n">MRR</th><th class="n">nDCG</th><th class="n">chunk</th><th class="n">abstain</th><th class="n">faith</th><th class="n">relev</th><th class="n">correct</th></tr>
+      <tr><td><b>v7</b> (BM25 gate 2.0)</td><td class="n">0.90</td><td class="n">0.90</td><td class="n">0.848</td><td class="n">0.848</td><td class="n">0.861</td><td class="n">0.70</td><td class="n">0.85</td><td class="n">0.926</td><td class="n">0.75</td><td class="n">0.634</td></tr>
+      <tr><td><b>v7</b> (BM25 gate 20)</td><td class="n">0.90</td><td class="n">0.90</td><td class="n">0.848</td><td class="n">0.848</td><td class="n">0.861</td><td class="n">0.70</td><td class="n"><span class="tag g">0.90</span></td><td class="n">0.932</td><td class="n">0.77</td><td class="n">0.661</td></tr>
+      <tr class="best"><td><b>v8</b> multi-query</td><td class="n"><span class="tag g">0.95</span></td><td class="n"><span class="tag g">0.95</span></td><td class="n"><span class="tag g">0.883</span></td><td class="n"><span class="tag g">0.883</span></td><td class="n"><span class="tag g">0.901</span></td><td class="n"><span class="tag g">0.713</span></td><td class="n"><span class="tag m">0.75</span></td><td class="n"><span class="tag g">0.957</span></td><td class="n">0.755</td><td class="n"><span class="tag g">0.687</span></td></tr>
+      <tr><td class="muted" colspan="11"><span class="small">v8 &minus; v7(2.0): hit <span class="up">+0.05</span> &middot; MAP <span class="up">+0.035</span> &middot; nDCG <span class="up">+0.040</span> &middot; faith <span class="up">+0.031</span> &middot; correct <span class="up">+0.053</span> &middot; abstain <span class="dn">&minus;0.10</span></span></td></tr>
+    </table>
+    <div class="small muted">Green = best in column. v8 leads everything except abstention, where it drops below both v7 settings.</div>
+  </div>
+
+  <h2>Why recall went UP and abstention went DOWN &mdash; same cause</h2>
+  <div class="card">
+    <p>Multi-query rewrites the question into document language, then the reranker scores against the best rewrite. That cuts <b>both</b> ways:</p>
+    <table>
+      <tr><th></th><th>In-scope vague question</th><th>Out-of-scope question</th></tr>
+      <tr><td>Rewrite</td><td>"blow past a deadline" &rarr; "approving extensions when remediation deadlines are exceeded"</td><td>"SLA for Kafka remediation" / "P0 severity timeline" <span class="small muted">(sounds in-scope, isn't)</span></td></tr>
+      <tr><td>Effect</td><td><span class="tag g">rescued</span> &mdash; right chunk now scores high (recall &uarr;)</td><td><span class="tag b">answered</span> &mdash; a plausible chunk scores above the floor (abstain &darr;)</td></tr>
+    </table>
+    <div class="small muted">The expansion log from the run shows it: out-of-scope cases were rewritten into convincing security questions, so the reranker found something to match &mdash; which is exactly why abstention slipped from 0.85 to 0.75.</div>
+  </div>
+
+  <h2>MIN_RELEVANCE sweep &mdash; the threshold does NOT buy back abstention</h2>
+  <div class="card warnbox">
+    <b>Tested 0.10 vs 0.20. Raising the floor made it worse, not better.</b>
+    <table>
+      <tr><th>MIN_RELEVANCE</th><th class="n">hit@k</th><th class="n">MAP</th><th class="n">nDCG</th><th class="n">abstain</th><th class="n">faith</th><th class="n">relev</th><th class="n">correct</th></tr>
+      <tr><td><b>0.10</b></td><td class="n"><span class="tag g">0.95</span></td><td class="n">0.883</td><td class="n">0.901</td><td class="n">0.75</td><td class="n">0.957</td><td class="n">0.755</td><td class="n">0.687</td></tr>
+      <tr><td><b>0.20</b></td><td class="n"><span class="tag b">0.90</span></td><td class="n">0.867</td><td class="n">0.875</td><td class="n">0.75</td><td class="n">0.937</td><td class="n">0.734</td><td class="n">0.658</td></tr>
+    </table>
+    <p><b>Abstain stayed 0.75</b> while <b>hit@k fell 0.95 &rarr; 0.90</b> and every other metric dipped. The earlier "raise to ~0.2&ndash;0.3
+    recovers abstention" guess was wrong &mdash; the data refutes it.</p>
+    <p><b>Why:</b> the out-of-scope questions that slip through are <b>not borderline</b>. The LLM rewrites them into topically convincing
+    security questions ("SLA for Kafka remediation", "P0 severity timeline") that the reranker matches to real SLA chunks with <b>high</b>
+    relevance (well above 0.2). A modest floor can't catch them &mdash; it only deletes the borderline in-scope vague answers sitting at
+    0.10&ndash;0.20, which is the recall it cost.</p>
+    <p><b>The real fix is generation-side, not retrieval.</b> These questions' <i>topic</i> is in the corpus but their <i>specific answer</i>
+    is not &mdash; and a relevance score cannot tell "relevant chunk" from "chunk that actually answers THIS question". That is the generator's
+    job: reply "not in the documents" when the retrieved text lacks the answer (<code>llm_adapter.generate</code> already does this), which
+    faithfulness measures. <b>Keep <code>MIN_RELEVANCE = 0.10</code></b> for best recall; handle out-of-scope refusal at generation.</p>
+  </div>
+
+  <h2>Where this leaves the ladder</h2>
+  <div class="card"><ul>
+    <li><b>v8 is the production front-runner</b> &mdash; best recall, faithfulness and correctness; the query-side technique (rubric gap) is now closed and measurably helping.</li>
+    <li><b>The one open item is abstention</b> (0.75) &mdash; and it is NOT a retrieval-threshold problem (the 0.10&rarr;0.20 sweep proved that). It must be handled at generation ("not in the documents"), because the slip-throughs are topically-relevant chunks that don't hold the specific answer.</li>
+    <li><b>Cost:</b> v8 adds 1 LLM call/query (expansion) + ~4&times; reranking. Fine for an eval; note the per-query latency for production.</li>
+    <li><b>Residual miss:</b> genuinely ambiguous questions (no entity named, e.g. "old Linux boxes") still can't be rewritten into a unique answer &mdash; a data/UX limit, not retrieval.</li>
+  </ul></div>
+
+  <div class="small muted" style="margin-top:14px">LLM-as-judge via OpenRouter &middot; 100 cases, k=5 &middot; v7 (gate 2.0 / 20) vs v8 &middot; generated 2026-11-30 &middot; local, not published.</div>
+</div></body></html>

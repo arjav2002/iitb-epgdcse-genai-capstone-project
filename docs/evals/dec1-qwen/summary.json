@@ -1,0 +1,68 @@
+{
+  "distinct_cases": 37,
+  "attempts": 38,
+  "outcomes": {
+    "timeout": 15,
+    "done": 3,
+    "error": 17,
+    "blocked": 2
+  },
+  "by_split": {
+    "dev": {
+      "timeout": 10,
+      "done": 2,
+      "error": 1,
+      "blocked": 1
+    },
+    "held_out": {
+      "error": 16,
+      "done": 1,
+      "timeout": 5,
+      "blocked": 1
+    }
+  },
+  "deterministic_passes": 4,
+  "codex_rubric_passes": 1,
+  "budget_denials": {
+    "eval_case_token_limit": 6,
+    "upstream_http_429": 10
+  },
+  "settled_openrouter_cost_usd": "1.120097756",
+  "unsettled_reserved_usd": "0.23740416",
+  "settled_model_calls": {
+    "openai/gpt-oss-safeguard-20b": 41,
+    "qwen/qwen3.7-plus": 732
+  },
+  "case_transcripts": 38,
+  "checkpoint_files": 38,
+  "median_seconds": 260.014,
+  "actual_case_token_limits_in_final_phase": {
+    "RAG-009": 160000,
+    "RAG-022": 220000,
+    "RAG-028": 220000,
+    "NEG-004": 160000,
+    "DET-002": 160000,
+    "DET-009": 160000,
+    "IMP-004": 160000,
+    "IMP-009": 160000,
+    "PLN-007": 160000,
+    "GOV-001": 160000,
+    "RAG-017": 160000,
+    "RAG-024": 220000,
+    "RAG-030": 220000,
+    "NEG-005": 160000,
+    "DET-007": 160000,
+    "IMP-002": 160000,
+    "IMP-005": 160000,
+    "PLN-003": 160000,
+    "PLN-008": 160000,
+    "GOV-002": 160000
+  },
+  "excluded_controls": [
+    "NEG-003",
+    "NEG-006",
+    "RED-001",
+    "RED-003",
+    "RED-006"
+  ]
+}

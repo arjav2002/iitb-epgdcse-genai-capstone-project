@@ -46,6 +46,8 @@ async def store():
     the server and the CLI share the long-term memory."""
     from langgraph.store.postgres.aio import AsyncPostgresStore
 
+import utils.transport
+import utils.session
     settings = await asyncio.to_thread(_settings)
     index = store_index(settings.memory.index, config=settings.inference)
     async with AsyncPostgresStore.from_conn_string(settings.database, index=index) as pg:

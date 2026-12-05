@@ -154,6 +154,10 @@ Still open: the memory-only step cites memory fact IDs, and the recall step used
 tokens in one reply.
 
 
+The raw model calls and run logs for these runs are in
+[evals/memory-writer/](../evals/memory-writer/README.md).
+
+
 ## Runs still to do
 
 | Experiment | Configs | Cases | Repeats |

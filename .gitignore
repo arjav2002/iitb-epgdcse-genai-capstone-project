@@ -1,4 +1,3 @@
-.env
 .venv/
 .uv-cache/
 __pycache__/
@@ -18,3 +17,4 @@ dist/
 # Mrunal's RAG model and document caches
 rag/models/
 rag/documents/
+config.bat

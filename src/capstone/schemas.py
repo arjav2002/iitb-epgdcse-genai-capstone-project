@@ -138,7 +138,7 @@ class Result(Strict):
         Citations,
         Field(
             description="Passages that a tool returned in this run. A memory fact ID is not a "
-            "passage ID, so do not cite it."
+            "passage ID, so do not cite it. A memory fact can still be used to generate the answer."
         ),
     ]
     contradiction: str = ""

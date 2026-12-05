@@ -263,3 +263,9 @@ async def test_with_a_vector_index_recall_finds_the_nearest_items(database):
         archived = await store.asearch(("archive",), query="refund")
     assert found == [EPISODE]
     assert all(i.score is None for i in archived)  # the archive is not embedded
+
+
+def test_a_placeholder_fact_is_blank():
+    empty = {"subject": "none", "predicate": "None.", "object": "n/a", "context": None}
+    assert memory.blank(empty)
+    assert not memory.blank({**empty, "object": "keep a rollback plan for each upgrade"})

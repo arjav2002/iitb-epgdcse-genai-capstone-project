@@ -28,7 +28,10 @@ from langchain_core.messages import AnyMessage, HumanMessage
 from langgraph.store.base import BaseStore, Item
 from pydantic import BaseModel
 
+from capstone.logs import get_logger
 from capstone.schemas import Episode, Triple
+
+log = get_logger("capstone.memory")
 
 Kind = Literal["semantic", "episodic"]
 KINDS: dict[str, type[BaseModel]] = {"semantic": Triple, "episodic": Episode}
@@ -286,6 +289,16 @@ def request(kind: str, action: str, content: dict, key: str | None = None, befor
     return {"name": tool_name(kind), "args": args, "description": description}
 
 
+EMPTY = {"", "none", "null", "n/a", "na", "nothing", "unknown", "-"}
+
+
+def blank(content: dict) -> bool:
+    """True when each text of `content` is empty or a placeholder such as `none`: a model
+    writes such an item when it has nothing to save."""
+    texts = [v for v in content.values() if isinstance(v, str)]
+    return all(v.strip().strip(".").lower() in EMPTY for v in texts)
+
+
 async def curate(
     store: BaseStore,
     model: BaseChatModel,
@@ -332,6 +345,9 @@ async def curate(
         try:
             content = parse(kind, content)
         except ValueError:
+            continue
+        if blank(content):
+            log.warning("memory_blank_item_dropped", kind=kind, content=content)
             continue
         if key not in drafts:
             requests.append(request(kind, "create", content))

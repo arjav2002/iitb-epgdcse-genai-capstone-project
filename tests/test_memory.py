@@ -172,6 +172,16 @@ async def test_a_memory_case_leaves_memory_as_it_found_it(store):
     assert sorted(left) == sorted([("general", "semantic"), ("session", "other", "semantic")])
 
 
+async def test_session_memory_copies_to_a_thread_with_no_history(store):
+    from capstone import evaluation
+
+    await store.aput(memory.session_namespace("case"), "k", memory.value("semantic", FACT))
+    await evaluation.copy_session(store, "case", "case-memory-only")
+    copied = await memory.snapshot(store, memory.session_namespace("case-memory-only"))
+    assert copied == await memory.snapshot(store, memory.session_namespace("case"))
+    assert copied
+
+
 def test_a_memory_case_checks_its_general_memory_texts():
     from capstone.cases import memory_problems
 

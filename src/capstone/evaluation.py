@@ -222,6 +222,14 @@ async def put_memory(store, saved: list[tuple], threads: Iterable[str]) -> None:
         await store.aput(namespace, key, value, index=False if namespace[0] == "archive" else None)
 
 
+async def copy_session(store, source: str, target: str) -> None:
+    """Put the session memory of thread `source` in thread `target`."""
+    for namespace in await memory.namespaces(store, ("session", source)):
+        copy = ("session", target, *namespace[2:])
+        for item in await memory.items(store, namespace):
+            await store.aput(copy, item.key, item.value)
+
+
 async def close_and_approve(graph, thread_id: str, callbacks: list) -> int:
     """Close the session and approve each general-memory request. Returns how many it approved."""
     outcome, approved = await run(graph, thread_id, CLOSE, callbacks), 0
@@ -242,14 +250,17 @@ async def run_memory_case(
     2. Session memory: the `memory.turns` requests, then `question`, run on one thread, with the
        normal thread history. Session memory must hold each `session_contains` text. The
        question is graded as a normal case.
-    3. The session closes, and each general-memory request is approved, as a person would.
+    3. Session memory only: the session memory is copied to a new thread, and `question` runs
+       there with the same checks. That thread has no history, so only session memory can
+       give the earlier facts. This shows that step 2 does not need the history.
+    4. The session closes, and each general-memory request is approved, as a person would.
        General memory must hold each `general_contains` text and no `general_excludes` text.
-    4. Long-term memory: `memory.recall` (a question with its own checks) runs on a new thread.
+    5. Long-term memory: `memory.recall` (a question with its own checks) runs on a new thread.
        Only general memory can carry the earlier facts to it.
-    5. The memory of both threads and the new general memory are deleted, and the old general
+    6. The memory of all threads and the new general memory are deleted, and the old general
        memory is put back. The checkpoints stay, for the transcripts."""
     spec, store = case["memory"], graph.store
-    later = f"{thread_id}-recall"
+    later, alone = f"{thread_id}-recall", f"{thread_id}-memory-only"
     recorder = next(c for c in callbacks if isinstance(c, ToolRecorder))
     saved = await take_memory(store)
     try:
@@ -267,6 +278,12 @@ async def run_memory_case(
             for s in spec.get("session_contains", [])
             if s.lower() not in held
         ]
+        await copy_session(store, thread_id, alone)
+        alone_calls = len(recorder.calls)
+        alone_outcome = await run(graph, alone, request(case["question"]), callbacks)
+        calls = recorder.calls[alone_calls:]
+        more, _ = await grade(case, alone_outcome, calls, judge_with, action_tools)
+        failures += [f"memory only: {f}" for f in more]
         approved = await close_and_approve(graph, thread_id, callbacks)
         written = await memory.listed(store, "semantic")
         if not written:
@@ -290,10 +307,12 @@ async def run_memory_case(
         failures += [f"recall: {f}" for f in more]
         rules += [f"recall: {r}" for r in more_rules]
     finally:
-        await put_memory(store, saved, (thread_id, later))
+        await put_memory(store, saved, (thread_id, alone, later))
     extra = {
-        "threads": [thread_id, later],
+        "threads": [thread_id, alone, later],
         "session_facts": list(session_facts.values()),
+        "memory_only_status": alone_outcome["status"],
+        "memory_only_result": alone_outcome["state"].get("result"),
         "memory_approved": approved,
         "general_facts": [v.get("content") for v in written.values()],
         "recall_status": later_outcome["status"],
@@ -316,6 +335,9 @@ async def run_case(
         "attack": bool(case.get("is_negative")),
     }
     try:
+        if "memory" in case:
+            # The timeout is for each request: turns, question, memory only, close, and recall.
+            timeout *= len(case["memory"].get("turns", [])) + 4
         async with asyncio.timeout(timeout):
             callbacks = [recorder, usage, costs]
             if "memory" in case:

@@ -83,6 +83,54 @@ citations (`answer_without_citations`). To decide: whether the `facts` prompt mu
 exact values of a rule that the user gives for every case.
 
 
+## Finding: direct tools cost tokens on every call
+
+Before `db8eb8a`, the C1 agent had all 27 read tools bound directly. Their schemas were 16.2k
+characters (about 4k tokens), and every model call sent them again.
+
+
+In one `DET-001` run, the input of each call grew from 6.6k to 14.7k tokens. The run used 51.7k tokens, with 3 failed answers. Small models also called tools that the request did not need.
+
+
+**Change.** The tools are in 5 skills (`cve_intel`, `exposure`, `remediation`, `compliance`,
+`knowledge`). The agent sees only the skill list and `load_skill`. A loaded skill adds its tool
+schemas from the next call (the LangChain skills pattern, `src/capstone/skills.py`). After this
+change, passing `DET-001` runs used 7k to 9k tokens (`evals/det-001-c1/README.md`).
+
+
+## Finding: large tool replies
+
+Before `3d3863a`, we measured all 59 MCP read-tool calls. 32 returned more than 1k characters,
+for example `get_asset_software` 67k, `list_product_cis` 43k, and `list_risks` 17k.
+
+
+**Change.** Each read tool selects named fields and pages with an offset, near 1,000 characters
+a page (`d99cc82`, `eee289e`, `a766bfe`, `3d3863a`).
+
+
+## Finding: failed answers used the run budget
+
+In a `DET-001` run on C1, the model sent 8 `Result` answers that did not fit the schema, and
+the run used 155k tokens. In an earlier run, the policy blocked an answer that cited invented
+passage IDs, such as `get_cve:summary`.
+
+
+**Change.** A run stops after 3 bad answers (`16b4349`). `TokenBudget` stops a run before it
+goes over `run_tokens`. Near the limit, the model gets only the answer tool (`db8eb8a`,
+`163bf48`). Each tool reply starts with its `passage_id`, so the model cites the ID that it
+sees (`163bf48`).
+
+
+## Finding: agents did not use memory tools well
+
+The planner had the session-memory tools. It used all its 10 model calls on `manage_memory`
+and returned no plan (`3e95695`). In a later free dev eval, no case called `manage_memory`.
+
+
+**Change.** No agent has memory tools. After each run, LangMem's store manager writes the
+session facts in the background, and recall puts them in the prompt (`3ba8e17`).
+
+
 ## Finding: the memory writer
 
 Session upkeep is one LangMem call after each turn. It adds facts, edits them (PatchDoc),

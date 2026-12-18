@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retrieval minimum bar — guideline × rag_v8.py (post-merge)</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      margin: 2rem;
+      color: #1f2937;
+      line-height: 1.5;
+    }
+    h1 {
+      font-size: 1.25rem;
+      margin-bottom: 1rem;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      max-width: 1100px;
+      font-size: 0.95rem;
+    }
+    caption {
+      caption-side: top;
+      text-align: left;
+      font-weight: 600;
+      padding-bottom: 0.5rem;
+    }
+    th, td {
+      border: 1px solid #d1d5db;
+      padding: 0.6rem 0.75rem;
+      vertical-align: top;
+      text-align: left;
+    }
+    thead th {
+      background: #f3f4f6;
+      font-weight: 600;
+    }
+    tbody tr:nth-child(even) {
+      background: #f9fafb;
+    }
+    td.num {
+      width: 2.5rem;
+      text-align: center;
+      font-weight: 600;
+    }
+    .covered {
+      color: #166534;
+      font-weight: 600;
+    }
+    .deviation {
+      color: #92400e;
+      font-weight: 600;
+    }
+    .note {
+      display: block;
+      margin-top: 0.35rem;
+      color: #4b5563;
+      font-size: 0.85rem;
+      font-weight: 400;
+    }
+  </style>
+</head>
+<body>
+  <h1>Retrieval minimum bar - guideline × rag_v8.py (post-merge)</h1>
+
+  <table>
+    <caption>Retrieval bar (p.3 / p.5) compliance matrix</caption>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>Guideline (Retrieval bar, p.3 / p.5)</th>
+        <th>rag_v8.py (now)</th>
+        <th>Verdict</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="num">1</td>
+        <td>Retain source metadata</td>
+        <td>✅ source_type, source_id, heading, file_type</td>
+        <td class="covered">Covered</td>
+      </tr>
+      <tr>
+        <td class="num">2</td>
+        <td>Retain date metadata</td>
+        <td>✅ acquired_date (file mtime, ISO) written at ingest, returned in search</td>
+        <td class="covered">Covered (was the gap - now closed)</td>
+      </tr>
+      <tr>
+        <td class="num">3</td>
+        <td>Vectors</td>
+        <td>✅ HNSW cosine, bge-large-en-v1.5 (1024-d)</td>
+        <td class="covered">Covered</td>
+      </tr>
+      <tr>
+        <td class="num">4</td>
+        <td>BM25 lexical arm in hybrid</td>
+        <td>
+          ⚠️ arm is Postgres ts_rank_cd (GIN FTS), not literal BM25
+          <span class="note">After multiple evaluation tests, BM25 did not make it into the production copy; the Postgres GIN FTS arm was retained.</span>
+        </td>
+        <td class="deviation">Spec deviation (defensible - see note)</td>
+      </tr>
+      <tr>
+        <td class="num">5</td>
+        <td>Combine via RRF</td>
+        <td>✅ sum(1/(60+rk)) + cross-variant RRF over expansions</td>
+        <td class="covered">Covered</td>
+      </tr>
+      <tr>
+        <td class="num">6</td>
+        <td>Reranker</td>
+        <td>✅ bge-reranker-base, scored vs best phrasing</td>
+        <td class="covered">Covered</td>
+      </tr>
+      <tr>
+        <td class="num">7</td>
+        <td>One query-side technique</td>
+        <td>✅ multi-query expansion (LLM)</td>
+        <td class="covered">Covered</td>
+      </tr>
+      <tr>
+        <td class="num">8</td>
+        <td>Cite passage IDs</td>
+        <td>✅ source_type:source_id:chunk_index</td>
+        <td class="covered">Covered</td>
+      </tr>
+      <tr>
+        <td class="num">9</td>
+        <td>Evidence: Recall@5, 30+ queries, before/after one change</td>
+        <td>✅ 100-case golden set (rag_eval/cases.jsonl) + v1→v8 recall CSVs</td>
+        <td class="covered">Covered</td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>

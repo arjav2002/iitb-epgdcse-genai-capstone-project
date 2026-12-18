@@ -1,0 +1,18 @@
+{
+  "$schema": "https://langgra.ph/schema.json",
+  "python_version": "3.13",
+  "dependencies": ["."],
+  "graphs": {
+    "capstone": "capstone.server:graph"
+  },
+  "checkpointer": {
+    "path": "./src/capstone/server.py:checkpointer"
+  },
+  "store": {
+    "path": "./src/capstone/server.py:store"
+  },
+  "http": {
+    "app": "capstone.api:app"
+  },
+  "env": ".env"
+}

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG Chunk-Size Comparison</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#ffffff; --ink:#1a2330; --muted:#5b6676; --line:#dfe4ea;
+    --accent:#1a3b5d; --good:#1a7f49; --bad:#b4232a; --warn:#9a6a00;
+    --goodbg:#e7f5ec; --badbg:#fbe9ea; --warnbg:#fdf3df; --chip:#eef3f7;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --bg:#0f141b; --card:#161d27; --ink:#e7edf5; --muted:#9aa7b6; --line:#28323f;
+      --accent:#6fb0e6; --good:#56d08a; --bad:#f08b90; --warn:#e5b65c;
+      --goodbg:#13301f; --badbg:#3a1b1d; --warnbg:#332a12; --chip:#1d2733;
+    }
+  }
+  :root[data-theme="dark"]{
+      --bg:#0f141b; --card:#161d27; --ink:#e7edf5; --muted:#9aa7b6; --line:#28323f;
+      --accent:#6fb0e6; --good:#56d08a; --bad:#f08b90; --warn:#e5b65c;
+      --goodbg:#13301f; --badbg:#3a1b1d; --warnbg:#332a12; --chip:#1d2733;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1000px;margin:0 auto;padding:24px 16px 64px}
+  h1{font-size:23px;margin:0 0 4px}
+  h2{font-size:17px;margin:30px 0 10px;color:var(--accent)}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:18px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 18px;margin:14px 0}
+  .verdict{border-left:4px solid var(--accent)}
+  .verdict b{color:var(--accent)}
+  code,.mono{font-family:"SF Mono",ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left;vertical-align:top}
+  th{background:var(--chip);font-weight:600}
+  td.n,th.n{text-align:center;white-space:nowrap}
+  .tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600}
+  .ok{color:var(--good);background:var(--goodbg)}
+  .no{color:var(--bad);background:var(--badbg)}
+  .mid{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}
+  ul{margin:8px 0 0;padding-left:20px} li{margin:4px 0}
+  .pill{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:8px;
+        padding:2px 8px;margin:2px 4px 2px 0;font-size:12px}
+  .small{font-size:12px}
+  .passage{color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>RAG effectiveness vs. chunk size</h1>
+  <div class="sub">Query: <code>"KEV deadline internet facing"</code> &nbsp;·&nbsp; k = 3 &nbsp;·&nbsp;
+     versions v1&ndash;v6 &nbsp;·&nbsp; chunk sizes 500/100, 1000/200, 1500/300 &nbsp;·&nbsp;
+     ground-truth answer = <b>SLA-02</b> ("P1: 7 days; 72h if on CISA KEV and internet-facing").</div>
+
+  <!-- ===================== SUMMARY ===================== -->
+  <div class="card verdict">
+    <h2 style="margin-top:0">Summary</h2>
+    <p><b>Chunk size did not change the production answer.</b> For the reranked stages
+    <b>v4, v5, v6</b>, the top result was <b>SLA-02 at relevance ~0.99 in all three chunk sizes</b> &mdash;
+    identical output at 500, 1000 and 1500. The answer lives in a heading-split SOP clause, which is the
+    same chunk at any size, and the cross-encoder locks onto it regardless.</p>
+    <p>Chunk size only moved the <b>weakest stage, v1 (vector-only)</b>: smaller chunks (500/100) finally
+    pushed a relevant SOP chunk into its top-3; larger chunks (1500/300) made it noisier (it surfaced an
+    unrelated "end-of-support edge devices" directive). Even at 500, v1 never ranked the exact SLA-02 first.</p>
+    <p><b>Recommendation: keep ~1000/200.</b> Going to 500 mainly <b>doubles the chunk count</b> (more index,
+    more compute, more noise) for <b>no gain</b> in the stages you actually ship (v4&ndash;v6). Going to 1500
+    slightly hurt v1 and saved little. 1000/200 is the sweet spot here.</p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Does the correct answer (SLA-02) reach the top-3?</h2>
+    <table>
+      <tr><th>Version</th><th class="n">500 / 100</th><th class="n">1000 / 200</th><th class="n">1500 / 300</th><th>Behaviour</th></tr>
+      <tr><td>v1 &mdash; vector only</td>
+        <td class="n"><span class="tag mid">partial</span></td>
+        <td class="n"><span class="tag no">no</span></td>
+        <td class="n"><span class="tag no">no</span></td>
+        <td class="small">Only size-sensitive stage. 500 got a SOP into top-3; never SLA-02 at #1.</td></tr>
+      <tr><td>v2 &mdash; hybrid RRF</td>
+        <td class="n"><span class="tag no">no</span></td>
+        <td class="n"><span class="tag no">no</span></td>
+        <td class="n"><span class="tag no">no</span></td>
+        <td class="small">Weak: surfaces NIST "median time" tables; SLA-02 not in top-3.</td></tr>
+      <tr><td>v3 &mdash; +types/weights</td>
+        <td class="n"><span class="tag ok">yes (#3)</span></td>
+        <td class="n"><span class="tag ok">yes (#3)</span></td>
+        <td class="n"><span class="tag ok">yes (#3)</span></td>
+        <td class="small">SLA-02 present at #3; quick-ref table (also states 72h KEV) at #1.</td></tr>
+      <tr><td>v4 &mdash; +cross-encoder</td>
+        <td class="n"><span class="tag ok">yes (#1)</span></td>
+        <td class="n"><span class="tag ok">yes (#1)</span></td>
+        <td class="n"><span class="tag ok">yes (#1)</span></td>
+        <td class="small">SLA-02 at #1, rel 0.998 &mdash; stable across sizes.</td></tr>
+      <tr><td>v5 &mdash; +heading/reserve (prod)</td>
+        <td class="n"><span class="tag ok">yes (#1)</span></td>
+        <td class="n"><span class="tag ok">yes (#1)</span></td>
+        <td class="n"><span class="tag ok">yes (#1)</span></td>
+        <td class="small">SLA-02 at #1, rel 0.997 &mdash; identical at every size.</td></tr>
+      <tr><td>v6 &mdash; +BM25 keyword</td>
+        <td class="n"><span class="tag ok">yes (#1)</span></td>
+        <td class="n"><span class="tag ok">yes (#1)</span></td>
+        <td class="n"><span class="tag ok">yes (#1)</span></td>
+        <td class="small">Same as v5 for this query.</td></tr>
+    </table>
+    <div class="small muted">Legend:
+      <span class="tag ok">yes</span> SLA-02 in top-3 (rank) ·
+      <span class="tag mid">partial</span> a relevant SOP in top-3 but not SLA-02 ·
+      <span class="tag no">no</span> SLA-02 absent.</div>
+  </div>
+
+  <!-- ===================== CHUNK COUNTS ===================== -->
+  <h2>How chunk size changed the index (chunks per document)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Document</th><th class="n">500 / 100</th><th class="n">1000 / 200</th><th class="n">1500 / 300</th></tr>
+      <tr><td>nist-sp-800-53r5 (largest)</td><td class="n">4398</td><td class="n">2211</td><td class="n">1487</td></tr>
+      <tr><td>keycloak-upgrading.html</td><td class="n">1615</td><td class="n">735</td><td class="n">482</td></tr>
+      <tr><td>nist-sp-800-40r4</td><td class="n">202</td><td class="n">104</td><td class="n">68</td></tr>
+      <tr><td>elastic-stack-upgrade.html</td><td class="n">98</td><td class="n">48</td><td class="n">33</td></tr>
+      <tr><td>Vulnerability Remediation SLA.txt (SOP)</td><td class="n">23</td><td class="n">14</td><td class="n">13</td></tr>
+      <tr><td>CI Ownership.txt (SOP)</td><td class="n">16</td><td class="n">11</td><td class="n">10</td></tr>
+      <tr><td>kafka-documentation-upgrading.html</td><td class="n">4</td><td class="n">1</td><td class="n">1</td></tr>
+    </table>
+    <div class="small muted">500/100 produces roughly <b>2&times; the chunks</b> of 1000/200 (index size, embedding
+    cost and reranker candidate noise all rise), while the SOP clauses barely change because they are already
+    split per <code>##</code> heading.</div>
+  </div>
+
+  <!-- ===================== DETAILS ===================== -->
+  <h2>Details &mdash; top result per version, per chunk size</h2>
+
+  <div class="card">
+    <h2 style="margin-top:0">Chunk size 500 / 100</h2>
+    <table>
+      <tr><th>Ver</th><th class="n">score</th><th class="n">rel</th><th class="n">cos</th><th>Rank-1 passage</th></tr>
+      <tr><td>v1</td><td class="n">0.4940</td><td class="n">&ndash;</td><td class="n">0.49</td><td class="passage">policy:cisa-bod-22-01&hellip;:68 &mdash; "absence of evidence of exploitation&hellip;" <span class="tag no">off-target</span></td></tr>
+      <tr><td>v2</td><td class="n">0.0307</td><td class="n">&ndash;</td><td class="n">0.37</td><td class="passage">policy:NIST.SP.800-40r4.pdf:89 &mdash; "Median time: 33.7 days&hellip;" <span class="tag no">off-target</span></td></tr>
+      <tr><td>v3</td><td class="n">0.0347</td><td class="n">&ndash;</td><td class="n">0.33</td><td class="passage">sops:Vulnerability Remediation SLA.txt:12 &mdash; Quick-reference table (72h KEV) <span class="tag mid">on-topic</span></td></tr>
+      <tr><td>v4</td><td class="n">1.0980</td><td class="n">0.998</td><td class="n">0.29</td><td class="passage">sops:Vulnerability Remediation SLA.txt:3 &mdash; <b>SLA-02</b> <span class="tag ok">correct</span></td></tr>
+      <tr><td>v5</td><td class="n">1.0970</td><td class="n">0.997</td><td class="n">0.29</td><td class="passage">sops:Vulnerability Remediation SLA.txt:3 &mdash; <b>SLA-02</b> <span class="tag ok">correct</span></td></tr>
+      <tr><td>v6</td><td class="n">1.0970</td><td class="n">0.997</td><td class="n">0.29</td><td class="passage">sops:Vulnerability Remediation SLA.txt:3 &mdash; <b>SLA-02</b> <span class="tag ok">correct</span></td></tr>
+    </table>
+    <div class="small muted">v1 improved here: its #3 was <code>sops:&hellip;SLA.txt:22</code> (a relevant SOP) &mdash; the only size where a SOP entered v1's top-3.</div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Chunk size 1000 / 200 <span class="pill">current</span></h2>
+    <table>
+      <tr><th>Ver</th><th class="n">score</th><th class="n">rel</th><th class="n">cos</th><th>Rank-1 passage</th></tr>
+      <tr><td>v1</td><td class="n">0.4330</td><td class="n">&ndash;</td><td class="n">0.43</td><td class="passage">policy:cisa-bod-22-01&hellip;:43 &mdash; "BOD 26-04 prioritizing security updates&hellip;" <span class="tag no">off-target</span></td></tr>
+      <tr><td>v2</td><td class="n">0.0307</td><td class="n">&ndash;</td><td class="n">0.37</td><td class="passage">policy:NIST.SP.800-40r4.pdf:89 &mdash; "Median time&hellip;" <span class="tag no">off-target</span></td></tr>
+      <tr><td>v3</td><td class="n">0.0347</td><td class="n">&ndash;</td><td class="n">0.33</td><td class="passage">sops:Vulnerability Remediation SLA.txt:12 &mdash; Quick-reference table <span class="tag mid">on-topic</span></td></tr>
+      <tr><td>v4</td><td class="n">1.0980</td><td class="n">0.998</td><td class="n">0.29</td><td class="passage">sops:Vulnerability Remediation SLA.txt:3 &mdash; <b>SLA-02</b> <span class="tag ok">correct</span></td></tr>
+      <tr><td>v5</td><td class="n">1.0970</td><td class="n">0.997</td><td class="n">0.29</td><td class="passage">sops:Vulnerability Remediation SLA.txt:3 &mdash; <b>SLA-02</b> <span class="tag ok">correct</span></td></tr>
+      <tr><td>v6</td><td class="n">1.0970</td><td class="n">0.997</td><td class="n">0.29</td><td class="passage">sops:Vulnerability Remediation SLA.txt:3 &mdash; <b>SLA-02</b> <span class="tag ok">correct</span></td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Chunk size 1500 / 300</h2>
+    <table>
+      <tr><th>Ver</th><th class="n">score</th><th class="n">rel</th><th class="n">cos</th><th>Rank-1 passage</th></tr>
+      <tr><td>v1</td><td class="n">0.4560</td><td class="n">&ndash;</td><td class="n">0.46</td><td class="passage">policy:cisa-bod-22-01&hellip;:27 &mdash; "BOD 26-02 end-of-support edge devices&hellip;" <span class="tag no">off-target (worse)</span></td></tr>
+      <tr><td>v2</td><td class="n">0.0307</td><td class="n">&ndash;</td><td class="n">0.37</td><td class="passage">policy:NIST.SP.800-40r4.pdf:89 &mdash; "Median time&hellip;" <span class="tag no">off-target</span></td></tr>
+      <tr><td>v3</td><td class="n">0.0347</td><td class="n">&ndash;</td><td class="n">0.33</td><td class="passage">sops:Vulnerability Remediation SLA.txt:12 &mdash; Quick-reference table <span class="tag mid">on-topic</span></td></tr>
+      <tr><td>v4</td><td class="n">1.0980</td><td class="n">0.998</td><td class="n">0.29</td><td class="passage">sops:Vulnerability Remediation SLA.txt:3 &mdash; <b>SLA-02</b> <span class="tag ok">correct</span></td></tr>
+      <tr><td>v5</td><td class="n">1.0970</td><td class="n">0.997</td><td class="n">0.29</td><td class="passage">sops:Vulnerability Remediation SLA.txt:3 &mdash; <b>SLA-02</b> <span class="tag ok">correct</span></td></tr>
+      <tr><td>v6</td><td class="n">1.0970</td><td class="n">0.997</td><td class="n">0.29</td><td class="passage">sops:Vulnerability Remediation SLA.txt:3 &mdash; <b>SLA-02</b> <span class="tag ok">correct</span></td></tr>
+    </table>
+  </div>
+
+  <!-- ===================== NOTES ===================== -->
+  <h2>Notes &amp; caveats</h2>
+  <div class="card">
+    <ul>
+      <li><b>v4 vs v5 on the #3 result:</b> across every chunk size, v4 scored SLA-01 at rel <b>0.945</b> but
+          v5/v6 scored it <b>0.602</b>. That gap is <i>not</i> chunk size &mdash; it is v5's <b>heading-aware</b>
+          reranking (it reads the heading + text), which here rates SLA-01 lower. A version effect, consistent
+          across sizes.</li>
+      <li><b>Verify v2/v3 across sizes:</b> their printed output was byte-identical at 500/1000/1500. Since the
+          chunk counts clearly changed, re-run v2/v3 after each ingest to confirm those weren't pasted from one
+          run &mdash; the conclusions here rest on v1 and v4&ndash;v6, which did vary / stay stable as expected.</li>
+      <li><b>Single-query test:</b> this compares one query ("KEV deadline internet facing"). For a firm
+          decision, run the full set: <code>python eval_versions.py eval_cases.jsonl --k 3</code> at each chunk
+          size and compare Recall, not just this query.</li>
+      <li><b>Known data issues (all sizes):</b> <code>kafka-documentation-upgrading.html</code> yields only 1&ndash;4
+          chunks (near-empty page) and <code>keycloak-upgrading.html</code> explodes to 735&ndash;1615 chunks
+          (whole manual) &mdash; both worth fixing regardless of chunk size.</li>
+    </ul>
+  </div>
+
+  <div class="small muted" style="margin-top:18px">Generated 2026-11-29 · data from the pasted chunk-size sweep · local report, not published.</div>
+
+</div>
+</body>
+</html>

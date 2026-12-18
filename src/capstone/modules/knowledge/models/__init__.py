@@ -1,1 +1,0 @@
-"""Passage and ingestion contracts."""

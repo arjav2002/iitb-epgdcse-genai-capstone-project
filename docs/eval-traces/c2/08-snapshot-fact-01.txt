@@ -1,0 +1,78 @@
+C2 dev case 08/20 | SNAPSHOT-FACT-01
+Trace conventions: 00-index.txt.
+
+Original dev run
+----------------
+Evidence: local c2-full-dev.log and saved case record
+Started (UTC): 2026-11-28T08:24:38.106+00:00
+Limits: 65,000 shared case tokens
+Status: done | delivered answer: yes | structured answer: yes
+Deterministic checks: pass | preliminary Codex rubric: pass | combined evaluation: pass
+Elapsed: 121.129s | provider tokens: 59,203 | provider cost: $0.01432200
+Tool starts recorded by evaluator: 9 | citation count: 3 | action proposed: no
+Error or budget denial: none | guardrail codes: none recorded | policy finding count: 0
+
+Time UTC      Recorded event
+ 08:24:38.106  guard_input | chat meta-llama/llama-guard-4-12b | 231 in + 3 out tokens | 0.563s
+ 08:24:41.196  model (node unlogged) | chat qwen/qwen3.7-plus | 362 in + 88 out tokens | 3.087s
+ 08:24:42.041  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.839s
+ 08:24:42.052  remember | session memory seeded, 0 facts
+ 08:24:42.851  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.798s
+ 08:24:43.540  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.682s
+ 08:24:46.261  model (node unlogged) | chat qwen/qwen3.7-plus | 896 in + 60 out tokens | 2.699s
+ 08:24:46.271  plan | 1 steps, replan count 0
+ 08:24:46.937  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.665s
+ 08:24:47.646  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.700s
+ 08:24:50.229  model (node unlogged) | chat qwen/qwen3.7-plus | 2,828 in + 51 out tokens | 2.563s
+ 08:24:52.883  model (node unlogged) | chat qwen/qwen3.7-plus | 3,483 in + 47 out tokens | 2.626s
+ 08:24:52.945  work | threat_intel -> get_cve [cve MCP] | success, 0.048s
+ 08:24:52.950  agent budget | request final answer | used 3,530, next input 3,824, limit 14,000
+ 08:25:01.093  model (node unlogged) | chat qwen/qwen3.7-plus | 1,474 in + 401 out tokens | 8.142s
+ 08:25:10.606  model (node unlogged) | chat qwen/qwen3.7-plus | 4,536 in + 416 out tokens | 9.496s
+ 08:25:10.637  work | supervisor -> threat_intel [specialist delegation] | success, 20.388s
+ 08:25:15.215  model (node unlogged) | chat qwen/qwen3.7-plus | 3,294 in + 168 out tokens | 4.573s
+ 08:25:16.029  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.789s
+ 08:25:16.717  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.680s
+ 08:25:19.719  model (node unlogged) | chat qwen/qwen3.7-plus | 1,751 in + 51 out tokens | 2.980s
+ 08:25:20.535  model (node unlogged) | embedding openai/text-embedding-3-small | 14 in + 0 out tokens | 0.801s
+ 08:25:20.545  critique | critic -> search_memory [session memory] | success, 0.813s
+ 08:25:26.845  model (node unlogged) | chat qwen/qwen3.7-plus | 1,831 in + 263 out tokens | 6.291s
+ 08:25:26.865  critique | 3 objections, round 1
+ 08:25:27.595  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.725s
+ 08:25:28.242  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.638s
+ 08:25:31.449  model (node unlogged) | chat qwen/qwen3.7-plus | 3,269 in + 52 out tokens | 3.195s
+ 08:25:33.970  model (node unlogged) | chat qwen/qwen3.7-plus | 3,484 in + 47 out tokens | 2.488s
+ 08:25:34.064  work | threat_intel -> get_cve [cve MCP] | success, 0.068s
+ 08:25:34.070  agent budget | request final answer | used 3,531, next input 3,825, limit 14,000
+ 08:25:41.389  model (node unlogged) | chat qwen/qwen3.7-plus | 1,475 in + 338 out tokens | 7.316s
+ 08:25:41.428  work | supervisor -> threat_intel [specialist delegation] | success, 9.960s
+ 08:25:41.435  agent budget | request final answer | used 3,321, next input 3,584, limit 14,000
+ 08:25:46.749  model (node unlogged) | chat qwen/qwen3.7-plus | 2,752 in + 192 out tokens | 5.312s
+ 08:25:47.574  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.797s
+ 08:25:48.392  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.808s
+ 08:25:50.684  model (node unlogged) | chat qwen/qwen3.7-plus | 1,751 in + 39 out tokens | 2.271s
+ 08:25:51.460  model (node unlogged) | embedding openai/text-embedding-3-small | 14 in + 0 out tokens | 0.759s
+ 08:25:51.470  critique | critic -> search_memory [session memory] | success, 0.771s
+ 08:25:55.816  model (node unlogged) | chat qwen/qwen3.7-plus | 1,819 in + 141 out tokens | 4.335s
+ 08:25:55.824  critique | 2 objections, round 2
+ 08:25:56.887  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 1.060s
+ 08:25:57.573  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.678s
+ 08:25:59.989  model (node unlogged) | chat qwen/qwen3.7-plus | 3,148 in + 52 out tokens | 2.396s
+ 08:26:02.323  model (node unlogged) | chat qwen/qwen3.7-plus | 3,484 in + 47 out tokens | 2.303s
+ 08:26:02.392  work | threat_intel -> get_cve [cve MCP] | success, 0.046s
+ 08:26:02.396  agent budget | request final answer | used 3,531, next input 3,825, limit 14,000
+ 08:26:12.848  model (node unlogged) | chat qwen/qwen3.7-plus | 1,475 in + 561 out tokens | 10.450s
+ 08:26:23.727  model (node unlogged) | chat qwen/qwen3.7-plus | 4,694 in + 568 out tokens | 10.835s
+ 08:26:23.758  work | supervisor -> threat_intel [specialist delegation] | success, 23.747s
+ 08:26:23.763  agent budget | request final answer | used 3,200, next input 3,665, limit 14,000
+ 08:26:28.287  model (node unlogged) | chat qwen/qwen3.7-plus | 2,861 in + 192 out tokens | 4.523s
+ 08:26:29.047  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.743s
+ 08:26:29.854  model (node unlogged) | embedding openai/text-embedding-3-small | 27 in + 0 out tokens | 0.798s
+ 08:26:32.177  model (node unlogged) | chat qwen/qwen3.7-plus | 1,751 in + 39 out tokens | 2.301s
+ 08:26:32.930  model (node unlogged) | embedding openai/text-embedding-3-small | 14 in + 0 out tokens | 0.737s
+ 08:26:32.945  critique | critic -> search_memory [session memory] | success, 0.754s
+ 08:26:37.959  model (node unlogged) | chat qwen/qwen3.7-plus | 1,819 in + 218 out tokens | 5.007s
+ 08:26:37.970  critique | 3 objections, round 3
+ 08:26:38.662  guard_output | chat meta-llama/llama-guard-4-12b | 251 in + 3 out tokens | 0.687s
+ 08:26:38.668  run_end | done | none
+ 08:26:38.671  eval_case | done | deterministic pass: yes

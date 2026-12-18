@@ -1,3 +1,0 @@
-# Optional HTTP transport for separately managed MCP servers.
-extends = "default.toml"
-transport = "http"

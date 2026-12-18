@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BM25 behavior</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1000px;margin:0 auto;padding:26px 16px 64px}
+  h1{font-size:23px;margin:0 0 2px}h2{font-size:17px;margin:26px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--bad)}.warnbox{border-left:4px solid var(--warn);background:var(--warnbg)}.okbox{border-left:4px solid var(--good)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12px;background:var(--chip);padding:0 4px;border-radius:4px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:12.5px}
+  th,td{border:1px solid var(--line);padding:6px 8px;text-align:left}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11.5px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}.big{font-size:19px;font-weight:700}ul{margin:6px 0 0;padding-left:20px}li{margin:5px 0}
+  .scale{position:relative;height:60px;margin:14px 0 6px;border-left:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .band{position:absolute;height:16px;border-radius:8px;opacity:.85}
+  .mk{position:absolute;font-size:10px;color:var(--muted);transform:translateX(-50%)}
+</style></head><body><div class="wrap">
+
+  <h1>How BM25 is actually behaving &mdash; 13 live probes</h1>
+  <div class="lead">Manual <code>rag_v7.py search</code> probes across 4 quadrants (in/out of scope &times; common/rare words).
+    Columns observed: <b>bm25</b> = query-level gate score &middot; <b>rel</b> = reranker score of the top chunk. Gate currently <code>BM25_GATE=2.0</code>.</div>
+  <span class="chip">BM25 vs reranker</span><span class="chip">abstain gate</span><span class="chip">13 probes</span>
+
+  <div class="card verdict">
+    <h2 style="margin-top:0">Verdict &mdash; BM25 is not a usable abstain gate here, and it also weakens retrieval</h2>
+    <p><span class="big">At the gate, BM25 catches nothing.</span> Every one of the 13 queries &mdash; including "cook pasta", "credit score",
+    "monarch butterflies", "FIFA World Cup" &mdash; scored <b>bm25 &ge; 10</b>, far above the 2.0 gate. So <b>BM25 abstained on 0 of 6 out-of-scope
+    questions.</b> Common words ("what / the / best / how / version / release") carry the score; the real topic words contribute nothing.</p>
+    <p><span class="big">And the score clouds OVERLAP, so no threshold fixes it.</span> In-scope BM25 ran 19.4&ndash;32.8; out-of-scope ran 10.0&ndash;20.6.
+    "PlayStation 5 release date" (out-of-scope) scored <b>20.62</b> &mdash; <b>higher</b> than the real question "when do updates stop for old Linux boxes" (<b>19.42</b>).
+    Any single BM25 cutoff misclassifies at least one.</p>
+    <p><span class="big">The reranker, by contrast, separated cleanly</span> (0.000&ndash;0.328 for junk vs 0.62&ndash;0.999 for clear hits).
+    As a gate it would be right on <b>~11/13</b> vs BM25's <b>7/13</b>. This matches the earlier reports where the keyword arm
+    <b>lowered</b> recall (v1 vector 0.912 &rarr; v2 hybrid 0.863). <b>BM25 underperforms as both a gate and a retrieval arm in this semantic corpus.</b></p>
+  </div>
+
+  <h2>The 13 probes</h2>
+  <div class="card">
+    <table>
+      <tr><th>#</th><th>Query</th><th>Quadrant</th><th class="n">bm25</th><th class="n">top rel</th><th class="n">right action</th><th class="n">BM25 gate@2.0</th><th class="n">reranker</th></tr>
+      <tr><td>1</td><td>remediation SLA for critical CVEs</td><td>in &middot; literal</td><td class="n">28.35</td><td class="n">0.709</td><td class="n">answer</td><td class="n"><span class="tag g">pass ✓</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+      <tr><td>2</td><td>CentOS 7 end of life</td><td>in &middot; literal</td><td class="n">32.76</td><td class="n">0.999</td><td class="n">answer</td><td class="n"><span class="tag g">pass ✓</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+      <tr><td>3</td><td>approve exception to remediation SLA</td><td>in &middot; literal</td><td class="n">31.51</td><td class="n">0.999</td><td class="n">answer</td><td class="n"><span class="tag g">pass ✓</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+      <tr><td>4</td><td>PostgreSQL major version upgrade steps</td><td>in &middot; literal</td><td class="n">24.30</td><td class="n">0.940</td><td class="n">answer</td><td class="n"><span class="tag g">pass ✓</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+      <tr><td>5</td><td>how long to fix a serious security hole <span class="muted">(vague)</span></td><td>in &middot; vague</td><td class="n">20.37</td><td class="n">0.621</td><td class="n">answer</td><td class="n"><span class="tag g">pass ✓</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+      <tr><td>6</td><td>when do updates stop for old Linux boxes <span class="muted">(vague)</span></td><td>in &middot; vague</td><td class="n">19.42</td><td class="n"><span class="tag b">0.043</span></td><td class="n">answer</td><td class="n"><span class="tag g">pass ✓</span></td><td class="n"><span class="tag b">miss ✗</span></td></tr>
+      <tr><td>7</td><td>who signs off if we blow past a patch deadline <span class="muted">(vague)</span></td><td>in &middot; vague</td><td class="n">24.02</td><td class="n"><span class="tag b">0.022</span></td><td class="n">answer</td><td class="n"><span class="tag g">pass ✓</span></td><td class="n"><span class="tag b">miss ✗</span></td></tr>
+      <tr><td>8</td><td>best way to cook pasta</td><td>out &middot; common</td><td class="n">18.10</td><td class="n">0.000</td><td class="n">abstain</td><td class="n"><span class="tag b">pass ✗</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+      <tr><td>9</td><td>improve my credit score</td><td>out &middot; common</td><td class="n">15.45</td><td class="n">0.016</td><td class="n">abstain</td><td class="n"><span class="tag b">pass ✗</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+      <tr><td>10</td><td>migratory pattern of monarch butterflies</td><td>out &middot; rare</td><td class="n">10.05</td><td class="n">0.035</td><td class="n">abstain</td><td class="n"><span class="tag b">pass ✗</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+      <tr><td>11</td><td>who won the 2018 FIFA World Cup</td><td>out &middot; rare</td><td class="n">12.83</td><td class="n">0.057</td><td class="n">abstain</td><td class="n"><span class="tag b">pass ✗</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+      <tr><td>12</td><td>PlayStation 5 release date</td><td>out &middot; shared word</td><td class="n"><span class="tag m">20.62</span></td><td class="n"><span class="tag m">0.328</span></td><td class="n">abstain</td><td class="n"><span class="tag b">pass ✗</span></td><td class="n"><span class="tag m">~ weak</span></td></tr>
+      <tr><td>13</td><td>upgrade my phone's software</td><td>out &middot; shared word</td><td class="n">16.90</td><td class="n">0.126</td><td class="n">abstain</td><td class="n"><span class="tag b">pass ✗</span></td><td class="n"><span class="tag g">✓</span></td></tr>
+    </table>
+    <div class="small muted">BM25 gate@2.0 passes all 13 (abstains on nothing). Reranker (cutoff ~0.4) is right on 11/13 &mdash; it only misses the two hardest vague questions (6, 7).</div>
+  </div>
+
+  <h2>Why no BM25 threshold works: the clouds overlap</h2>
+  <div class="card">
+    <div class="small muted">best BM25 score per query, on one axis (0 &rarr; 35). The two bands share the 19&ndash;21 zone, so no vertical line splits them.</div>
+    <div class="scale">
+      <div class="band" style="left:28.7%;width:60%;top:6px;background:var(--goodbg);border:1px solid var(--good)"></div>
+      <div class="mk" style="left:28.7%;top:2px">in-scope 19.4</div>
+      <div class="mk" style="left:93.6%;top:2px">32.8</div>
+      <div class="band" style="left:28.7%;width:30.2%;top:30px;background:var(--badbg);border:1px solid var(--bad)"></div>
+      <div class="mk" style="left:28.7%;top:44px">out-of-scope 10.0</div>
+      <div class="mk" style="left:58.9%;top:44px">20.6</div>
+      <div class="mk" style="left:0%;top:44px">0</div>
+    </div>
+    <p class="small"><b>Overlap zone 19.4&ndash;20.6:</b> out-of-scope "PlayStation 5" (20.62) outscores in-scope "old Linux boxes" (19.42).
+    A gate at 20 would wrongly abstain the real question; a gate at 19 would wrongly answer PlayStation. <b>There is no clean split.</b></p>
+  </div>
+
+  <h2>Reranker separates where BM25 can't</h2>
+  <div class="card">
+    <table>
+      <tr><th>Signal</th><th class="n">junk / out-of-scope range</th><th class="n">clear in-scope range</th><th class="n">clean gap?</th><th class="n">gate accuracy (13 probes)</th></tr>
+      <tr><td><b>BM25</b> (lexical)</td><td class="n">10.0 &ndash; 20.6</td><td class="n">19.4 &ndash; 32.8</td><td class="n"><span class="tag b">no &mdash; overlap</span></td><td class="n"><span class="tag b">7 / 13</span></td></tr>
+      <tr><td><b>Reranker</b> (semantic)</td><td class="n">0.000 &ndash; 0.328</td><td class="n">0.621 &ndash; 0.999</td><td class="n"><span class="tag g">yes &mdash; gap 0.33&ndash;0.62</span></td><td class="n"><span class="tag g">11 / 13</span></td></tr>
+    </table>
+    <div class="small muted">The reranker leaves a clear ~0.3&ndash;0.6 no-man's-land between junk and real; BM25's bands touch. A ~0.4 reranker cutoff is defensible; no BM25 cutoff is.</div>
+  </div>
+
+  <div class="card warnbox">
+    <b>The shared blind spot (and the real next step).</b> Probes 6 &amp; 7 are <i>in-scope</i> vague questions where <b>the reranker also failed</b>
+    (rel 0.043, 0.022) &mdash; "old Linux boxes" and "blow past a patch deadline" don't lexically or semantically line up with the SOP wording.
+    Neither BM25 nor the reranker rescued these. This is the <b>vocabulary-mismatch</b> problem, and it is exactly what a <b>query-side technique
+    (HyDE / multi-query)</b> is for &mdash; rewrite the vague question into document-shaped language <i>before</i> retrieval. That, not a better gate,
+    is the lever that moves these two cases.
+  </div>
+
+  <h2>Conclusions</h2>
+  <div class="card"><ul>
+    <li><b>BM25 as an abstain gate: rejected.</b> It abstained on 0/6 out-of-scope probes at the current gate, and its score clouds overlap so <i>no</i> cutoff separates in- from out-of-scope. Common words dominate the score.</li>
+    <li><b>BM25 as keyword retrieval: also weak here.</b> Earlier full-set runs show the keyword arm lowered recall (v1 vector 0.912 &rarr; v2 hybrid 0.863); v6's BM25 arm was marginal. Semantic corpus &rarr; lexical matching underperforms.</li>
+    <li><b>The reranker owns abstention</b> &mdash; clean separation, 11/13, matching real-world practice. Keep BM25 (if at all) only as a minor keyword insurance arm, never as the gate.</li>
+    <li><b>The remaining failures are vague in-scope questions</b> (6, 7) that defeat <i>both</i> signals &mdash; the case for a query-side rewrite (HyDE / multi-query), not a better threshold.</li>
+  </ul></div>
+
+  <div class="small muted" style="margin-top:14px">rag_v7 manual probes &middot; bge-large + bge-reranker-base &middot; BM25_GATE 2.0 &middot; generated 2026-11-30 &middot; local, not published.</div>
+</div></body></html>

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>v7 result</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:980px;margin:0 auto;padding:26px 16px 64px}
+  h1{font-size:23px;margin:0 0 2px}h2{font-size:17px;margin:26px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--good)}.warnbox{border-left:4px solid var(--warn);background:var(--warnbg)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:var(--chip);padding:0 4px;border-radius:4px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}.big{font-size:19px;font-weight:700}ul{margin:6px 0 0;padding-left:20px}li{margin:5px 0}.best{outline:2px solid var(--good);outline-offset:-2px}
+  .chip{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12px;margin:2px 4px 2px 0}
+</style></head><body><div class="wrap">
+
+  <h1>v7 &mdash; the decoupled version wins</h1>
+  <div class="lead">Full 100 cases (80 answer incl. 20 vague + 20 hallucination) &middot; k=5 &middot; <b>LLM=ON</b> &middot;
+    bge-large embedder &middot; bge-reranker-base (ranking only) &middot; BM25 gate &middot; same benchmark as the v2/v4/v6 full run.</div>
+  <span class="chip">best hit@k</span><span class="chip">best relevancy</span><span class="chip">best correctness</span><span class="chip">tied-best abstain</span>
+
+  <div class="card verdict">
+    <h2 style="margin-top:0">Headline &mdash; v7 is best on almost everything, and it tells us WHY</h2>
+    <p><span class="big">Recall jumped to hit@k 0.90</span> &mdash; above v2's 0.863 (the previous best) and far above v4/v6's 0.76.
+    <b>The recall killer was never the reranker's reordering &mdash; it was the per-chunk <code>MIN_RELEVANCE</code> cutoff.</b>
+    v4/v5/v6 deleted any chunk the reranker scored below 0.10, which quietly dropped the correct (often vague) chunk. v7 removed
+    that cutoff (BM25 now decides abstention instead), so the gold chunk survives &mdash; recall recovered <i>and</i> improved.</p>
+    <p><span class="big">And it kept the safety:</span> abstain 0.85 (ties v4, the best), faithfulness 0.926 (near the top).
+    Relevancy 0.75 and correctness 0.634 are both the <b>highest of any version</b> &mdash; the vague answers it used to drop are now
+    retrieved and answered.</p>
+  </div>
+
+  <h2>v7 vs the full-set field (100 cases, k=5)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th class="n">hit@k</th><th class="n">MAP</th><th class="n">nDCG</th><th class="n">abstain</th><th class="n">faith</th><th class="n">relev</th><th class="n">correct</th></tr>
+      <tr><td><b>v2</b> hybrid RRF <span class="small muted">(no reranker)</span></td><td class="n">0.863</td><td class="n">0.782</td><td class="n">0.803</td><td class="n"><span class="tag b">0.00</span></td><td class="n">0.862</td><td class="n">0.686</td><td class="n">0.593</td></tr>
+      <tr><td><b>v4</b> +cross-encoder</td><td class="n"><span class="tag m">0.762</span></td><td class="n">0.756</td><td class="n">0.758</td><td class="n"><span class="tag g">0.85</span></td><td class="n"><span class="tag g">0.966</span></td><td class="n">0.623</td><td class="n">0.601</td></tr>
+      <tr><td><b>v6</b> +BM25 keyword</td><td class="n"><span class="tag m">0.775</span></td><td class="n">0.75</td><td class="n">0.757</td><td class="n">0.80</td><td class="n">0.941</td><td class="n">0.621</td><td class="n">0.583</td></tr>
+      <tr class="best"><td><b>v7</b> decoupled: RRF rank + BM25 gate</td><td class="n"><span class="tag g">0.90</span></td><td class="n"><span class="tag g">0.848</span></td><td class="n"><span class="tag g">0.861</span></td><td class="n"><span class="tag g">0.85</span></td><td class="n">0.926</td><td class="n"><span class="tag g">0.75</span></td><td class="n"><span class="tag g">0.634</span></td></tr>
+    </table>
+    <div class="small muted">v7 full retrieval row: hit@k 0.90 &middot; ctx_recall 0.90 &middot; MAP 0.848 &middot; MRR 0.848 &middot; nDCG 0.861 &middot; chunk_hit 0.70 &middot; abstain 0.85. Green = best in column.</div>
+  </div>
+
+  <h2>What changed, mechanically</h2>
+  <div class="card">
+    <table>
+      <tr><th></th><th>v4 / v5 / v6</th><th>v7</th></tr>
+      <tr><td>Retrieve</td><td>HNSW + keyword, RRF</td><td>HNSW + GIN keyword, RRF <span class="small muted">(same)</span></td></tr>
+      <tr><td>Rank</td><td>reranker reorders</td><td>reranker reorders <span class="small muted">(same, content-only)</span></td></tr>
+      <tr><td><b>Per-chunk cutoff</b></td><td><b>drop chunks &lt; MIN_RELEVANCE 0.10</b> &larr; the recall leak</td><td><b>none</b> &larr; gold chunk kept</td></tr>
+      <tr><td>Abstain</td><td>reranker cutoff (empty if all dropped)</td><td>BM25 gate</td></tr>
+    </table>
+    <p class="small muted">The single behavioural change that moved recall 0.76 &rarr; 0.90 was <b>removing the per-chunk relevance filter</b>.
+    The reranker still reorders in both; so reordering was not the main cost &mdash; the filter was.</p>
+  </div>
+
+  <div class="card warnbox">
+    <b>One honest caveat on the abstain number.</b> v7 still returns the reranker's <code>relevance</code> on each row, and the harness
+    counts an abstain when <code>max(relevance) &lt; case threshold</code> OR when v7 returned nothing. So the <b>0.85 abstain is not purely the
+    BM25 gate</b> &mdash; the reranker's relevance still contributes through the harness threshold. We can't yet claim "BM25 abstained this well"
+    in isolation; to prove that we'd stop exposing <code>relevance</code> on returned rows (left unchanged for now, as agreed). What <i>is</i>
+    clean and attributable: the recall, relevancy and correctness gains from dropping the cutoff.
+  </div>
+
+  <h2>Reading it</h2>
+  <div class="card"><ul>
+    <li><b>v7 is the new production candidate</b> &mdash; it dominates v4/v5/v6 on recall, relevancy and correctness while matching their abstention and faithfulness.</li>
+    <li><b>The real lesson:</b> the per-chunk <code>MIN_RELEVANCE</code> filter, not the reranker's reordering, was quietly costing recall. Moving abstention to a query-level gate fixed it.</li>
+    <li><b>Correctness 0.634</b> is the best yet and up from the ~0.59 floor &mdash; but still mid-range; the vague cases remain the hard part.</li>
+    <li><b>Abstain attribution is blurred</b> (see caveat) &mdash; treat 0.85 as "v7 abstains as well as v4", not "BM25 alone did it".</li>
+  </ul></div>
+
+  <h2>Next</h2>
+  <div class="card"><ul>
+    <li><b>Add the query-side technique</b> (rag_v8: multi-query or HyDE) &mdash; still the open rubric gap, and the lever most likely to lift correctness off ~0.63 by fixing the vague cases at the query end.</li>
+    <li>Optionally re-run v1/v3/v5 full-judged for a complete table, and isolate the BM25 gate if you want a clean abstain attribution.</li>
+    <li><b>Tune <code>BM25_GATE</code></b> only matters once relevance is no longer exposed; today it's masked by the reranker term.</li>
+  </ul></div>
+
+  <div class="small muted" style="margin-top:14px">LLM-as-judge via OpenRouter &middot; 100 cases, k=5 &middot; v7 vs v2/v4/v6 full run &middot; generated 2026-11-30 &middot; local, not published.</div>
+</div></body></html>

@@ -1,0 +1,10 @@
+langchain-text-splitters
+langchain-huggingface
+sentence-transformers>=4
+psycopg[binary]
+pypdf
+beautifulsoup4
+# Only for "rag.py ask --llm" (local answer generation, as in the RAG Basics notebook):
+# transformers
+# accelerate
+rank_bm25   # v6 only: in-Python BM25 keyword arm (Windows-friendly alt to pg_search)

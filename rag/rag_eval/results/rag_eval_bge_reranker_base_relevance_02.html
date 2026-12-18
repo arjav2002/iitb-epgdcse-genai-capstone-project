@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG eval &mdash; k=5 findings</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:1040px;margin:0 auto;padding:26px 16px 64px}
+  h1{font-size:24px;margin:0 0 2px}h2{font-size:17px;margin:28px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--accent)}
+  code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}.big{font-size:18px;font-weight:700}
+  ul{margin:6px 0 0;padding-left:20px}li{margin:6px 0}
+  .chip{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12px;margin:2px 4px 2px 0}
+  .bestrow{outline:2px solid var(--good);outline-offset:-2px}
+  .kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 18px;margin-top:4px}
+  .kv div{font-size:13px}.kv b{font-weight:600}
+</style></head><body><div class="wrap">
+  <h1>RAG eval &mdash; k=5 findings</h1>
+  <div class="lead">100 cases (80 answer + 20 hallucination) &middot; <code>cve-rag-retrieval-benchmark-v3</code> &middot; retrieval only &middot; LLM judge off &middot; generated 2026-11-30 01:58</div>
+  <span class="chip">embedder BAAI/bge-large-en-v1.5</span><span class="chip">reranker BAAI/bge-reranker-base</span><span class="chip">MIN_RELEVANCE 0.50</span><span class="chip">v5/v6 RESERVE 0</span><span class="chip">prod RAG_RESERVE 2</span><span class="chip">20 vague answer cases</span>
+  <div class="card verdict">
+    <h2 style="margin-top:0">Verdict</h2>
+    <p><span class="big">No version passes both gates.</span> Best <code>chunk_hit@k</code> is 0.713 (rag_v1) against a 0.90 target; best abstention is 0.850 (17/20), leaving 3 hallucination cases above the forbidden-topic threshold.</p>
+    <p><span class="big">rag_v1 owns recall, rag_v5 owns safety.</span> rag_v1 reaches doc hit 0.912 but abstains 0.000. rag_v5 is the strongest abstaining retriever at hit 0.750, MAP 0.738, chunk 0.688, abstain 0.850.</p>
+    <p><span class="big">Right document, wrong chunk is the main loss.</span> rag_v1: doc 0.912 vs chunk 0.713 (gap 0.199). rag_v5: doc 0.750 vs chunk 0.688 (gap 0.062).</p>
+  </div>
+  <h2>Run configuration</h2>
+  <div class="card"><div class="kv">
+    <div><b>Cases:</b> 100 total / 80 answer / 20 hallucination</div>
+    <div><b>Vague answer cases:</b> 20</div>
+    <div><b>Families:</b> answer_lifecycle=30, answer_lifecycle_vague=8, answer_policy=15, answer_policy_vague=6, answer_sops=15, answer_sops_vague=6, hallucination_unsupported=20</div>
+    <div><b>k:</b> 5</div>
+    <div><b>LLM metrics:</b> blank until llm_adapter is wired</div>
+    <div><b>Source:</b> rag_eval/harness_results.csv</div>
+  </div></div>
+  <h2>Scores (k=5)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th class="n">hit@k</th><th class="n">ctx_recall</th><th class="n">MAP</th><th class="n">MRR</th><th class="n">nDCG</th><th class="n">chunk_hit</th><th class="n">abstain</th></tr>
+      <tr><td><b>rag_v1</b><br><span class="small muted">vector only</span></td><td class="n"><span class="tag g">0.912</span></td><td class="n"><span class="tag g">0.912</span></td><td class="n"><span class="tag g">0.879</span></td><td class="n"><span class="tag g">0.879</span></td><td class="n"><span class="tag g">0.888</span></td><td class="n"><span class="tag g">0.713</span></td><td class="n"><span class="tag b">0.000</span></td></tr>
+      <tr><td><b>rag_v2</b><br><span class="small muted">+hybrid RRF</span></td><td class="n"><span class="">0.838</span></td><td class="n"><span class="">0.838</span></td><td class="n"><span class="">0.794</span></td><td class="n"><span class="">0.794</span></td><td class="n"><span class="">0.805</span></td><td class="n"><span class="">0.613</span></td><td class="n"><span class="">0.000</span></td></tr>
+      <tr><td><b>rag_v3</b><br><span class="small muted">+per-type &amp; weights</span></td><td class="n"><span class="tag b">0.713</span></td><td class="n"><span class="tag b">0.713</span></td><td class="n"><span class="tag b">0.408</span></td><td class="n"><span class="tag b">0.408</span></td><td class="n"><span class="tag b">0.484</span></td><td class="n"><span class="tag b">0.425</span></td><td class="n"><span class="">0.000</span></td></tr>
+      <tr><td><b>rag_v4</b><br><span class="small muted">+cross-encoder</span></td><td class="n"><span class="">0.738</span></td><td class="n"><span class="">0.738</span></td><td class="n"><span class="">0.725</span></td><td class="n"><span class="">0.725</span></td><td class="n"><span class="">0.728</span></td><td class="n"><span class="">0.662</span></td><td class="n"><span class="tag g">0.850</span></td></tr>
+      <tr class="bestrow"><td><b>rag_v5</b><br><span class="small muted">+heading (prod)</span></td><td class="n"><span class="">0.750</span></td><td class="n"><span class="">0.750</span></td><td class="n"><span class="">0.738</span></td><td class="n"><span class="">0.738</span></td><td class="n"><span class="">0.741</span></td><td class="n"><span class="">0.688</span></td><td class="n"><span class="">0.850</span></td></tr>
+      <tr><td><b>rag_v6</b><br><span class="small muted">+BM25 keyword</span></td><td class="n"><span class="">0.738</span></td><td class="n"><span class="">0.738</span></td><td class="n"><span class="">0.725</span></td><td class="n"><span class="">0.725</span></td><td class="n"><span class="">0.728</span></td><td class="n"><span class="">0.675</span></td><td class="n"><span class="">0.850</span></td></tr>
+    </table>
+    <div class="small muted">Green = best column, red = weakest, outlined row = production-equivalent v5. Answer metrics are over 80 cases; abstain is over 20 hallucination cases. <code>chunk_hit</code> is exact retrieved passage ID; the others are document-level.</div>
+  </div>
+  <h2>Stage-to-stage deltas</h2>
+  <div class="card">
+    <table>
+      <tr><th>Change</th><th class="n">hit@k</th><th class="n">MAP</th><th class="n">chunk_hit</th><th class="n">abstain</th><th>Reading</th></tr>
+      <tr><td><b>v1→v2</b></td><td class="n"><span class="tag b">-0.074</span></td><td class="n"><span class="tag b">-0.085</span></td><td class="n"><span class="tag b">-0.100</span></td><td class="n"><span class="tag m">+0.000</span></td><td>hybrid RRF costs recall</td></tr>
+      <tr><td><b>v2→v3</b></td><td class="n"><span class="tag b">-0.125</span></td><td class="n"><span class="tag b">-0.386</span></td><td class="n"><span class="tag b">-0.188</span></td><td class="n"><span class="tag m">+0.000</span></td><td>per-type + weights cause the worst ranking</td></tr>
+      <tr><td><b>v3→v4</b></td><td class="n"><span class="tag g">+0.025</span></td><td class="n"><span class="tag g">+0.317</span></td><td class="n"><span class="tag g">+0.237</span></td><td class="n"><span class="tag g">+0.850</span></td><td>cross-encoder recovers ranking and abstention</td></tr>
+      <tr><td><b>v4→v5</b></td><td class="n"><span class="tag g">+0.012</span></td><td class="n"><span class="tag g">+0.013</span></td><td class="n"><span class="tag g">+0.026</span></td><td class="n"><span class="tag m">+0.000</span></td><td>heading input gives a small lift</td></tr>
+      <tr><td><b>v5→v6</b></td><td class="n"><span class="tag b">-0.012</span></td><td class="n"><span class="tag b">-0.013</span></td><td class="n"><span class="tag b">-0.013</span></td><td class="n"><span class="tag m">+0.000</span></td><td>BM25 keyword arm adds no gain</td></tr>
+    </table>
+  </div>
+  <h2>Gate status</h2>
+  <div class="card">
+    <table>
+      <tr><th>Gate</th><th>Target</th><th>Best observed</th><th>Status</th></tr>
+      <tr><td>Document hit (diagnostic)</td><td><code>≥ 0.90</code></td><td>0.912 (rag_v1)</td><td><span class="tag g">PASS</span></td></tr>
+      <tr><td>Chunk hit (original gate)</td><td><code>≥ 0.90</code></td><td>0.713 (rag_v1)</td><td><span class="tag b">FAIL</span></td></tr>
+      <tr><td>Zero fabricated hallucination</td><td><code>abstain = 1.000</code></td><td>0.850 (17/20, 3 leaks)</td><td><span class="tag b">FAIL</span></td></tr>
+      <tr><td>Combined pass</td><td><code>chunk + hallucination</code></td><td>no version satisfies both</td><td><span class="tag b">FAIL</span></td></tr>
+    </table>
+    <div class="small muted">Abstain = share of hallucination cases where nothing cleared <code>must_not_retrieve.max_relevance</code>. 3 case(s) still surfaced a passage above that threshold, so the zero-fabrication condition is not met.</div>
+  </div>
+  <h2>Findings</h2>
+  <div class="card"><ul>
+    <li><b>No version passes the original gate.</b> Best chunk hit is 0.713 (&lt; 0.90) and best abstention is 0.850 (&lt; 1.000).</li>
+    <li><b>rag_v1 is the recall leader but unsafe.</b> hit@k 0.912, MAP 0.879, but abstain 0.000.</li>
+    <li><b>rag_v5 is the best abstaining retriever.</b> hit@k 0.750, MAP 0.738, chunk 0.688, abstain 0.850.</li>
+    <li><b>v3 is the regression floor; v4 repairs it.</b> v3 MAP 0.408 / chunk 0.425 / abstain 0.000 becomes v4 MAP 0.725 / chunk 0.662 / abstain 0.850.</li>
+    <li><b>Heading-aware reranking (v5) helps only slightly.</b> hit +0.012, MAP +0.013, chunk +0.026, abstain +0.000 vs v4.</li>
+    <li><b>Python BM25 (v6) does not improve on v5.</b> hit -0.012, MAP -0.013, chunk -0.013, abstain +0.000.</li>
+    <li><b>Doc/chunk gap supports evidence-span scoring.</b> Gold document is retrieved far more often than the exact gold chunk (0.750 vs 0.688 for rag_v5), so score <code>evidence</code>/<code>required_points</code> containment inside <code>gold_doc_ids</code> and keep chunk IDs for rank diagnostics.</li>
+    <li><b>Reserved SOP slots are not in play.</b> v5/v6 run with <code>RESERVE=0</code>; only the <code>sops=1.1</code> type-weight tie-breaker remains. Production <code>rag.py</code> still defaults to <code>RAG_RESERVE=2</code>, so the two are not aligned on this knob.</li>
+    <li><b>Answer quality is still unmeasured.</b> Faithfulness, answer relevancy and answer correctness are blank until the local LLM judge is plugged into <code>llm_adapter.py</code>.</li>
+  </ul></div>
+  <h2>Recommended next steps</h2>
+  <div class="card"><ul>
+    <li>Switch the primary retrieval metric to normalized evidence/required-point containment scoped to <code>gold_doc_ids</code>; retain exact chunk ID for rank/MRR diagnostics.</li>
+    <li>Test a decoupled v7: rank passages by retrieval order, use the reranker only as the abstain gate, aiming for v1-level recall with v4/v5-level abstention.</li>
+    <li>Keep the gate and production on the same <code>k</code>; this run used <code>k=5</code>.</li>
+    <li>Decide whether production should keep <code>RAG_RESERVE=2</code> or align with the frozen v5/v6 setting of <code>0</code>.</li>
+    <li>Wire the local LLM judge, then add faithfulness / answer relevancy / answer correctness to this report.</li>
+    <li>Regenerate this HTML from <code>harness_results.csv</code> after every rerun so findings never drift from the scores.</li>
+  </ul></div>
+  <div class="small muted" style="margin-top:14px">Source: <code>rag_eval/harness_results.csv</code> &middot; cases: <code>rag_eval/cases.jsonl</code> &middot; generated by <code>render_findings.py</code> &middot; local, not published.</div>
+</div></body></html>

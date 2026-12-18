@@ -1,70 +1,58 @@
-from contextlib import asynccontextmanager
+"""Routes that LangGraph does not have: list general memory, freeze a playbook, forget, metrics.
 
-from fastapi import Depends, FastAPI
-from fastapi.responses import JSONResponse, Response
-from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+The LangGraph server mounts this app (`langgraph.json` -> `http.app`). Nothing here is
+authenticated. Runs, threads, streaming, reviews (`interrupt` and `Command(resume=...)`), and
+resume come from the LangGraph server itself."""
 
-from capstone.core.config import Settings, load_settings, require_env
-from capstone.core.dependencies import authenticate
-from capstone.core.runtime import create_runtime
-from capstone.core.security import DomainError
-from capstone.modules.deliberation.controllers.cases import router as case_router
-from capstone.modules.knowledge.controllers.passages import router as knowledge_router
-from capstone.modules.memory.controllers.memory import router as memory_router
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Response
+from langgraph.config import get_store
+from langgraph.store.base import BaseStore
+from prometheus_client import CONTENT_TYPE_LATEST
+from pydantic import Field
+
+from capstone import memory, metrics
 
 
-def create_app(settings: Settings | None = None, *, memory: bool = False) -> FastAPI:
-    settings = settings or load_settings()
+def store() -> BaseStore:
+    """The LangGraph server's store. The server makes it available to custom routes."""
+    return get_store()
 
-    @asynccontextmanager
-    async def lifespan(app):
-        require_env("CAPSTONE_API_TOKEN")
-        async with create_runtime(settings, memory=memory) as runtime:
-            app.state.runtime = runtime
-            yield
 
-    app = FastAPI(title="Governed Deliberation Scaffold", lifespan=lifespan)
-    app.include_router(case_router)
-    app.include_router(knowledge_router)
-    app.include_router(memory_router)
+Store = Annotated[BaseStore, Depends(store)]
 
-    @app.exception_handler(DomainError)
-    async def domain_error(request, error):
-        status = 403 if error.code == "ACCESS_DENIED" else 404 if error.code == "NOT_FOUND" else 409
-        return JSONResponse(
-            status_code=status, content={"error": {"code": error.code, "message": str(error)}}
-        )
 
-    @app.get("/health")
-    async def health():
-        return {"status": "ok"}
+Name = Annotated[str, Field(min_length=1, max_length=100)]
 
-    @app.get("/metrics")
-    async def metrics(tenant: str = Depends(authenticate)):
-        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
-    @app.get("/api/config")
-    async def configuration(tenant: str = Depends(authenticate)):
-        return {
-            "graph": settings.graph.model_dump(),
-            "roles": [
-                {"name": name, **agent.model_dump()} for name, agent in settings.agents.items()
-            ],
-            "features": settings.features.model_dump(),
-            "contracts": {name: value.model_dump() for name, value in settings.contracts.items()},
-            "roots": list(settings.files.roots),
-            "demo": settings.provider == "mock",
-        }
+app = FastAPI(title="capstone")
 
-    @app.get("/api/tools")
-    async def tool_catalog(tenant: str = Depends(authenticate)):
-        return {
-            name: {
-                "server": spec.server,
-                "mode": spec.mode,
-                "input": spec.schema.model_json_schema(),
-            }
-            for name, spec in app.state.runtime.tools.services.specs.items()
-        }
 
-    return app
+@app.get("/capstone/metrics")
+async def prometheus_metrics():
+    """Prometheus metrics. Not `/metrics`: the LangGraph server keeps that path for its own
+    `lg_api_*` metrics."""
+    return Response(metrics.render(), media_type=CONTENT_TYPE_LATEST)
+
+
+@app.get("/memory/{kind}")
+async def listed(kind: memory.Kind, store: Store, archived: bool = False):
+    """The general items. A review of new general memory is a thread interrupt: resume the
+    thread with `{"decisions": [...]}`."""
+    return await memory.listed(store, kind, archived)
+
+
+@app.post("/playbooks/{name}/freeze")
+async def freeze(name: Name, store: Store):
+    try:
+        return {"playbook": name, "items": await memory.freeze(store, name)}
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from None
+
+
+@app.post("/threads/{thread_id}/forget")
+async def forget_thread(thread_id: Name, store: Store):
+    """Delete the thread's session memory. Delete the thread itself with the LangGraph server's
+    `DELETE /threads/{thread_id}`."""
+    return {"thread_id": thread_id, "items": await memory.forget_thread(store, thread_id)}

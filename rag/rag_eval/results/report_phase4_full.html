@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 4 — full set</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--ink:#1a2330;--muted:#5b6676;--line:#dfe4ea;--accent:#1a3b5d;--good:#1a7f49;--bad:#b4232a;--warn:#9a6a00;--goodbg:#e7f5ec;--badbg:#fbe9ea;--warnbg:#fdf3df;--chip:#eef3f7;}
+  @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}}
+  :root[data-theme="dark"]{--bg:#0f141b;--card:#161d27;--ink:#e7edf5;--muted:#9aa7b6;--line:#28323f;--accent:#6fb0e6;--good:#56d08a;--bad:#f08b90;--warn:#e5b65c;--goodbg:#13301f;--badbg:#3a1b1d;--warnbg:#332a12;--chip:#1d2733;}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+  .wrap{max-width:960px;margin:0 auto;padding:26px 16px 64px}
+  h1{font-size:23px;margin:0 0 2px}h2{font-size:17px;margin:26px 0 8px;color:var(--accent)}
+  .lead{color:var(--muted);font-size:13px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:12px 0}
+  .verdict{border-left:4px solid var(--accent)}.warnbox{border-left:4px solid var(--warn);background:var(--warnbg)}
+  code{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;background:var(--chip);padding:0 4px;border-radius:4px}
+  table{border-collapse:collapse;width:100%;margin:8px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:7px 9px;text-align:left}th{background:var(--chip);font-weight:600}td.n,th.n{text-align:center}
+  .tag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:12px;font-weight:600}
+  .g{color:var(--good);background:var(--goodbg)}.b{color:var(--bad);background:var(--badbg)}.m{color:var(--warn);background:var(--warnbg)}
+  .muted{color:var(--muted)}.small{font-size:12px}.big{font-size:19px;font-weight:700}ul{margin:6px 0 0;padding-left:20px}li{margin:5px 0}.best{outline:2px solid var(--good);outline-offset:-2px}
+  .chip{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:12px;margin:2px 4px 2px 0}
+  .two{display:flex;gap:12px;flex-wrap:wrap}.two>div{flex:1;min-width:230px}
+</style></head><body><div class="wrap">
+
+  <h1>Phase 4 &mdash; the real verdict (full 100 cases)</h1>
+  <div class="lead">80 answer (incl. 20 vague) + 20 hallucination &middot; k=5 &middot; <b>LLM=ON (OpenRouter)</b> &middot; bge-large embedder &middot;
+    bge-reranker-base &middot; chunk 1000/200 &middot; decisive stages v2 / v4 / v6.</div>
+  <span class="chip">full set</span><span class="chip">vague + hallucination</span><span class="chip">LLM-judged</span>
+
+  <div class="card verdict">
+    <h2 style="margin-top:0">Headline &mdash; the reranker's real job is now measured: it stops hallucination</h2>
+    <p><span class="big">Faithfulness splits sharply: rerankers 0.94&ndash;0.97 vs no-reranker 0.86.</span>
+    v4 (0.966) and v6 (0.941) keep answers inside the documents; v2 without a reranker (0.862) makes more unsupported claims,
+    <b>and abstains 0%</b> &mdash; it answers every out-of-scope question. For a governance engine, v2 is disqualified on safety alone.</p>
+    <p><span class="big">But abstention has a cost: relevancy dips (v4/v6 ~0.62 vs v2 0.69).</span>
+    The reranker sometimes refuses <i>answerable</i> vague questions too, so it loses a little relevancy to gain a lot of faithfulness + abstention.
+    This is the same recall/abstain tradeoff &mdash; now confirmed by the LLM judge, not just retrieval metrics.</p>
+    <p><span class="big">Answer correctness is a near-tie at ~0.59&ndash;0.60</span> (v4 0.601, v2 0.593, v6 0.583) &mdash;
+    this is the honest <b>hard-set floor</b>. The vague cases and the recall regression hold it here; it is <b>not yet production-grade</b> on correctness.</p>
+  </div>
+
+  <h2>LLM-as-judge (full set)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th class="n">faithfulness<br><span class="small muted">anti-hallucination</span></th><th class="n">answer_relevancy<br><span class="small muted">on-topic</span></th><th class="n">answer_correctness<br><span class="small muted">matches gold</span></th></tr>
+      <tr><td><b>v2</b> +hybrid RRF <span class="small muted">(no reranker)</span></td><td class="n"><span class="tag b">0.862</span></td><td class="n"><span class="tag g">0.686</span></td><td class="n">0.593</td></tr>
+      <tr class="best"><td><b>v4</b> +cross-encoder</td><td class="n"><span class="tag g">0.966</span></td><td class="n"><span class="tag m">0.623</span></td><td class="n"><span class="tag g">0.601</span></td></tr>
+      <tr><td><b>v6</b> +BM25 keyword</td><td class="n"><span class="tag g">0.941</span></td><td class="n"><span class="tag m">0.621</span></td><td class="n">0.583</td></tr>
+    </table>
+    <div class="small muted">Over 80 answer cases (60 easy + 20 vague). v4 is the best overall balance: top faithfulness AND top correctness.</div>
+  </div>
+
+  <h2>Retrieval metrics (full set)</h2>
+  <div class="card">
+    <table>
+      <tr><th>Version</th><th class="n">hit@k</th><th class="n">ctx_recall</th><th class="n">MAP</th><th class="n">MRR</th><th class="n">nDCG</th><th class="n">chunk_hit</th><th class="n">abstain</th></tr>
+      <tr><td><b>v2</b> +hybrid RRF</td><td class="n"><span class="tag g">0.863</span></td><td class="n">0.863</td><td class="n">0.782</td><td class="n">0.782</td><td class="n">0.803</td><td class="n">0.613</td><td class="n"><span class="tag b">0.00</span></td></tr>
+      <tr class="best"><td><b>v4</b> +cross-encoder</td><td class="n"><span class="tag m">0.762</span></td><td class="n">0.762</td><td class="n">0.756</td><td class="n">0.756</td><td class="n">0.758</td><td class="n">0.675</td><td class="n"><span class="tag g">0.85</span></td></tr>
+      <tr><td><b>v6</b> +BM25 keyword</td><td class="n"><span class="tag m">0.775</span></td><td class="n">0.775</td><td class="n">0.75</td><td class="n">0.75</td><td class="n">0.757</td><td class="n">0.675</td><td class="n"><span class="tag g">0.80</span></td></tr>
+    </table>
+    <div class="small muted">v2 wins raw recall (0.863) but abstains 0.0 &mdash; unsafe. v4/v6 trade ~0.09 recall for 0.80&ndash;0.85 abstention.</div>
+  </div>
+
+  <h2>The tradeoff in one picture</h2>
+  <div class="card two">
+    <div>
+      <b>v2 &mdash; no reranker (answers everything)</b>
+      <ul>
+        <li><span class="tag g">+</span> highest recall (0.863) &amp; relevancy (0.686)</li>
+        <li><span class="tag b">&minus;</span> faithfulness only 0.862 &mdash; more hallucination</li>
+        <li><span class="tag b">&minus;</span> <b>abstain 0.0</b> &mdash; answers every out-of-scope question</li>
+        <li><b>Verdict:</b> unsafe for governance &mdash; ruled out</li>
+      </ul>
+    </div>
+    <div>
+      <b>v4 / v6 &mdash; reranker gate (refuses weak context)</b>
+      <ul>
+        <li><span class="tag g">+</span> faithfulness 0.94&ndash;0.97 &mdash; stays grounded</li>
+        <li><span class="tag g">+</span> abstain 0.80&ndash;0.85 &mdash; declines out-of-scope</li>
+        <li><span class="tag m">~</span> relevancy ~0.62 &mdash; over-refuses some vague answerables</li>
+        <li><b>Verdict:</b> safe, but leaves recall/relevancy on the table</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>Reading it</h2>
+  <div class="card"><ul>
+    <li><b>The LLM judge confirms what retrieval metrics implied:</b> the reranker's value is <b>faithfulness + abstention</b> (not recall). v4 jumps faithfulness 0.86&rarr;0.97 and abstention 0.0&rarr;0.85 over v2.</li>
+    <li><b>v4 is the best single stage here</b> &mdash; top faithfulness (0.966) and top correctness (0.601) together. v6's BM25 adds nothing over v4 on this set.</li>
+    <li><b>Correctness ~0.59 is the real, not-yet-production number.</b> It is dragged down by (a) the 20 vague cases and (b) the reranker reordering some answerable chunks out of top-5. The easy-slice 0.88&ndash;0.96 was optimistic.</li>
+    <li><b>The relevancy dip is the fix target:</b> the reranker refuses a few answerable vague questions. Recovering those lifts both relevancy and correctness without touching faithfulness.</li>
+  </ul></div>
+
+  <h2>Next &mdash; rag_v7 (decoupled)</h2>
+  <div class="card">
+    <p>Both goals are reachable at once. Today the reranker does two jobs and they fight: it <i>reorders</i> (hurts recall/relevancy)
+    AND <i>gates</i> (gives faithfulness/abstention). Split them:</p>
+    <ul>
+      <li><b>Rank</b> passages by the embedder's retrieval order &rarr; recover v2-like recall (~0.86) and relevancy (~0.69).</li>
+      <li><b>Use the reranker ONLY as the abstain gate</b> (keep its 0.94&ndash;0.97 faithfulness and 0.85 abstention).</li>
+      <li><b>Expected:</b> high recall + high faithfulness + high abstention together &mdash; beating every row above, and lifting correctness off the 0.59 floor.</li>
+    </ul>
+    <p class="small muted">Also worth: run v1/v3/v5 on the full judged set for completeness, and re-check correctness after v7.</p>
+  </div>
+
+  <div class="small muted" style="margin-top:14px">LLM-as-judge via OpenRouter (method per active llm_adapter) &middot; 100 cases, k=5 &middot; v2/v4/v6 &middot; generated 2026-11-30 &middot; local, not published.</div>
+</div></body></html>

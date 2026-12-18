@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Tool Test Evidence — Run 2 (DB-backed Read, All Servers)</title>
+<style>
+:root{--bg:#f6f8fa;--card:#fff;--text:#24292f;--muted:#57606a;--border:#d0d7de;--pass:#1a7f37;--pass-bg:#dafbe1;--fail:#cf222e;--fail-bg:#ffebe9;--err:#9a6700;--err-bg:#fff8c5;--skip:#57606a;--skip-bg:#eaeef2;--accent:#0969da}
+body{font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;margin:0;background:var(--bg);color:var(--text);line-height:1.45}
+header{background:#0b3d91;color:#fff;padding:22px 26px} header h1{margin:0 0 6px;font-size:22px} header p{margin:2px 0;opacity:.95}
+main{max-width:1400px;margin:0 auto;padding:18px 22px 40px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0 20px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 14px}
+.card .label{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em} .card .value{font-size:26px;font-weight:700;margin-top:4px}
+.card.pass .value{color:var(--pass)} .card.fail .value{color:var(--fail)} .card.err .value{color:var(--err)} .card.skip .value{color:var(--skip)}
+.note{background:#fff8c5;border:1px solid #d4a72c;border-radius:8px;padding:10px 12px;margin:10px 0 16px;font-size:13.5px}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--border);border-radius:8px;overflow:hidden;font-size:12.8px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top;text-align:left} th{background:#f6f8fa;font-weight:600;position:sticky;top:0}
+tr:last-child td{border-bottom:none}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;background:#f6f8fa;padding:4px 6px;border-radius:4px;max-width:420px}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px}
+.badge{display:inline-block;padding:2px 8px;border-radius:999px;font-weight:700;font-size:11px}
+.badge.pass{background:var(--pass-bg);color:var(--pass)} .badge.fail{background:var(--fail-bg);color:var(--fail)} .badge.error{background:var(--err-bg);color:var(--err)} .badge.skip{background:var(--skip-bg);color:var(--skip)}
+.muted{color:var(--muted)} .small{font-size:11.5px;margin-top:4px} ul{margin:4px 0 0 18px;padding:0}
+</style></head><body>
+<header>
+  <h1>MCP Tool Test Evidence — Run 2 (DB-backed Read, All Servers)</h1>
+  <p>DB-backed read/use-case tests tailored to cve_datastore (localhost:1465, readonly). Writes/external skipped.</p>
+  <p><b>Command:</b> <code>python .\test_mcp_tools.py --include-db --report .\mcp_test_report.json</code></p>
+  <p><b>Report:</b> <code>mcp_test_report.json</code> &nbsp;|&nbsp; <b>Suite:</b> <code>cve-intel-mcp</code> &nbsp;|&nbsp; <b>Duration:</b> 3.876s</p>
+</header>
+<main>
+  <div class="cards">
+    <div class="card"><div class="label">Total Cases</div><div class="value">54</div></div>
+    <div class="card pass"><div class="label">Passed</div><div class="value">49</div></div>
+    <div class="card fail"><div class="label">Failed</div><div class="value">0</div></div>
+    <div class="card err"><div class="label">Errors</div><div class="value">0</div></div>
+    <div class="card skip"><div class="label">Skipped</div><div class="value">5</div></div>
+  </div>
+  <div class="note"><b>Evidence note:</b> Each row shows the MCP tool, use case, input arguments, expected validation, execution status, and output/diagnostic preview from the run. Cases are defined in <code>mcp_test_cases.json</code> and executed by <code>test_mcp_tools.py</code> against <code>cve_intel_mcp.py</code> (DB/config as per environment).</div>
+  <table>
+    <thead><tr><th>Tool</th><th>Server</th><th>Access</th><th>Use Case</th><th>Args (input)</th><th>Expected / Notes</th><th>Status</th><th>ms</th><th>Result / Output preview</th></tr></thead>
+    <tbody>
+<tr class="st-pass">
+<td><code>get_cve</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>known_cve_returns_record</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;cve_id&quot;, &quot;description&quot;], &quot;not_error&quot;: true}</pre><div class="muted small">No row means CVE not in DB (NOT_FOUND/empty) per tool notes.</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>59</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;title&quot;: null, &quot;description&quot;: &quot;Jenkins 2.441 and earlier, LTS 2.426.2 and earlier does not disable a feature of its CLI command parser that replaces a...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_cve_timeline</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>timeline_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;event_at&quot;, &quot;event&quot;, &quot;source&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>389</td>
+<td><div><b>Output preview:</b><pre>[{&quot;event_at&quot;: &quot;2024-01-23T18:16:51.263000+05:30&quot;, &quot;event&quot;: &quot;CVE reserved&quot;, &quot;source&quot;: &quot;vuln.cve&quot;}, {&quot;event_at&quot;: &quot;2024-01-24T23:45:09.370000+05:30&quot;, &quot;event&quot;: &quot;CVE published&quot;, &quot;source...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_advisories</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>advisories_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;limit&quot;: 50}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;advisory_id&quot;, &quot;source&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>327</td>
+<td><div><b>Output preview:</b><pre>[{&quot;advisory_id&quot;: &quot;CVE-2024-23897&quot;, &quot;source&quot;: &quot;osv&quot;, &quot;severity&quot;: null, &quot;summary&quot;: null, &quot;published_at&quot;: &quot;2024-01-24T23:45:09.370000+05:30&quot;, &quot;modified_at&quot;: &quot;2026-10-24T16:00:20.05248...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_fixed_versions</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>fixed_versions_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;source&quot;, &quot;product&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>355</td>
+<td><div><b>Output preview:</b><pre>[{&quot;source&quot;: &quot;Advisory BIT-jenkins-2024-23897&quot;, &quot;product&quot;: &quot;jenkins&quot;, &quot;ecosystem&quot;: &quot;Bitnami&quot;, &quot;introduced&quot;: &quot;0&quot;, &quot;fixed&quot;: &quot;2.452.1&quot;, &quot;last_affected&quot;: null, &quot;status&quot;: &quot;affected&quot;}, {&quot;...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_fixed_versions</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>fixed_versions_filtered_product</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;product&quot;: &quot;%jenkins%&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>215</td>
+<td><div><b>Output preview:</b><pre>[{&quot;source&quot;: &quot;Advisory BIT-jenkins-2024-23897&quot;, &quot;product&quot;: &quot;jenkins&quot;, &quot;ecosystem&quot;: &quot;Bitnami&quot;, &quot;introduced&quot;: &quot;0&quot;, &quot;fixed&quot;: &quot;2.452.1&quot;, &quot;last_affected&quot;: null, &quot;status&quot;: &quot;affected&quot;}, {&quot;...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_exploits</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>exploits_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;source&quot;, &quot;exploit_id&quot;, &quot;url&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>27</td>
+<td><div><b>Output preview:</b><pre>[{&quot;source&quot;: &quot;exploitdb&quot;, &quot;exploit_id&quot;: &quot;51993&quot;, &quot;title&quot;: &quot;Jenkins 2.441 - Local File Inclusion&quot;, &quot;url&quot;: &quot;https://www.exploit-db.com/exploits/51993&quot;, &quot;exploit_type&quot;: &quot;webapps&quot;, &quot;pla...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_epss_history</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>epss_history_90d</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;days&quot;: 90}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;score_date&quot;, &quot;epss&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>30</td>
+<td><div><b>Output preview:</b><pre>[{&quot;score_date&quot;: &quot;2026-11-13&quot;, &quot;epss&quot;: 0.99999, &quot;percentile&quot;: 0.99995, &quot;model_version&quot;: &quot;v2026.06.15&quot;}]</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>search_cves</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>search_by_text</code></td>
+<td><pre>{&quot;text&quot;: &quot;jenkins&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;cve_id&quot;, &quot;summary&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>65</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;published_at&quot;: &quot;2024-01-24T23:45:09.370000+05:30&quot;, &quot;base_score&quot;: 9.8, &quot;severity&quot;: &quot;CRITICAL&quot;, &quot;in_kev&quot;: true, &quot;epss&quot;: 0.99999, &quot;public_exploits&quot;: 1, ...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>search_cves</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>search_kev_high_epss</code></td>
+<td><pre>{&quot;in_kev&quot;: true, &quot;min_epss&quot;: &quot;0.1&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>71</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2019-11510&quot;, &quot;published_at&quot;: &quot;2019-05-08T22:59:00.630000+05:30&quot;, &quot;base_score&quot;: 10.0, &quot;severity&quot;: &quot;CRITICAL&quot;, &quot;in_kev&quot;: true, &quot;epss&quot;: 0.99999, &quot;public_exploits&quot;: 1,...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_attack_mapping</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>attack_mapping_direct_and_indirect</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;include_indirect&quot;: true}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;link_type&quot;, &quot;confidence&quot;, &quot;technique_id&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>34</td>
+<td><div><b>Output preview:</b><pre>[{&quot;link_type&quot;: &quot;CWE -&gt; CAPEC parent&quot;, &quot;confidence&quot;: &quot;low&quot;, &quot;technique_id&quot;: &quot;T1027&quot;, &quot;technique&quot;: &quot;Obfuscated Files or Information&quot;, &quot;detail&quot;: &quot;CAPEC-267 Leverage Alternate Encoding...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_cwe</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>get_cwe_by_id</code></td>
+<td><pre>{&quot;cwe_id&quot;: 22}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;cwe_id&quot;, &quot;name&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>29</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cwe_id&quot;: 22, &quot;name&quot;: &quot;Improper Limitation of a Pathname to a Restricted Directory&quot;, &quot;abstraction&quot;: &quot;Base&quot;, &quot;status&quot;: &quot;Stable&quot;, &quot;description&quot;: &quot;The product uses external input to...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_capec</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>get_capec_by_id</code></td>
+<td><pre>{&quot;capec_id&quot;: 267}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;capec_id&quot;, &quot;name&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>32</td>
+<td><div><b>Output preview:</b><pre>[{&quot;capec_id&quot;: 267, &quot;name&quot;: &quot;Leverage Alternate Encoding&quot;, &quot;abstraction&quot;: &quot;Standard&quot;, &quot;status&quot;: &quot;Draft&quot;, &quot;description&quot;: &quot;An adversary leverages the possibility to encode potentially...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_attack_technique</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>get_attack_technique_by_id</code></td>
+<td><pre>{&quot;technique_id&quot;: &quot;T1027&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;technique_id&quot;, &quot;name&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>32</td>
+<td><div><b>Output preview:</b><pre>[{&quot;technique_id&quot;: &quot;T1027&quot;, &quot;name&quot;: &quot;Obfuscated Files or Information&quot;, &quot;description&quot;: &quot;Adversaries may attempt to make an executable or file difficult to discover or analyze by encr...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_mitigations</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>mitigations_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;source&quot;, &quot;guidance&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>36</td>
+<td><div><b>Output preview:</b><pre>[{&quot;source&quot;: &quot;CAPEC-126&quot;, &quot;kind&quot;: &quot;mitigation&quot;, &quot;guidance&quot;: &quot;Design: Configure the access control correctly.&quot;}, {&quot;source&quot;: &quot;CAPEC-126&quot;, &quot;kind&quot;: &quot;mitigation&quot;, &quot;guidance&quot;: &quot;Design: En...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>search_knowledge</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>search_knowledge_keyword</code></td>
+<td><pre>{&quot;query&quot;: &quot;patch jenkins vulnerability&quot;, &quot;limit&quot;: 5}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;not_error&quot;: true}</pre><div class="muted small">Knowledge chunks are empty in this dataset; empty array is expected. Falls back to keyword-only when EMBED disabled.</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>29</td>
+<td><div><b>Output preview:</b><pre>[]</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_passage</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>get_passage_by_id</code></td>
+<td><pre>{&quot;passage_id&quot;: &quot;policy:example.md:0&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;not_error&quot;: true}</pre><div class="muted small">Knowledge chunks are empty in this dataset; returns empty array for unknown passage_id.</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>32</td>
+<td><div><b>Output preview:</b><pre>[]</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>score_risk</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>score_risk_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;cve_id&quot;, &quot;risk_score&quot;, &quot;priority&quot;], &quot;not_error&quot;: true}</pre><div class="muted small">No row if CVE not affecting inventory.</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>152</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;risk_score&quot;: 87.4, &quot;priority&quot;: &quot;P1&quot;, &quot;from_cvss&quot;: 29.4, &quot;from_kev&quot;: 25, &quot;from_epss&quot;: 15.0, &quot;from_public_exploit&quot;: 5, &quot;from_ransomware&quot;: 5, &quot;from_crit...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>compute_due_date</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>due_date_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;cve_id&quot;, &quot;priority&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>158</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;priority&quot;: &quot;P1&quot;, &quot;first_detected&quot;: &quot;2026-11-18&quot;, &quot;sla_due_date&quot;: &quot;2026-11-25&quot;, &quot;kev_due_date&quot;: &quot;2024-09-09&quot;, &quot;kev_overdue&quot;: true, &quot;effective_due_date...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>check_policy</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>check_policy_option</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;option&quot;: &quot;patch&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;not_error&quot;: true}</pre><div class="muted small">May return empty until governance rules are seeded.</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>47</td>
+<td><div><b>Output preview:</b><pre>[]</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>eol_status</code></td>
+<td>cve-mcp</td>
+<td>read</td>
+<td><code>eol_status_known_product</code></td>
+<td><pre>{&quot;product&quot;: &quot;Tomcat&quot;, &quot;version&quot;: &quot;9.0&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_or_error&quot;}</pre><div class="muted small">Queries invgen.product_release; readonly user may lack schema access in this environment (returns InsufficientPrivilege) or may return rows if permitted.</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>26</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;InsufficientPrivilege&quot;, &quot;detail&quot;: &quot;permission denied for schema invgen\nLINE 4: FROM invgen.product_release pr\n             ^&quot;, &quot;tool&quot;: &quot;eol_status&quot;}</pre></div></td>
+</tr><tr class="st-skip">
+<td><code>create_assessment_draft</code></td>
+<td>cve-mcp</td>
+<td>write</td>
+<td><code>create_draft</code></td>
+<td><pre>{&quot;finding_id&quot;: 3, &quot;decision&quot;: &quot;patch&quot;, &quot;priority&quot;: &quot;P2&quot;, &quot;risk_score&quot;: 50.0, &quot;lens_scores&quot;: &quot;{}&quot;, &quot;fix_target&quot;: &quot;upgrade to fixed version&quot;, &quot;rationale&quot;: &quot;test&quot;, &quot;due_date&quot;: &quot;2026-12-31&quot;, &quot;specialists&quot;: [&quot;security&quot;, &quot;sre&quot;], &quot;models&quot;: {&quot;a&quot;: &quot;m1&quot;}, &quot;rounds&quot;: 1}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;assessment_id&quot;, &quot;run_id&quot;, &quot;payload_hash&quot;], &quot;not_error&quot;: true}</pre><div class="muted small">WRITE (skipped by default): creates deliberation_run + pending assessment for finding_id 3 (open). Run only on a safe/test environment with write role configured.</div></td>
+<td><span class="badge skip">SKIP</span></td>
+<td></td>
+<td><div><b>Reason:</b> write case (use --include-writes)</div></td>
+</tr><tr class="st-skip">
+<td><code>record_assessment</code></td>
+<td>cve-mcp</td>
+<td>write</td>
+<td><code>record_assessment_approve</code></td>
+<td><pre>{&quot;assessment_id&quot;: 0, &quot;status&quot;: &quot;approved&quot;, &quot;approved_by&quot;: &quot;tester&quot;, &quot;payload_hash&quot;: &quot;INVALID_HASH_FOR_TEST&quot;, &quot;approval_token&quot;: null}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_or_error&quot;}</pre><div class="muted small">WRITE (skipped by default): no approved/pending assessments in this dataset; requires valid assessment_id, payload_hash, and pending state. No row if mismatch/already decided.</div></td>
+<td><span class="badge skip">SKIP</span></td>
+<td></td>
+<td><div><b>Reason:</b> write case (use --include-writes)</div></td>
+</tr><tr class="st-skip">
+<td><code>record_lesson</code></td>
+<td>cve-mcp</td>
+<td>write</td>
+<td><code>record_lesson_for_approved</code></td>
+<td><pre>{&quot;assessment_id&quot;: 0, &quot;summary&quot;: &quot;test lesson&quot;, &quot;outcome&quot;: &quot;resolved&quot;, &quot;tags&quot;: &quot;{}&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_or_error&quot;}</pre><div class="muted small">WRITE (skipped by default): requires an approved assessment_id (none in this dataset).</div></td>
+<td><span class="badge skip">SKIP</span></td>
+<td></td>
+<td><div><b>Reason:</b> write case (use --include-writes)</div></td>
+</tr><tr class="st-pass">
+<td><code>find_exposures</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>exposures_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;limit&quot;: 50}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;finding_id&quot;, &quot;cve_id&quot;, &quot;ci_ref&quot;, &quot;status&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>37</td>
+<td><div><b>Output preview:</b><pre>[{&quot;finding_id&quot;: 915, &quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;status&quot;: &quot;open&quot;, &quot;match_method&quot;: &quot;auto:cpe&quot;, &quot;match_confidence&quot;: 0.9, &quot;matched_version&quot;: &quot;2.426.2&quot;, &quot;fixed_version&quot;: &quot;2.426.3&quot;, &quot;a...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_asset_findings</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>findings_for_asset</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;, &quot;limit&quot;: 50}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;finding_id&quot;, &quot;cve_id&quot;, &quot;status&quot;], &quot;not_error&quot;: true}</pre><div class="muted small">Replace ci with a real CI ref/name.</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>84</td>
+<td><div><b>Output preview:</b><pre>[{&quot;finding_id&quot;: 723, &quot;cve_id&quot;: &quot;CVE-2023-44487&quot;, &quot;priority&quot;: &quot;P1&quot;, &quot;risk_score&quot;: 87.5, &quot;base_score&quot;: 7.5, &quot;in_kev&quot;: true, &quot;epss&quot;: 0.99999, &quot;component&quot;: &quot;jenkins&quot;, &quot;matched_version&quot;...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_asset</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>asset_profile</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;ci_ref&quot;, &quot;name&quot;, &quot;environment&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>37</td>
+<td><div><b>Output preview:</b><pre>[{&quot;asset_id&quot;: 110, &quot;ci_ref&quot;: &quot;CI-58FBB34020&quot;, &quot;name&quot;: &quot;prd-use1-jenkins-01&quot;, &quot;asset_type&quot;: &quot;vm&quot;, &quot;environment&quot;: &quot;prod&quot;, &quot;region&quot;: &quot;us-east-1&quot;, &quot;ip_address&quot;: &quot;10.10.0.20&quot;, &quot;os_name&quot;...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_asset_software</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>asset_software_list</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;, &quot;main_only&quot;: false, &quot;limit&quot;: 100}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;kind&quot;, &quot;name&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>34</td>
+<td><div><b>Output preview:</b><pre>[{&quot;kind&quot;: &quot;installed&quot;, &quot;name&quot;: &quot;acl&quot;, &quot;version&quot;: &quot;2.4.0-2.el9&quot;, &quot;vendor&quot;: &quot;Red Hat, Inc.&quot;, &quot;cpe23&quot;: null, &quot;purl&quot;: &quot;pkg:rpm/redhat/acl@2.4.0-2.el9?arch=x86_64&amp;distro=rhel-9&quot;, &quot;insta...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>search_assets</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>search_assets_prod</code></td>
+<td><pre>{&quot;environment&quot;: &quot;prod&quot;, &quot;limit&quot;: 20}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;ci_ref&quot;, &quot;name&quot;, &quot;environment&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>32</td>
+<td><div><b>Output preview:</b><pre>[{&quot;ci_ref&quot;: &quot;CI-239AB41981&quot;, &quot;name&quot;: &quot;prd-euw1-app-tomcat-01&quot;, &quot;asset_type&quot;: &quot;vm&quot;, &quot;environment&quot;: &quot;prod&quot;, &quot;region&quot;: &quot;eu-west-1&quot;, &quot;os&quot;: &quot;Red Hat Enterprise Linux 9.9&quot;, &quot;business_cri...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_product</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>product_details</code></td>
+<td><pre>{&quot;product_code&quot;: &quot;customer-portal&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;on_nonempty_item_keys_any&quot;: [&quot;product_code&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>148</td>
+<td><div><b>Output preview:</b><pre>[{&quot;product_code&quot;: &quot;customer-portal&quot;, &quot;product&quot;: &quot;Customer portal&quot;, &quot;product_type&quot;: &quot;product&quot;, &quot;owner_team&quot;: &quot;web-team&quot;, &quot;business_criticality&quot;: 5, &quot;customer_facing&quot;: true, &quot;slo_ava...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_products</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>list_all_products</code></td>
+<td><pre>{}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;product_code&quot;, &quot;product&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>36</td>
+<td><div><b>Output preview:</b><pre>[{&quot;product_code&quot;: &quot;analytics&quot;, &quot;product&quot;: &quot;Analytics&quot;, &quot;product_type&quot;: &quot;product&quot;, &quot;owner_team&quot;: &quot;data-eng&quot;, &quot;business_criticality&quot;: 3, &quot;customer_facing&quot;: false, &quot;owned_cis&quot;: 31, &quot;o...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_product_cis</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>cis_for_product</code></td>
+<td><pre>{&quot;product_code&quot;: &quot;customer-portal&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;relation&quot;, &quot;ci_ref&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>39</td>
+<td><div><b>Output preview:</b><pre>[{&quot;relation&quot;: &quot;uses&quot;, &quot;depth&quot;: 1, &quot;relationship&quot;: &quot;depends_on&quot;, &quot;ci_ref&quot;: &quot;CI-56BFED2A22&quot;, &quot;ci_name&quot;: &quot;dev-use1-app-tomcat-01&quot;, &quot;asset_type&quot;: &quot;vm&quot;, &quot;role_or_service&quot;: &quot;app-tomcat&quot;,...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_product_exposures</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>exposures_for_product</code></td>
+<td><pre>{&quot;product_code&quot;: &quot;customer-portal&quot;, &quot;limit&quot;: 50}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;cve_id&quot;, &quot;priority&quot;, &quot;impact&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>209</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2026-109618&quot;, &quot;priority&quot;: &quot;P1&quot;, &quot;risk_score&quot;: 90.6, &quot;base_score&quot;: 9.2, &quot;in_kev&quot;: true, &quot;epss&quot;: 0.99999, &quot;app_service&quot;: null, &quot;impact&quot;: &quot;patch required&quot;, &quot;assets&quot;: ...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_cve_impact</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>impact_radius_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>148</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;product&quot;: &quot;CI/CD&quot;, &quot;app_service&quot;: null, &quot;impact&quot;: &quot;patch required&quot;, &quot;assets&quot;: 1, &quot;prod_assets&quot;: 1, &quot;assets_to_patch&quot;: 1, &quot;min_depth&quot;: null, &quot;example_...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_dependencies</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>upstream_dependencies</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;, &quot;direction&quot;: &quot;upstream&quot;, &quot;max_depth&quot;: 2}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;depth&quot;, &quot;ci_ref&quot;, &quot;path&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>36</td>
+<td><div><b>Output preview:</b><pre>[{&quot;depth&quot;: 1, &quot;relationship&quot;: &quot;depends_on&quot;, &quot;ci_ref&quot;: &quot;CI-F31E77676A&quot;, &quot;name&quot;: &quot;prd-use1-ocp-master-01&quot;, &quot;asset_type&quot;: &quot;ocp_node&quot;, &quot;environment&quot;: &quot;prod&quot;, &quot;product_code&quot;: &quot;container...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_dependencies</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>downstream_dependencies</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;, &quot;direction&quot;: &quot;downstream&quot;, &quot;max_depth&quot;: 2}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>135</td>
+<td><div><b>Output preview:</b><pre>[{&quot;depth&quot;: 1, &quot;relationship&quot;: &quot;depends_on&quot;, &quot;ci_ref&quot;: &quot;CI-59F2F4863A&quot;, &quot;name&quot;: &quot;registry.internal.example/apps/code-hosting:2026.11.3&quot;, &quot;asset_type&quot;: &quot;container_image&quot;, &quot;environmen...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_component_impact</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>impact_by_component</code></td>
+<td><pre>{&quot;component&quot;: &quot;jenkins&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>58</td>
+<td><div><b>Output preview:</b><pre>[{&quot;product&quot;: &quot;CI/CD&quot;, &quot;app_service&quot;: null, &quot;impact&quot;: &quot;patch required&quot;, &quot;assets&quot;: 1, &quot;prod_assets&quot;: 1, &quot;installed_versions&quot;: [&quot;2.426.2-1.1&quot;], &quot;example_assets&quot;: [&quot;prd-use1-jenkins-01...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>where_used</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>where_component_used</code></td>
+<td><pre>{&quot;component&quot;: &quot;%jenkins%&quot;, &quot;limit&quot;: 50}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;kind&quot;, &quot;ci_ref&quot;, &quot;component&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>59</td>
+<td><div><b>Output preview:</b><pre>[{&quot;kind&quot;: &quot;installed&quot;, &quot;ci_ref&quot;: &quot;CI-58FBB34020&quot;, &quot;ci_name&quot;: &quot;prd-use1-jenkins-01&quot;, &quot;environment&quot;: &quot;prod&quot;, &quot;product_code&quot;: &quot;cicd&quot;, &quot;component&quot;: &quot;jenkins&quot;, &quot;version&quot;: &quot;2.426.2-1.1&quot;,...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>list_risks</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>list_p1_risks</code></td>
+<td><pre>{&quot;priority&quot;: &quot;P1&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;cve_id&quot;, &quot;priority&quot;, &quot;risk_score&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>83</td>
+<td><div><b>Output preview:</b><pre>[{&quot;cve_id&quot;: &quot;CVE-2026-109618&quot;, &quot;priority&quot;: &quot;P1&quot;, &quot;risk_score&quot;: 90.6, &quot;base_score&quot;: 9.2, &quot;in_kev&quot;: true, &quot;known_ransomware_use&quot;: &quot;Unknown&quot;, &quot;epss&quot;: 0.99999, &quot;public_exploits&quot;: 1, &quot;a...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_finding_history</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>finding_history_by_cve_ci</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2026-6475&quot;, &quot;ci&quot;: &quot;CI-C867FA7A0D&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: false, &quot;on_nonempty_item_keys_any&quot;: [&quot;finding_id&quot;, &quot;cve_id&quot;, &quot;status&quot;], &quot;not_error&quot;: true}</pre><div class="muted small">Real finding pair from this dataset (finding_id 3).</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>34</td>
+<td><div><b>Output preview:</b><pre>[{&quot;finding_id&quot;: 3, &quot;finding_key&quot;: &quot;0028db9356e3287e997feed26a5484df&quot;, &quot;cve_id&quot;: &quot;CVE-2026-6475&quot;, &quot;ci_ref&quot;: &quot;CI-C867FA7A0D&quot;, &quot;component_ref&quot;: &quot;postgresql13-server&quot;, &quot;match_method&quot;: ...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>next_maintenance_window</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>next_window_for_ci</code></td>
+<td><pre>{&quot;ci&quot;: &quot;CI-58FBB34020&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: true, &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>38</td>
+<td><div><b>Output preview:</b><pre>[{&quot;name&quot;: &quot;prd-use1-jenkins-01&quot;, &quot;maintenance_window&quot;: &quot;Sun 02:00-04:00 UTC&quot;, &quot;next_window_start&quot;: &quot;2026-11-22T07:30:00+05:30&quot;, &quot;next_window_end&quot;: &quot;2026-11-22T09:30:00+05:30&quot;, &quot;cha...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>check_change_constraints</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>check_constraints</code></td>
+<td><pre>{&quot;product_code&quot;: &quot;analytics&quot;, &quot;planned_downtime&quot;: &quot;00:30:00&quot;, &quot;instances_down&quot;: 1, &quot;planned_start&quot;: &quot;2026-12-01T02:00:00Z&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;allow_empty&quot;: false, &quot;on_nonempty_item_keys_any&quot;: [&quot;product_code&quot;, &quot;downtime_ok&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>145</td>
+<td><div><b>Output preview:</b><pre>[{&quot;product_code&quot;: &quot;analytics&quot;, &quot;name&quot;: &quot;Analytics&quot;, &quot;slo_availability&quot;: 99.5, &quot;min_healthy_replicas&quot;: 1, &quot;max_change_downtime&quot;: &quot;1:00:00&quot;, &quot;change_freeze&quot;: null, &quot;downtime_ok&quot;: tru...</pre></div></td>
+</tr><tr class="st-skip">
+<td><code>set_finding_status</code></td>
+<td>inventory-mcp</td>
+<td>write</td>
+<td><code>set_status_mitigated</code></td>
+<td><pre>{&quot;finding_id&quot;: 3, &quot;status&quot;: &quot;mitigated&quot;, &quot;reason&quot;: &quot;test&quot;, &quot;approved_by&quot;: &quot;tester&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;finding_id&quot;, &quot;status&quot;], &quot;not_error&quot;: true}</pre><div class="muted small">WRITE (skipped by default): mutates finding status/evidence. Run only on a safe/test environment with write role configured.</div></td>
+<td><span class="badge skip">SKIP</span></td>
+<td></td>
+<td><div><b>Reason:</b> write case (use --include-writes)</div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>valid_select</code></td>
+<td><pre>{&quot;sql&quot;: &quot;SELECT 1 AS ok&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;ok&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>133</td>
+<td><div><b>Output preview:</b><pre>[{&quot;ok&quot;: 1}]</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>reject_empty</code></td>
+<td><pre>{&quot;sql&quot;: &quot;   &quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error&quot;, &quot;error_code&quot;: &quot;EMPTY_SQL&quot;}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>0</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;EMPTY_SQL&quot;, &quot;detail&quot;: &quot;pass a single read-only SELECT/WITH statement&quot;}</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>reject_non_select</code></td>
+<td><pre>{&quot;sql&quot;: &quot;DELETE FROM vuln.cve&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error&quot;, &quot;error_code&quot;: &quot;ONLY_SELECT&quot;}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>0</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;ONLY_SELECT&quot;, &quot;detail&quot;: &quot;statement must start with SELECT or WITH&quot;}</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>reject_multi_statement</code></td>
+<td><pre>{&quot;sql&quot;: &quot;SELECT 1; SELECT 2&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error&quot;, &quot;error_code&quot;: &quot;SINGLE_STATEMENT_ONLY&quot;}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>0</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;SINGLE_STATEMENT_ONLY&quot;}</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>run_readonly_sql</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>reject_forbidden_keyword</code></td>
+<td><pre>{&quot;sql&quot;: &quot;SELECT pg_sleep(1)&quot;, &quot;limit&quot;: 10}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error&quot;, &quot;error_code&quot;: &quot;FORBIDDEN_KEYWORD&quot;}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>0</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;FORBIDDEN_KEYWORD&quot;, &quot;detail&quot;: &quot;pg_sleep&quot;}</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>describe_schema</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>describe_vuln_schema</code></td>
+<td><pre>{&quot;schema&quot;: &quot;vuln&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;table_schema&quot;, &quot;table_name&quot;, &quot;column_name&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>49</td>
+<td><div><b>Output preview:</b><pre>[{&quot;table_schema&quot;: &quot;vuln&quot;, &quot;table_name&quot;: &quot;advisory&quot;, &quot;table_comment&quot;: &quot;Security advisories for open-source packages from OSV.dev and the GitHub Advisory Database. They describe vuln...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_data_freshness</code></td>
+<td>inventory-mcp</td>
+<td>read</td>
+<td><code>freshness_all_sources</code></td>
+<td><pre>{}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;source&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>34</td>
+<td><div><b>Output preview:</b><pre>[{&quot;source&quot;: &quot;attack&quot;, &quot;last_success&quot;: &quot;2026-11-14T17:50:48.965411+05:30&quot;, &quot;last_file&quot;: &quot;ics-attack.json&quot;, &quot;rows_loaded_all_runs&quot;: 31975, &quot;failed_runs&quot;: 0, &quot;age&quot;: &quot;3 days, 23:47:48....</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_vendor_references</code></td>
+<td>evidence-web-mcp</td>
+<td>read</td>
+<td><code>vendor_refs_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;technology&quot;, &quot;allowed_domains&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>47</td>
+<td><div><b>Output preview:</b><pre>[{&quot;technology&quot;: &quot;Jenkins&quot;, &quot;category&quot;: &quot;product&quot;, &quot;relevance&quot;: &quot;installed and affected&quot;, &quot;affected_assets&quot;: 1, &quot;cve_page_url&quot;: null, &quot;security_advisories_url&quot;: &quot;https://www.jenkins...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>get_technology_references</code></td>
+<td>evidence-web-mcp</td>
+<td>read</td>
+<td><code>tech_refs_by_name</code></td>
+<td><pre>{&quot;ci&quot;: null, &quot;technology&quot;: &quot;%jenkins%&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;technology&quot;, &quot;allowed_domains&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>31</td>
+<td><div><b>Output preview:</b><pre>[{&quot;technology&quot;: &quot;Jenkins&quot;, &quot;category&quot;: &quot;product&quot;, &quot;security_advisories_url&quot;: &quot;https://www.jenkins.io/security/advisory/&quot;, &quot;cve_url_template&quot;: null, &quot;release_notes_url&quot;: null, &quot;allo...</pre></div></td>
+</tr><tr class="st-skip">
+<td><code>fetch_reference</code></td>
+<td>evidence-web-mcp</td>
+<td>read</td>
+<td><code>reject_disallowed_url</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;, &quot;url&quot;: &quot;https://example.invalid/not-allowed&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error&quot;, &quot;error_code&quot;: &quot;URL_NOT_ALLOWED&quot;}</pre><div class="muted small">Checks allow-list logic (DB read). A valid allowed URL will perform HTTP fetch and WRITE cached passages (app.knowledge_chunk) - run manually.</div></td>
+<td><span class="badge skip">SKIP</span></td>
+<td></td>
+<td><div><b>Reason:</b> external case (use --include-external)</div></td>
+</tr><tr class="st-pass">
+<td><code>list_fetchable_references</code></td>
+<td>evidence-web-mcp</td>
+<td>read</td>
+<td><code>fetchable_refs_for_cve</code></td>
+<td><pre>{&quot;cve_id&quot;: &quot;CVE-2024-23897&quot;}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_array&quot;, &quot;on_nonempty_item_keys_any&quot;: [&quot;url&quot;], &quot;not_error&quot;: true}</pre></td>
+<td><span class="badge pass">PASS</span></td>
+<td>33</td>
+<td><div><b>Output preview:</b><pre>[{&quot;url&quot;: &quot;https://www.jenkins.io/security/advisory/2024-01-24/#SECURITY-3314&quot;, &quot;tags&quot;: [&quot;x_transferred&quot;, &quot;vendor-advisory&quot;, &quot;Vendor Advisory&quot;], &quot;source&quot;: &quot;jenkinsci-cert@googlegrou...</pre></div></td>
+</tr><tr class="st-pass">
+<td><code>web_search</code></td>
+<td>evidence-web-mcp</td>
+<td>read</td>
+<td><code>not_configured_response</code></td>
+<td><pre>{&quot;query&quot;: &quot;CVE-2024-23897 jenkins advisory&quot;, &quot;domains&quot;: [&quot;jenkins.io&quot;]}</pre></td>
+<td><pre>{&quot;type&quot;: &quot;json_error_or_result&quot;}</pre><div class="muted small">Returns NOT_CONFIGURED when WEB_SEARCH disabled (default) - deterministic without external service. If configured, performs external search.</div></td>
+<td><span class="badge pass">PASS</span></td>
+<td>0</td>
+<td><div><b>Output preview:</b><pre>{&quot;error&quot;: &quot;NOT_CONFIGURED&quot;, &quot;detail&quot;: &quot;Set WEB_SEARCH in CONFIG. Restrict results to the allowed_domains from get_vendor_references, then pass a chosen URL to fetch_reference.&quot;}</pre></div></td>
+</tr>
+    </tbody>
+  </table>
+</main></body></html>

@@ -1,0 +1,24 @@
+{
+  "product": {
+    "code": "new-product1",
+    "name": "New Product1",
+    "type": "product",
+    "description": "New Product1.",
+    "owner_team": "app-team",
+    "criticality": 4,
+    "customer_facing": true,
+    "slo_availability": 99.90,
+    "min_healthy_replicas": 2,
+    "max_change_downtime": "15 minutes",
+    "data_classification": "confidential",
+    "compliance": ["SOC2", "ISO27001"]
+  },
+
+  "environments": "all",
+
+  "cis": [
+    { "name": "np1-db",    "kind": "db",      "technologies": [ { "name": "postgres", "version": "13.4" } ] },
+    { "name": "np1-cache", "kind": "cache",   "technologies": [ { "name": "redis",    "version": "8" } ] },
+    { "name": "np1-app",   "kind": "runtime", "technologies": [ { "name": "java",     "version": "21" } ] }
+  ]
+}
